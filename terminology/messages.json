@@ -1,0 +1,87 @@
+{
+  "status": "PENDING_VALIDATION: no translation is provided until reviewed by fluent Dholuo speakers",
+  "languages": {
+    "luo": [
+      {
+        "en": "undefined name '{0}'",
+        "translation": null
+      },
+      {
+        "en": "cannot assign to constant '{0}'",
+        "translation": null
+      },
+      {
+        "en": "'{0}' is already declared in this scope",
+        "translation": null
+      },
+      {
+        "en": "division by zero",
+        "translation": null
+      },
+      {
+        "en": "condition must be bool, got {0}",
+        "translation": null
+      },
+      {
+        "en": "unsupported operands for '{0}': {1} and {2}",
+        "translation": null
+      },
+      {
+        "en": "function '{0}' expects {1} argument(s), got {2}",
+        "translation": null
+      },
+      {
+        "en": "'return' outside of a function",
+        "translation": null
+      },
+      {
+        "en": "'break'/'continue' outside of a loop",
+        "translation": null
+      },
+      {
+        "en": "unterminated string",
+        "translation": null
+      },
+      {
+        "en": "integer overflow (64-bit signed)",
+        "translation": null
+      },
+      {
+        "en": "stack overflow (call depth exceeded)",
+        "translation": null
+      },
+      {
+        "en": "index {0} out of bounds (length {1})",
+        "translation": null
+      },
+      {
+        "en": "key {0} not found",
+        "translation": null
+      },
+      {
+        "en": "uncaught error: {0}",
+        "translation": null
+      },
+      {
+        "en": "expected an expression, found {0}",
+        "translation": null
+      },
+      {
+        "en": "unreachable code",
+        "translation": null
+      },
+      {
+        "en": "cannot iterate over {0}",
+        "translation": null
+      },
+      {
+        "en": "cannot call a value of type {0}",
+        "translation": null
+      },
+      {
+        "en": "unexpected character {0}",
+        "translation": null
+      }
+    ]
+  }
+}
