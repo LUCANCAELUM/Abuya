@@ -1,8 +1,8 @@
 import * as A from "./ast.js";
-import { AbuyaError } from "./errors.js";
+import { AbuyaError, suggestAbuyaConstruct } from "./errors.js";
 import { loadBuiltins } from "./lexer.js";
 
-interface SymbolEntry {
+export interface SymbolEntry {
   kind: "var" | "const" | "func" | "class" | "interface";
   arity: [number, number] | null;
 }
@@ -22,12 +22,12 @@ export class Analyzer {
     this.scopes = [builtinScope, new Map()];
   }
 
-  private error(n: A.Pos, msg: string): void {
-    this.diags.push(["error", new AbuyaError("semantic", msg, n.line, n.col)]);
+  private error(n: A.Pos, msg: string, hint?: string): void {
+    this.diags.push(["error", new AbuyaError("semantic", msg, n.line, n.col, hint)]);
   }
 
-  private warn(n: A.Pos, msg: string): void {
-    this.diags.push(["warning", new AbuyaError("semantic", msg, n.line, n.col)]);
+  private warn(n: A.Pos, msg: string, hint?: string): void {
+    this.diags.push(["warning", new AbuyaError("semantic", msg, n.line, n.col, hint)]);
   }
 
   get errors(): AbuyaError[] {
@@ -49,13 +49,30 @@ export class Analyzer {
   private declare(n: A.Pos, name: string, sym: SymbolEntry): void {
     const top = this.scopes[this.scopes.length - 1];
     if (top.has(name)) {
-      this.error(n, `'${name}' is already declared in this scope`);
+      this.error(
+        n,
+        `'${name}' is already declared in this scope`,
+        `To update an existing 'ket' variable, write '${name} = ...' without repeating 'ket'.`,
+      );
     }
     top.set(name, sym);
   }
 
-  analyze(program: A.Program): Array<["error" | "warning", AbuyaError]> {
+  getTopLevelSymbols(): Map<string, SymbolEntry> {
+    return new Map(this.scopes[1] ?? []);
+  }
+
+  analyze(
+    program: A.Program,
+    seededSymbols?: Map<string, SymbolEntry>,
+  ): Array<["error" | "warning", AbuyaError]> {
     this.diags = [];
+    if (seededSymbols) {
+      const top = this.scopes[1];
+      for (const [k, v] of seededSymbols.entries()) {
+        if (!top.has(k)) top.set(k, v);
+      }
+    }
     this.block(program.body, false, []);
     return this.diags;
   }
@@ -80,7 +97,11 @@ export class Analyzer {
     let dead = false;
     for (const s of stmts) {
       if (dead) {
-        this.warn(s, "unreachable code");
+        this.warn(
+          s,
+          "unreachable code",
+          "Statements immediately after 'dok', 'wuok', 'dhi_nyime', or 'chiw' will never run.",
+        );
         dead = false;
       }
       this.stmt(s);
@@ -95,7 +116,7 @@ export class Analyzer {
       this.loopDepth = 0;
       this.funcDepth += 1;
       if (new Set(f.params).size !== f.params.length) {
-        this.error(f, `duplicate parameter in function '${f.name}'`);
+        this.error(f, `duplicate parameter in function '${f.name}'`, `Each parameter in 'tich ${f.name}(...)' must have a unique name.`);
       }
       for (const dv of f.defaults) {
         if (dv !== null) this.expr(dv);
@@ -117,9 +138,21 @@ export class Analyzer {
       case "Assign": {
         this.expr(s.value);
         const sym = this.lookup(s.name);
-        if (sym === null) this.error(s, `undefined name '${s.name}'`);
-        else if (sym.kind === "const") this.error(s, `cannot assign to constant '${s.name}'`);
-        else if (sym.kind === "func") this.error(s, `cannot assign to function '${s.name}'`);
+        if (sym === null) {
+          this.error(s, `undefined name '${s.name}'`, `Declare '${s.name}' with 'ket ${s.name} = ...' before assigning to it.`);
+        } else if (sym.kind === "const") {
+          this.error(
+            s,
+            `cannot assign to constant '${s.name}'`,
+            `'${s.name}' was declared with 'chik' (constant). Use 'ket' instead of 'chik' if it needs to change.`,
+          );
+        } else if (sym.kind === "func") {
+          this.error(
+            s,
+            `cannot assign to function '${s.name}'`,
+            `Functions declared with 'tich ${s.name}' cannot be reassigned.`,
+          );
+        }
         break;
       }
       case "Print":
@@ -177,7 +210,11 @@ export class Analyzer {
           if (seen.has(m.name)) this.error(m, `duplicate method '${m.name}' in class '${s.name}'`);
           seen.add(m.name);
           if (m.params.length === 0) {
-            this.error(m, `method '${m.name}' needs a first parameter for the instance`);
+            this.error(
+              m,
+              `method '${m.name}' needs a first parameter for the instance`,
+              `Add 'self' as the first parameter: tich ${m.name}(self):`,
+            );
           }
           this.deferredStack[this.deferredStack.length - 1].push(m);
         }
@@ -208,12 +245,24 @@ export class Analyzer {
       case "FuncDef":
         break;
       case "Return":
-        if (this.funcDepth === 0) this.error(s, "'return' outside of a function");
+        if (this.funcDepth === 0) {
+          this.error(
+            s,
+            "'return' ('dok') outside of a function",
+            "'dok' can only be used inside a 'tich' function or class method.",
+          );
+        }
         if (s.value !== null) this.expr(s.value);
         break;
       case "Break":
       case "Continue":
-        if (this.loopDepth === 0) this.error(s, "'break'/'continue' outside of a loop");
+        if (this.loopDepth === 0) {
+          this.error(
+            s,
+            "'break'/'continue' ('wuok'/'dhi_nyime') outside of a loop",
+            "'wuok' and 'dhi_nyime' can only be used inside 'kinde', 'kendo', or 'kuom' loops.",
+          );
+        }
         break;
       case "ExprStmt":
         this.expr(s.expr);
@@ -241,7 +290,12 @@ export class Analyzer {
   private expr(e: A.Expr): void {
     switch (e.kind) {
       case "Name":
-        if (this.lookup(e.name) === null) this.error(e, `undefined name '${e.name}'`);
+        if (this.lookup(e.name) === null) {
+          const hint =
+            suggestAbuyaConstruct(e.name) ??
+            `Declare '${e.name}' first with 'ket ${e.name} = ...' or 'chik ${e.name} = ...'.`;
+          this.error(e, `undefined name '${e.name}'`, hint);
+        }
         break;
       case "ListLit":
       case "TupleLit":
@@ -277,7 +331,11 @@ export class Analyzer {
             const [lo, hi] = sym.arity;
             if (e.args.length < lo || e.args.length > hi) {
               const want = lo === hi ? `${lo}` : `${lo} to ${hi}`;
-              this.error(e, `function '${e.callee.name}' expects ${want} argument(s), got ${e.args.length}`);
+              this.error(
+                e,
+                `function '${e.callee.name}' expects ${want} argument(s), got ${e.args.length}`,
+                `Check the parameter list of '${e.callee.name}'.`,
+              );
             }
           }
         }

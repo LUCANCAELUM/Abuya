@@ -1,12 +1,14 @@
 import * as A from "./ast.js";
-import { AbuyaError } from "./errors.js";
+import { AbuyaError, formatConceptTerm, suggestAbuyaConstruct } from "./errors.js";
 import { Tok, TokType } from "./lexer.js";
 
 function describe(t: Tok): string {
   if (t.type === "EOF") return "end of file";
   if (t.type === "NL") return "end of line";
   if (t.type === "INDENT" || t.type === "DEDENT") return "indentation change";
-  if (t.type === "KW") return `keyword '${t.value}' (concept)`;
+  if (t.type === "KW") {
+    return `keyword ${t.surface ? `'${t.surface}' (${String(t.value)})` : formatConceptTerm(String(t.value))}`;
+  }
   return typeof t.value === "string" ? `'${t.value}'` : String(t.value);
 }
 
@@ -38,21 +40,21 @@ class Parser {
     return t.type === "KW" && t.value === c;
   }
 
-  private err(msg: string, t?: Tok): AbuyaError {
+  private err(msg: string, t?: Tok, hint?: string): AbuyaError {
     const tok = t ?? this.peek();
-    return new AbuyaError("syntax", msg, tok.line, tok.col);
+    return new AbuyaError("syntax", msg, tok.line, tok.col, hint);
   }
 
-  private expectOp(v: string, ctx = ""): Tok {
+  private expectOp(v: string, ctx = "", hint?: string): Tok {
     if (!this.isOp(v)) {
-      throw this.err(`expected '${v}'${ctx}, found ${describe(this.peek())}`);
+      throw this.err(`expected '${v}'${ctx}, found ${describe(this.peek())}`, undefined, hint);
     }
     return this.advance();
   }
 
-  private expect(typ: TokType, msg: string): Tok {
+  private expect(typ: TokType, msg: string, hint?: string): Tok {
     if (this.peek().type !== typ) {
-      throw this.err(`${msg}, found ${describe(this.peek())}`);
+      throw this.err(`${msg}, found ${describe(this.peek())}`, undefined, hint);
     }
     return this.advance();
   }
@@ -65,10 +67,14 @@ class Parser {
     return { kind: "Program", body, line: 1, col: 1 };
   }
 
-  private block(what: string): A.Stmt[] {
-    this.expectOp(":", ` after ${what}`);
-    this.expect("NL", "expected end of line after ':'");
-    this.expect("INDENT", "expected an indented block");
+  private block(what: string, blockHint?: string): A.Stmt[] {
+    this.expectOp(":", ` after ${what}`, blockHint ?? `Start a block with ':' followed by an indented body.`);
+    this.expect("NL", "expected end of line after ':'", "Place the block body on the next indented line.");
+    this.expect(
+      "INDENT",
+      "expected an indented block",
+      blockHint ?? "Indent the statements inside the block with 4 spaces.",
+    );
     const stmts: A.Stmt[] = [];
     while (this.peek().type !== "DEDENT" && this.peek().type !== "EOF") {
       stmts.push(this.statement());
@@ -81,16 +87,22 @@ class Parser {
     const t = this.peek();
     const pos = { line: t.line, col: t.col };
     if (t.type === "INDENT") {
-      throw this.err("unexpected indentation");
+      throw this.err(
+        "unexpected indentation",
+        t,
+        "Only indent lines inside a ':' block ('ka', 'tich', 'kinde', 'kendo', 'kuom', 'tem', etc.).",
+      );
     }
     if (t.type === "KW") {
       const c = String(t.value);
       if (c === "let" || c === "const") {
+        const kw = c === "let" ? "ket" : "chik";
+        const declHint = `Syntax: ${kw} name = value`;
         this.advance();
-        const name = String(this.expect("ID", "expected a name").value);
-        this.expectOp("=", " in declaration");
+        const name = String(this.expect("ID", `expected a name after '${kw}'`, declHint).value);
+        this.expectOp("=", ` in '${kw}' declaration`, declHint);
         const node: A.Let = { kind: "Let", name, value: this.expr(), const: c === "const", ...pos };
-        this.expect("NL", "expected end of line");
+        this.expect("NL", "expected end of line", declHint);
         return node;
       }
       if (c === "print") {
@@ -100,87 +112,126 @@ class Parser {
           this.advance();
           args.push(this.expr());
         }
-        this.expect("NL", "expected end of line");
+        this.expect("NL", "expected end of line", "Separate multiple printed values with commas: nyis a, b");
         return { kind: "Print", args, ...pos };
       }
       if (c === "if") return this.ifStmt();
       if (c === "while") {
         this.advance();
         const cond = this.expr();
-        return { kind: "While", cond, body: this.block("loop condition"), ...pos };
+        return {
+          kind: "While",
+          cond,
+          body: this.block("loop condition", "Syntax: kinde condition:\n    ..."),
+          ...pos,
+        };
       }
       if (c === "for") {
         this.advance();
-        const varName = String(this.expect("ID", "expected loop variable name").value);
+        const varName = String(
+          this.expect("ID", "expected loop variable name after 'kuom'", "Syntax: kuom item e collection:\n    ...").value,
+        );
         if (!this.isKw("in")) {
-          throw this.err(`expected the 'in' keyword after loop variable, found ${describe(this.peek())}`);
+          throw this.err(
+            `expected the 'in' keyword ('e') after loop variable, found ${describe(this.peek())}`,
+            undefined,
+            "Abuya 'kuom' loops use 'e': kuom item e collection:",
+          );
         }
         this.advance();
         const iterable = this.expr();
-        return { kind: "For", var: varName, iterable, body: this.block("for header"), ...pos };
+        return {
+          kind: "For",
+          var: varName,
+          iterable,
+          body: this.block("for header", "Syntax: kuom item e collection:\n    ..."),
+          ...pos,
+        };
       }
       if (c === "repeat") {
         this.advance();
         const n = this.expr();
         if (!this.isKw("times")) {
-          throw this.err(`expected the 'times' keyword after repeat count, found ${describe(this.peek())}`);
+          throw this.err(
+            `expected the 'times' keyword ('sa') after repeat count, found ${describe(this.peek())}`,
+            undefined,
+            "Abuya 'kendo' loops end with 'sa:': kendo 5 sa:",
+          );
         }
         this.advance();
-        return { kind: "Repeat", count: n, body: this.block("repeat header"), ...pos };
+        return {
+          kind: "Repeat",
+          count: n,
+          body: this.block("repeat header", "Syntax: kendo count sa:\n    ..."),
+          ...pos,
+        };
       }
       if (c === "func") {
+        const funcHint = "Syntax: tich name(a, b = 0):\n    dok a + b";
         this.advance();
-        const name = String(this.expect("ID", "expected function name").value);
-        this.expectOp("(", " after function name");
+        const name = String(this.expect("ID", "expected function name after 'tich'", funcHint).value);
+        this.expectOp("(", " after function name", funcHint);
         const params: string[] = [];
         const defaults: (A.Expr | null)[] = [];
         while (!this.isOp(")")) {
-          if (params.length > 0) this.expectOp(",", " between parameters");
-          const pt = this.expect("ID", "expected parameter name");
+          if (params.length > 0) this.expectOp(",", " between parameters", funcHint);
+          const pt = this.expect("ID", "expected parameter name", funcHint);
           params.push(String(pt.value));
           if (this.isOp("=")) {
             this.advance();
             defaults.push(this.expr());
           } else if (defaults.some((x) => x !== null)) {
-            throw this.err("non-default parameter follows a default parameter", pt);
+            throw this.err(
+              "non-default parameter follows a default parameter",
+              pt,
+              "Place parameters with '= default' after all required parameters in 'tich'.",
+            );
           } else {
             defaults.push(null);
           }
         }
-        this.expectOp(")", " after parameters");
-        return { kind: "FuncDef", name, params, body: this.block("function header"), defaults, ...pos };
+        this.expectOp(")", " after parameters", funcHint);
+        return { kind: "FuncDef", name, params, body: this.block("function header", funcHint), defaults, ...pos };
       }
       if (c === "try") {
+        const tryHint = "Syntax:\ntem:\n    ...\nkawo err:\n    nyis err";
         this.advance();
-        const body = this.block("'try'");
+        const body = this.block("'tem' ('try')", tryHint);
         let varName: string | null = null;
         let handler: A.Stmt[] | null = null;
         let finalBlock: A.Stmt[] | null = null;
         if (this.isKw("catch")) {
           this.advance();
-          varName = String(this.expect("ID", "expected error variable name").value);
-          handler = this.block("catch header");
+          varName = String(
+            this.expect("ID", "expected error variable name after 'kawo'", "Syntax: kawo err:\n    nyis err").value,
+          );
+          handler = this.block("catch header", "Syntax: kawo err:\n    ...");
         }
         if (this.isKw("finally")) {
           this.advance();
-          finalBlock = this.block("'finally'");
+          finalBlock = this.block("'PENDING_FINALLY' ('finally')", "Syntax: PENDING_FINALLY:\n    ...");
         }
         if (handler === null && finalBlock === null) {
-          throw this.err("expected the 'catch' or 'finally' keyword after the try block");
+          throw this.err(
+            "expected the 'catch' ('kawo') or 'finally' ('PENDING_FINALLY') keyword after the try block",
+            undefined,
+            tryHint,
+          );
         }
         return { kind: "Try", body, var: varName, handler, final: finalBlock, ...pos };
       }
       if (c === "class") {
+        const classHint = "Syntax: PENDING_CLASS Name:\n    tich init(self):\n        ...";
         this.advance();
-        const name = String(this.expect("ID", "expected class name").value);
+        const name = String(this.expect("ID", "expected class name", classHint).value);
         let base: A.Name | null = null;
         let ifaces: A.Name[] = [];
         if (this.isOp("(")) {
           this.advance();
           const names: A.Name[] = [];
           while (!this.isOp(")")) {
-            if (names.length > 0) this.expectOp(",", " between base names");
-            const bt = this.expect("ID", "expected base class or interface name");
+            if (names.length > 0) this.expectOp(",", " between base names", classHint);
+            const bt = this.expect("ID", "expected base class or interface name", classHint);
             names.push({ kind: "Name", name: String(bt.value), line: bt.line, col: bt.col });
           }
           this.advance();
@@ -189,15 +240,19 @@ class Parser {
             ifaces = names.slice(1);
           }
         }
-        this.expectOp(":", " after class header");
-        this.expect("NL", "expected end of line after ':'");
-        this.expect("INDENT", "expected an indented class body");
+        this.expectOp(":", " after class header", classHint);
+        this.expect("NL", "expected end of line after ':'", classHint);
+        this.expect("INDENT", "expected an indented class body", classHint);
         const methods: A.FuncDef[] = [];
         while (this.peek().type !== "DEDENT" && this.peek().type !== "EOF") {
           const t0 = this.peek();
           const st = this.statement();
           if (st.kind !== "FuncDef") {
-            throw this.err("only methods (function definitions) are allowed in a class body", t0);
+            throw this.err(
+              "only methods (function definitions) are allowed in a class body",
+              t0,
+              "Define instance fields inside 'tich init(self, ...):' rather than directly inside the class body.",
+            );
           }
           methods.push(st);
         }
@@ -205,67 +260,78 @@ class Parser {
         return { kind: "ClassDef", name, base, methods, ifaces, ...pos };
       }
       if (c === "interface") {
+        const ifaceHint = "Syntax: PENDING_INTERFACE Name:\n    tich method(self, arg)";
         this.advance();
-        const name = String(this.expect("ID", "expected interface name").value);
-        this.expectOp(":", " after interface header");
-        this.expect("NL", "expected end of line after ':'");
-        this.expect("INDENT", "expected an indented interface body");
+        const name = String(this.expect("ID", "expected interface name", ifaceHint).value);
+        this.expectOp(":", " after interface header", ifaceHint);
+        this.expect("NL", "expected end of line after ':'", ifaceHint);
+        this.expect("INDENT", "expected an indented interface body", ifaceHint);
         const methods: [string, number][] = [];
         while (this.peek().type !== "DEDENT" && this.peek().type !== "EOF") {
           if (!this.isKw("func")) {
-            throw this.err("only method signatures (func name(params)) are allowed in an interface");
+            throw this.err(
+              "only method signatures (func name(params)) are allowed in an interface",
+              undefined,
+              "Declare interface methods using 'tich name(self, ...)' without a body.",
+            );
           }
           this.advance();
-          const mn = String(this.expect("ID", "expected method name").value);
-          this.expectOp("(", " after method name");
+          const mn = String(this.expect("ID", "expected method name", ifaceHint).value);
+          this.expectOp("(", " after method name", ifaceHint);
           const ps: string[] = [];
           while (!this.isOp(")")) {
-            if (ps.length > 0) this.expectOp(",", " between parameters");
-            ps.push(String(this.expect("ID", "expected parameter name").value));
+            if (ps.length > 0) this.expectOp(",", " between parameters", ifaceHint);
+            ps.push(String(this.expect("ID", "expected parameter name", ifaceHint).value));
           }
           this.advance();
-          this.expect("NL", "expected end of line after method signature");
+          this.expect("NL", "expected end of line after method signature", ifaceHint);
           methods.push([mn, ps.length]);
         }
         this.expect("DEDENT", "expected end of interface body");
         return { kind: "InterfaceDef", name, methods, ...pos };
       }
       if (c === "match") {
+        const matchHint = "Syntax:\nPENDING_MATCH value:\n    PENDING_CASE 1:\n        ...";
         this.advance();
         const subj = this.expr();
-        this.expectOp(":", " after match subject");
-        this.expect("NL", "expected end of line after ':'");
-        this.expect("INDENT", "expected an indented block");
+        this.expectOp(":", " after match subject", matchHint);
+        this.expect("NL", "expected end of line after ':'", matchHint);
+        this.expect("INDENT", "expected an indented block", matchHint);
         const cases: [A.Pattern, A.Stmt[]][] = [];
         while (this.isKw("case")) {
           this.advance();
           const pat = this.pattern();
-          cases.push([pat, this.block("case pattern")]);
+          cases.push([pat, this.block("case pattern", matchHint)]);
         }
-        if (cases.length === 0) throw this.err("expected at least one 'case' in match");
-        this.expect("DEDENT", "expected 'case' or end of match block");
+        if (cases.length === 0) {
+          throw this.err("expected at least one 'case' ('PENDING_CASE') in match", undefined, matchHint);
+        }
+        this.expect("DEDENT", "expected 'case' ('PENDING_CASE') or end of match block", matchHint);
         return { kind: "Match", subject: subj, cases, ...pos };
       }
       if (c === "throw") {
         this.advance();
         const v = this.expr();
-        this.expect("NL", "expected end of line");
+        this.expect("NL", "expected end of line", "Syntax: chiw \"error message\"");
         return { kind: "Throw", value: v, ...pos };
       }
       if (c === "import") {
+        const impHint = 'Syntax: kel "@math" kaka math  or  kel "lib.abu" kaka lib';
         this.advance();
-        const modPath = String(this.expect("STR", "expected a module path string").value);
-        if (!this.isKw("as")) throw this.err("expected the 'as' keyword after module path");
+        const modPath = String(this.expect("STR", "expected a module path string after 'kel'", impHint).value);
+        if (!this.isKw("as")) {
+          throw this.err("expected the 'as' keyword ('kaka') after module path", undefined, impHint);
+        }
         this.advance();
-        const alias = String(this.expect("ID", "expected a module alias").value);
-        this.expect("NL", "expected end of line");
+        const alias = String(this.expect("ID", "expected a module alias after 'kaka'", impHint).value);
+        this.expect("NL", "expected end of line", impHint);
         return { kind: "Import", path: modPath, alias, ...pos };
       }
       if (c === "return") {
         this.advance();
         let v: A.Expr | null = null;
         if (this.peek().type !== "NL") v = this.expr();
-        this.expect("NL", "expected end of line");
+        this.expect("NL", "expected end of line", "Syntax: dok expression");
         return { kind: "Return", value: v, ...pos };
       }
       if (c === "break" || c === "continue") {
@@ -274,7 +340,19 @@ class Parser {
         return c === "break" ? { kind: "Break", ...pos } : { kind: "Continue", ...pos };
       }
       if (c === "else") {
-        throw this.err("'else' keyword without a matching 'if'");
+        throw this.err(
+          "'else' ('to') keyword without a matching 'if' ('ka')",
+          t,
+          "Place 'to:' at the same indentation level immediately after a 'ka ...:' block.",
+        );
+      }
+      const exprKw = new Set(["true", "false", "null", "not"]);
+      if (!exprKw.has(c)) {
+        throw this.err(
+          `keyword '${t.surface ?? c}' (${c}) is a proposed vocabulary term not yet supported as a statement`,
+          t,
+          "Check the Playground Docs viewer for currently implemented Abuya keywords vs proposed lexicon entries.",
+        );
       }
     }
 
@@ -285,6 +363,9 @@ class Parser {
       this.expect("NL", "expected end of line");
       return node;
     }
+
+    // Check for mistaken English/Python/JS statement keyword like `print "hi"` or `if x > 1:`
+    const englishSuggestion = t.type === "ID" ? suggestAbuyaConstruct(String(t.value)) : undefined;
 
     const e = this.expr();
     let node: A.Stmt;
@@ -297,18 +378,20 @@ class Parser {
     } else {
       node = { kind: "ExprStmt", expr: e, ...pos };
     }
-    this.expect("NL", "expected end of line");
+    this.expect("NL", "expected end of line", englishSuggestion);
     return node;
   }
 
   private ifStmt(): A.If {
     const t = this.advance();
     const cond = this.expr();
-    const then = this.block("condition");
+    const then = this.block("condition", "Syntax: ka condition:\n    ...\nto:\n    ...");
     let orelse: A.Stmt[] | null = null;
     if (this.isKw("else")) {
       this.advance();
-      orelse = this.isKw("if") ? [this.ifStmt()] : this.block("else");
+      orelse = this.isKw("if")
+        ? [this.ifStmt()]
+        : this.block("else ('to')", "Syntax:\nto:\n    ...");
     }
     return { kind: "If", cond, then, orelse, line: t.line, col: t.col };
   }
@@ -370,7 +453,11 @@ class Parser {
       if (items.length === 1 && !comma) return items[0];
       return { kind: "PSeq", seqKind: "tuple", items, ...pos };
     }
-    throw this.err(`expected a pattern, found ${describe(t)}`);
+    throw this.err(
+      `expected a pattern, found ${describe(t)}`,
+      t,
+      "Patterns can be literals, variable names, '_', lists '[a, b]', tuples '(a, b)', or alternatives with 'kata'.",
+    );
   }
 
   private expr(): A.Expr {
@@ -412,7 +499,11 @@ class Parser {
       l = { kind: "Binary", op: t.value, left: l, right: this.arith(), line: t.line, col: t.col };
       const n = this.peek();
       if (n.type === "OP" && typeof n.value === "string" && cmpOps.has(n.value)) {
-        throw this.err("comparison chaining is not supported; combine comparisons with the logical 'and'", n);
+        throw this.err(
+          "comparison chaining is not supported; combine comparisons with the logical 'and'",
+          n,
+          "Combine comparisons using 'kod', e.g. 'a < b kod b < c'.",
+        );
       }
     }
     return l;
@@ -561,7 +652,15 @@ class Parser {
       this.expectOp(")", " to close '('");
       return e;
     }
-    throw this.err(`expected an expression, found ${describe(t)}`);
+    if (t.type === "KW") {
+      const c = String(t.value);
+      throw this.err(
+        `expected an expression, found ${describe(t)}`,
+        t,
+        `Keyword '${t.surface ?? c}' (${c}) cannot be used as a value or variable name.`,
+      );
+    }
+    throw this.err(`expected an expression, found ${describe(t)}`, t);
   }
 }
 

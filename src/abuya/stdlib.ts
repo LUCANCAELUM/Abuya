@@ -3,25 +3,50 @@ import { createRequire } from "node:module";
 import { AbuyaError } from "./errors.js";
 import {
   AbuyaMap,
+  AbuyaSet,
   AbuyaTuple,
   AbuyaVal,
+  BoundMethod,
   Builtin,
   Env,
+  FunctionObj,
   ModuleObj,
+  ThrowSig,
+  TimeoutSig,
   isNum,
   show,
   tname,
   toFloat,
+  validKey,
+  valuesEqual,
 } from "./runtime.js";
 
 const require = createRequire(import.meta.url);
 
+export interface TestRunHooks {
+  recordAssertion: () => void;
+  runCase?: (name: string, fn: AbuyaVal, pos: { line: number; col: number }) => Promise<AbuyaVal>;
+}
+
 export interface InterpContext {
   permissions: Set<string>;
+  callValue?: (
+    f: AbuyaVal,
+    args: AbuyaVal[],
+    pos: { line: number; col: number; file?: "main" | "tests" },
+  ) => Promise<AbuyaVal>;
+  testHooks?: TestRunHooks;
 }
 
 function rt(msg: string): AbuyaError {
   return new AbuyaError("runtime", msg, 0, 0);
+}
+
+function failAssert(msg: string, hint?: string, expected?: string, actual?: string): AbuyaError {
+  const err = new AbuyaError("assertion", msg, 0, 0, hint);
+  if (expected !== undefined) err.expected = expected;
+  if (actual !== undefined) err.actual = actual;
+  return err;
 }
 
 function needNum(v: AbuyaVal, fn: string): number {
@@ -69,6 +94,7 @@ const ML = new Reg();
 const FS_MOD = new Reg();
 const DB_MOD = new Reg();
 const NET_MOD = new Reg();
+const TEST_MOD = new Reg();
 
 MATH.consts.set("pi", Math.PI);
 MATH.consts.set("euler", Math.E);
@@ -415,6 +441,7 @@ const MODULES = new Map<string, Reg>([
   ["fs", FS_MOD],
   ["sqlite", DB_MOD],
   ["net", NET_MOD],
+  ["test", TEST_MOD],
 ]);
 
 function needPerm(interp: InterpContext, p: string): void {
@@ -544,6 +571,181 @@ function addNet(env: Env, interp: InterpContext): void {
   });
 }
 
+function addTest(env: Env, interp: InterpContext): void {
+  const recordOk = () => {
+    interp.testHooks?.recordAssertion();
+  };
+
+  put(env, "assert", 1, 2, (a) => {
+    const cond = a[0];
+    const customMsg = a.length > 1 && a[1] !== null ? needStr(a[1], "assert") : undefined;
+    if (typeof cond !== "boolean") {
+      throw rt(`assert needs a bool ('adier' or 'miriambo'), got ${tname(cond)}`);
+    }
+    if (!cond) {
+      throw failAssert(
+        customMsg ?? "assertion failed (expected 'adier', got 'miriambo')",
+        "Verify the condition passed to test.assert(...) evaluates to 'adier'.",
+        "adier",
+        "miriambo",
+      );
+    }
+    recordOk();
+    return true;
+  });
+
+  put(env, "assert_eq", 2, 3, (a) => {
+    const actual = a[0];
+    const expected = a[1];
+    const customMsg = a.length > 2 && a[2] !== null ? needStr(a[2], "assert_eq") : undefined;
+    if (!valuesEqual(actual, expected)) {
+      const expStr = show(expected);
+      const actStr = show(actual);
+      const base = `expected ${expStr}, got ${actStr}`;
+      throw failAssert(
+        customMsg ? `${customMsg}: ${base}` : base,
+        "Check both values and types (for example, int 1 vs float 1.0 or string \"1\").",
+        expStr,
+        actStr,
+      );
+    }
+    recordOk();
+    return true;
+  });
+
+  put(env, "assert_neq", 2, 3, (a) => {
+    const actual = a[0];
+    const notExpected = a[1];
+    const customMsg = a.length > 2 && a[2] !== null ? needStr(a[2], "assert_neq") : undefined;
+    if (valuesEqual(actual, notExpected)) {
+      const valStr = show(actual);
+      const base = `expected values to differ, but both equal ${valStr}`;
+      throw failAssert(
+        customMsg ? `${customMsg}: ${base}` : base,
+        "test.assert_neq(a, b) passes only when a != b.",
+        `!= ${valStr}`,
+        valStr,
+      );
+    }
+    recordOk();
+    return true;
+  });
+
+  put(env, "assert_near", 2, 4, (a) => {
+    const actual = needNum(a[0], "assert_near");
+    const expected = needNum(a[1], "assert_near");
+    const tol = a.length > 2 && a[2] !== null ? needNum(a[2], "assert_near") : 1e-6;
+    const customMsg = a.length > 3 && a[3] !== null ? needStr(a[3], "assert_near") : undefined;
+    if (tol < 0) throw rt("assert_near tolerance must be non-negative");
+    if (Math.abs(actual - expected) > tol) {
+      const base = `expected ${expected} (±${tol}), got ${actual}`;
+      throw failAssert(
+        customMsg ? `${customMsg}: ${base}` : base,
+        "Adjust the computation or pass a wider tolerance as the 3rd argument.",
+        String(expected),
+        String(actual),
+      );
+    }
+    recordOk();
+    return true;
+  });
+
+  put(env, "assert_contains", 2, 3, (a) => {
+    const col = a[0];
+    const item = a[1];
+    const customMsg = a.length > 2 && a[2] !== null ? needStr(a[2], "assert_contains") : undefined;
+    let found = false;
+    if (typeof col === "string") {
+      if (typeof item !== "string") throw rt(`assert_contains on string needs string item, got ${tname(item)}`);
+      found = col.includes(item);
+    } else if (Array.isArray(col)) {
+      found = col.some((x) => valuesEqual(x, item));
+    } else if (col instanceof AbuyaTuple) {
+      found = col.items.some((x) => valuesEqual(x, item));
+    } else if (col instanceof AbuyaSet || col instanceof AbuyaMap) {
+      if (!validKey(item)) {
+        throw failAssert(
+          customMsg ?? `key ${show(item)} cannot exist in ${tname(col)}`,
+          "Map keys and set elements must be int, string, or tuples of those.",
+        );
+      }
+      found = col.has(item);
+    } else {
+      throw rt(`assert_contains does not support ${tname(col)}`);
+    }
+    if (!found) {
+      const base = `expected ${show(col)} to contain ${show(item)}`;
+      throw failAssert(
+        customMsg ? `${customMsg}: ${base}` : base,
+        "Verify the element or key is present in the collection.",
+      );
+    }
+    recordOk();
+    return true;
+  });
+
+  put(env, "assert_throws", 1, 2, async (a) => {
+    const fn = a[0];
+    if (!(fn instanceof FunctionObj || fn instanceof BoundMethod || fn instanceof Builtin)) {
+      throw rt(`assert_throws needs a callable 'tich' function, got ${tname(fn)}`);
+    }
+    const expectedSub = a.length > 1 && a[1] !== null ? needStr(a[1], "assert_throws") : undefined;
+    if (!interp.callValue) {
+      throw rt("assert_throws requires an active interpreter context");
+    }
+    try {
+      await interp.callValue(fn, [], { line: 0, col: 0 });
+    } catch (ex) {
+      if (ex instanceof TimeoutSig) throw ex;
+      let errMsg: string;
+      if (ex instanceof ThrowSig) {
+        errMsg = show(ex.value);
+      } else if (ex instanceof AbuyaError) {
+        if (ex.kind === "assertion") throw ex;
+        errMsg = ex.msg;
+      } else {
+        errMsg = ex instanceof Error ? ex.message : String(ex);
+      }
+      if (expectedSub !== undefined && !errMsg.includes(expectedSub)) {
+        throw failAssert(
+          `expected error containing '${expectedSub}', got '${errMsg}'`,
+          "Check the expected error message substring passed to test.assert_throws(fn, msg).",
+          expectedSub,
+          errMsg,
+        );
+      }
+      recordOk();
+      return errMsg;
+    }
+    throw failAssert(
+      expectedSub
+        ? `expected function to throw error containing '${expectedSub}', but it returned normally`
+        : "expected function to throw an error, but it returned normally",
+      "Ensure the function passed to test.assert_throws(fn) raises an error ('chiw' or runtime error).",
+    );
+  });
+
+  put(env, "fail", 0, 1, (a) => {
+    const msg = a.length > 0 && a[0] !== null ? needStr(a[0], "fail") : "test failed explicitly";
+    throw failAssert(msg, "Remove or fix the failing branch calling test.fail(...).");
+  });
+
+  put(env, "case", 2, 2, async (a) => {
+    const name = needStr(a[0], "case");
+    const fn = a[1];
+    if (!(fn instanceof FunctionObj || fn instanceof BoundMethod || fn instanceof Builtin)) {
+      throw rt(`test.case needs a callable 'tich' function as 2nd argument, got ${tname(fn)}`);
+    }
+    if (interp.testHooks?.runCase) {
+      return await interp.testHooks.runCase(name, fn, { line: 0, col: 0 });
+    }
+    if (!interp.callValue) {
+      throw rt("test.case requires an active interpreter context");
+    }
+    return await interp.callValue(fn, [], { line: 0, col: 0 });
+  });
+}
+
 export function makeModule(name: string, interp: InterpContext): ModuleObj | null {
   const reg = MODULES.get(name);
   if (!reg) return null;
@@ -553,5 +755,6 @@ export function makeModule(name: string, interp: InterpContext): ModuleObj | nul
   if (name === "fs") addFs(env, interp);
   if (name === "sqlite") addDb(env, interp);
   if (name === "net") addNet(env, interp);
+  if (name === "test") addTest(env, interp);
   return new ModuleObj(`@${name}`, env);
 }

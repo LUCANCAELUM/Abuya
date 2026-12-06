@@ -1,4 +1,5 @@
 import * as A from "./ast.js";
+import type { StackFrame } from "./errors.js";
 
 export type AbuyaVal =
   | null
@@ -26,7 +27,11 @@ export class ReturnSig {
   constructor(public readonly value: AbuyaVal) {}
 }
 export class ThrowSig {
-  constructor(public readonly value: AbuyaVal, public readonly node: A.Pos) {}
+  constructor(
+    public readonly value: AbuyaVal,
+    public readonly node: A.Pos,
+    public readonly stack?: StackFrame[],
+  ) {}
 }
 export class TimeoutSig extends Error {
   constructor(public readonly timeoutSec: number) {
@@ -36,7 +41,10 @@ export class TimeoutSig extends Error {
 
 export class Env {
   readonly vars = new Map<string, [AbuyaVal, boolean]>();
-  constructor(public readonly parent: Env | null = null) {}
+  constructor(
+    public readonly parent: Env | null = null,
+    public readonly label?: string,
+  ) {}
 
   find(name: string): Env | null {
     let e: Env | null = this;

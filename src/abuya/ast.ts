@@ -1,6 +1,7 @@
 export interface Pos {
   line: number;
   col: number;
+  file?: "main" | "tests";
 }
 
 export type Stmt =

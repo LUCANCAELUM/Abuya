@@ -13,6 +13,7 @@ export interface Tok {
   value: string | number | bigint | null;
   line: number;
   col: number;
+  surface?: string;
 }
 
 interface VocabFile {
@@ -68,7 +69,13 @@ function unescapeStr(body: string, ln: number, col: number): string {
       i += 1;
       const ch = body[i];
       if (!(ch in ESC)) {
-        throw new AbuyaError("lexical", `invalid escape '\\${ch}'`, ln, col + i);
+        throw new AbuyaError(
+          "lexical",
+          `invalid escape '\\${ch}'`,
+          ln,
+          col + i,
+          'Supported string escapes are \\n, \\t, \\", and \\\\.',
+        );
       }
       out.push(ESC[ch]);
     } else {
@@ -77,6 +84,15 @@ function unescapeStr(body: string, ln: number, col: number): string {
     i += 1;
   }
   return out.join("");
+}
+
+function unexpectedCharHint(ch: string): string {
+  if (ch === ";") return "Abuya uses newlines instead of semicolons to terminate statements.";
+  if (ch === "'") return 'Abuya strings use double quotes ("...") rather than single quotes.';
+  if (ch === "&" || ch === "|") return "Use the Dholuo logical operators 'kod' (and) and 'kata' (or).";
+  if (ch === "!") return "Use 'ok' for logical negation or '!=' for inequality.";
+  if (ch === "@") return "Standard module names like \"@math\" must be wrapped in quotes (e.g. kel \"@math\" kaka math).";
+  return `Remove or quote '${ch}' if it is meant to be part of a string.`;
 }
 
 export function tokenize(src: string, vocab?: Map<string, string>): Tok[] {
@@ -92,7 +108,13 @@ export function tokenize(src: string, vocab?: Map<string, string>): Tok[] {
     const leadMatch = /^[ \t]*/.exec(line);
     const lead = leadMatch ? leadMatch[0] : "";
     if (lead.includes("\t")) {
-      throw new AbuyaError("lexical", "tabs are not allowed for indentation; use spaces", ln, 1);
+      throw new AbuyaError(
+        "lexical",
+        "tabs are not allowed for indentation; use spaces",
+        ln,
+        1,
+        "Replace leading tabs with 4 spaces per block level.",
+      );
     }
     const body = line.slice(lead.length);
     if (!body.trim() || body.startsWith("#")) {
@@ -108,7 +130,13 @@ export function tokenize(src: string, vocab?: Map<string, string>): Tok[] {
         toks.push({ type: "DEDENT", value: null, line: ln, col: 1 });
       }
       if (ind !== indents[indents.length - 1]) {
-        throw new AbuyaError("lexical", "inconsistent indentation", ln, 1);
+        throw new AbuyaError(
+          "lexical",
+          "inconsistent indentation",
+          ln,
+          1,
+          `Expected indentation of ${indents[indents.length - 1]} spaces to align with the enclosing block.`,
+        );
       }
     }
 
@@ -119,9 +147,21 @@ export function tokenize(src: string, vocab?: Map<string, string>): Tok[] {
       const col = pos + 1;
       if (!m || !m.groups) {
         if (line[pos] === '"') {
-          throw new AbuyaError("lexical", "unterminated string", ln, col);
+          throw new AbuyaError(
+            "lexical",
+            "unterminated string",
+            ln,
+            col,
+            'Close the string literal with a matching \'"\' before the end of the line.',
+          );
         }
-        throw new AbuyaError("lexical", `unexpected character '${line[pos]}'`, ln, col);
+        throw new AbuyaError(
+          "lexical",
+          `unexpected character '${line[pos]}'`,
+          ln,
+          col,
+          unexpectedCharHint(line[pos]),
+        );
       }
       pos = TOKEN_RE.lastIndex;
       const groups = m.groups;
@@ -135,7 +175,13 @@ export function tokenize(src: string, vocab?: Map<string, string>): Tok[] {
         } else {
           const val = BigInt(text);
           if (val > I64_MAX) {
-            throw new AbuyaError("lexical", "integer literal too large (max 2^63-1)", ln, col);
+            throw new AbuyaError(
+              "lexical",
+              "integer literal too large (max 2^63-1)",
+              ln,
+              col,
+              "Abuya integers are signed 64-bit values up to 9223372036854775807.",
+            );
           }
           toks.push({ type: "NUM", value: val, line: ln, col });
         }
@@ -146,9 +192,9 @@ export function tokenize(src: string, vocab?: Map<string, string>): Tok[] {
         const text = groups.id;
         const concept = v.get(text);
         if (concept === "gt") {
-          toks.push({ type: "OP", value: ">", line: ln, col });
+          toks.push({ type: "OP", value: ">", line: ln, col, surface: text });
         } else if (concept !== undefined) {
-          toks.push({ type: "KW", value: concept, line: ln, col });
+          toks.push({ type: "KW", value: concept, line: ln, col, surface: text });
         } else {
           toks.push({ type: "ID", value: text, line: ln, col });
         }

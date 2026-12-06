@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import * as A from "./ast.js";
-import { AbuyaError } from "./errors.js";
+import { AbuyaError, type DiagnosticInfo, type StackFrame } from "./errors.js";
 import { I64_MAX, I64_MIN, loadBuiltins, tokenize } from "./lexer.js";
 import { parse } from "./parser.js";
 import { Analyzer } from "./semantic.js";
@@ -32,7 +32,7 @@ import {
   validKey,
   valuesEqual,
 } from "./runtime.js";
-import { makeModule } from "./stdlib.js";
+import { makeModule, type TestRunHooks } from "./stdlib.js";
 
 const MAX_DEPTH = 400;
 
@@ -40,6 +40,98 @@ export interface Budget {
   deadline: number;
   timeoutSec: number;
   steps: number;
+}
+
+export interface DebugHook {
+  onBeforeExec(stmt: A.Stmt, env: Env, depth: number, stack: StackFrame[]): void;
+}
+
+export function runtimeHintFor(msg: string): string | undefined {
+  if (msg.startsWith("condition must be bool")) {
+    return "'ka' and 'kinde' conditions require a boolean ('adier' or 'miriambo', or a comparison like '==', '<', 'moloyo'). Abuya does not coerce ints or strings to bool.";
+  }
+  if (msg.startsWith("'ok' needs a bool") || msg.startsWith("logical operator needs bool")) {
+    return "Logical operators ('kod', 'kata', 'ok') require boolean ('adier'/'miriambo') values.";
+  }
+  if (msg === "division by zero") {
+    return "Check that the divisor is not 0 before using '/', '//', or '%'.";
+  }
+  if (msg.includes("requires int operands")) {
+    return "'//' (floor division) and '%' (modulo) require 'int' operands; use '/' for floating-point division.";
+  }
+  if (msg.startsWith("repeat count must be an int")) {
+    return "'kendo N sa:' requires an integer count N (for example: 'kendo 3 sa:').";
+  }
+  if (msg.startsWith("cannot iterate over")) {
+    return "'kuom item e collection:' can iterate over lists ([...]), strings, tuples, maps, or sets.";
+  }
+  if (msg.includes("out of bounds")) {
+    return "Abuya uses 0-based indexing: valid indices run from 0 to kwan(items) - 1.";
+  }
+  if (/^key .* not found$/.test(msg)) {
+    return "Use 'nigi(map, key)' to check whether a key exists before indexing with map[key].";
+  }
+  if (msg === "strings and tuples are immutable") {
+    return "Strings and tuples cannot be modified in place; use a mutable list '[...]' instead.";
+  }
+  if (msg.startsWith("stack overflow")) {
+    return "Ensure recursive 'tich' functions reach a base case ('dok') before exceeding the call-depth limit (400).";
+  }
+  if (msg.startsWith("cannot call a value of type")) {
+    return "Only 'tich' functions, built-in functions, and 'PENDING_CLASS' constructors can be called with '(...)'.";
+  }
+  if (msg.startsWith("uncaught error:")) {
+    return "Wrap code that may throw ('chiw') in 'tem: ... kawo err:' to catch and handle the error.";
+  }
+  if (msg.includes("permission denied")) {
+    return "Access to '@fs' or '@net' requires CLI flags '--allow-fs' or '--allow-net' (disabled in the sandboxed playground).";
+  }
+  if (msg.startsWith("integer overflow")) {
+    return "Abuya integers are 64-bit signed values (-9223372036854775808 to 9223372036854775807).";
+  }
+  if (msg.startsWith("cannot assign to constant")) {
+    return "This binding was declared with 'chik' (constant); declare it with 'ket' if it needs to be reassigned.";
+  }
+  if (msg.startsWith("undefined name")) {
+    return "Declare variables with 'ket name = ...' or constants with 'chik name = ...' before using them.";
+  }
+  if (msg.startsWith("cannot index")) {
+    return "Only lists, tuples, strings, and maps support '[index]' lookup.";
+  }
+  if (msg.startsWith("index must be int")) {
+    return "Lists, strings, and tuples require an integer index (0, 1, 2, ...).";
+  }
+  if (msg.startsWith("map key must be") || msg.startsWith("set element must be")) {
+    return "Map keys and set elements must be hashable values: int, string, or tuples of those.";
+  }
+  if (msg.startsWith("cannot compare")) {
+    return "Relational comparisons ('<', '>', '<=', '>=', 'moloyo') require both sides to be numbers or both sides to be strings.";
+  }
+  if (msg.startsWith("unsupported operands for")) {
+    return "Arithmetic and '+' operators require compatible types (numbers, or matching strings/lists/tuples/sets for '+').";
+  }
+  if (msg.startsWith("cannot negate")) {
+    return "Unary '-' only applies to numeric ('int' or 'float') values.";
+  }
+  if (msg.startsWith("unknown standard module")) {
+    return "Available built-in modules include '@math', '@stats', '@string', '@json', '@bio', '@linalg', '@ml', '@test', '@sqlite', '@fs', '@net'.";
+  }
+  if (msg.startsWith("task failed:")) {
+    return "A spawned concurrency task raised an unhandled error.";
+  }
+  if (msg.includes("does not accept")) {
+    return "Check the argument types passed to this built-in Abuya function.";
+  }
+  if (msg.includes("argument(s), got")) {
+    return "Check the number of arguments passed inside '(...)'.";
+  }
+  if (msg.startsWith("cannot spawn")) {
+    return "Pass a 'tich' function, bound method, or built-in function as the first argument to 'spawn'.";
+  }
+  if (msg.includes("has no member") || msg.startsWith("cannot access member") || msg.startsWith("cannot set member")) {
+    return "Check the field, method, or module export name using dot notation ('obj.member').";
+  }
+  return undefined;
 }
 
 export class Interpreter {
@@ -50,12 +142,15 @@ export class Interpreter {
   moduleCache = new Map<string, ModuleObj>();
   loading: string[] = [];
   permissions = new Set<string>();
+  testHooks?: TestRunHooks;
+  debugHook?: DebugHook;
   private depth = 0;
+  private stack: StackFrame[] = [];
   private budget: Budget;
 
   constructor(out?: (line: string) => void, budget?: Budget) {
     this.out = out ?? ((s) => process.stdout.write(s + "\n"));
-    this.globals = new Env(this.builtinEnv);
+    this.globals = new Env(this.builtinEnv, "Globals");
     this.budget = budget ?? { deadline: Date.now() + 5000, timeoutSec: 5.0, steps: 0 };
 
     const impl: Record<string, (args: AbuyaVal[]) => AbuyaVal | Promise<AbuyaVal>> = {
@@ -91,11 +186,168 @@ export class Interpreter {
         for (let i = 0; i < n; i++) res.push(BigInt(i));
         return res;
       },
+      typeof: (a) => tname(a[0]),
+      to_str: (a) => show(a[0]),
+      to_int: (a) => {
+        const v = a[0];
+        if (typeof v === "bigint") return v;
+        if (typeof v === "boolean") return v ? 1n : 0n;
+        if (typeof v === "number") {
+          if (!Number.isFinite(v)) throw new AbuyaError("runtime", "cannot convert non-finite float to int", 0, 0);
+          const trunc = BigInt(Math.trunc(v));
+          if (trunc < I64_MIN || trunc > I64_MAX) throw new AbuyaError("runtime", "integer overflow (64-bit signed)", 0, 0);
+          return trunc;
+        }
+        if (typeof v === "string") {
+          const s = v.trim();
+          if (!/^[+-]?\d+$/.test(s)) throw new AbuyaError("runtime", `cannot convert '${v}' to int`, 0, 0);
+          const parsed = BigInt(s);
+          if (parsed < I64_MIN || parsed > I64_MAX) throw new AbuyaError("runtime", "integer overflow (64-bit signed)", 0, 0);
+          return parsed;
+        }
+        return this.bad("lok_namba", v);
+      },
+      to_float: (a) => {
+        const v = a[0];
+        if (typeof v === "number") return v;
+        if (typeof v === "bigint") return Number(v);
+        if (typeof v === "boolean") return v ? 1.0 : 0.0;
+        if (typeof v === "string") {
+          const s = v.trim();
+          const n = s ? Number(s) : Number.NaN;
+          if (!Number.isFinite(n)) throw new AbuyaError("runtime", `cannot convert '${v}' to float`, 0, 0);
+          return n;
+        }
+        return this.bad("lok_ratong", v);
+      },
+      to_bool: (a) => {
+        const v = a[0];
+        if (v === null) return false;
+        if (typeof v === "boolean") return v;
+        if (typeof v === "bigint") return v !== 0n;
+        if (typeof v === "number") return v !== 0 && !Number.isNaN(v);
+        if (typeof v === "string" || Array.isArray(v)) return v.length > 0;
+        if (v instanceof AbuyaTuple) return v.items.length > 0;
+        if (v instanceof AbuyaMap || v instanceof AbuyaSet) return v.size > 0;
+        return true;
+      },
+      abs: (a) => {
+        const v = a[0];
+        if (!isNum(v)) return this.bad("duong_mar", v);
+        if (typeof v === "bigint") {
+          if (v === I64_MIN) throw new AbuyaError("runtime", "integer overflow (64-bit signed)", 0, 0);
+          return v < 0n ? -v : v;
+        }
+        return Math.abs(v);
+      },
+      min: (a) => this.extremum("matin_moloyo", a, -1),
+      max: (a) => this.extremum("maduong_moloyo", a, 1),
+      sum: (a) => {
+        const v = a[0];
+        const items = Array.isArray(v) ? v : v instanceof AbuyaTuple ? v.items : null;
+        if (!items) return this.bad("riwo_kwan", v);
+        let allInt = true;
+        let intSum = 0n;
+        let floatSum = 0;
+        for (const x of items) {
+          if (!isNum(x)) return this.bad("riwo_kwan", x);
+          if (typeof x === "bigint" && allInt) {
+            intSum += x;
+          } else {
+            if (allInt) {
+              floatSum = Number(intSum);
+              allInt = false;
+            }
+            floatSum += toFloat(x);
+          }
+        }
+        if (allInt && (intSum < I64_MIN || intSum > I64_MAX)) {
+          throw new AbuyaError("runtime", "integer overflow (64-bit signed)", 0, 0);
+        }
+        return allInt ? intSum : floatSum;
+      },
+      sorted: (a) => {
+        const items = this.seqItems("chan_maber", a[0]);
+        if (items.length <= 1) return items;
+        const allStr = items.every((x) => typeof x === "string");
+        const allNums = items.every((x) => isNum(x));
+        if (!allStr && !allNums) {
+          throw new AbuyaError("runtime", "chan_maber needs all numbers or all strings", 0, 0);
+        }
+        return items.sort((x, y) => {
+          if (allStr) return (x as string) < (y as string) ? -1 : (x as string) > (y as string) ? 1 : 0;
+          if (typeof x === "bigint" && typeof y === "bigint") return x < y ? -1 : x > y ? 1 : 0;
+          return toFloat(x as number | bigint) - toFloat(y as number | bigint);
+        });
+      },
+      reversed: (a) => {
+        const v = a[0];
+        if (typeof v === "string") return Array.from(v).reverse().join("");
+        if (Array.isArray(v)) return v.slice().reverse();
+        if (v instanceof AbuyaTuple) return new AbuyaTuple(v.items.slice().reverse());
+        return this.bad("lok_chien", v);
+      },
+      enumerate: (a) => {
+        const items = this.seqItems("kwan_achiel", a[0]);
+        return items.map((item, idx) => new AbuyaTuple([BigInt(idx), item]));
+      },
+      zip: (a) => {
+        const left = this.seqItems("riwo_ariyo", a[0]);
+        const right = this.seqItems("riwo_ariyo", a[1]);
+        const n = Math.min(left.length, right.length);
+        const out: AbuyaVal[] = [];
+        for (let i = 0; i < n; i++) out.push(new AbuyaTuple([left[i], right[i]]));
+        return out;
+      },
+      chr: (a) => {
+        if (typeof a[0] !== "bigint") return this.bad("kido_ndiko", a[0]);
+        if (a[0] < 0n || a[0] > 0x10ffffn) throw new AbuyaError("runtime", "codepoint out of Unicode range (0..1114111)", 0, 0);
+        return String.fromCodePoint(Number(a[0]));
+      },
+      ord: (a) => {
+        if (typeof a[0] !== "string") return this.bad("namba_ndiko", a[0]);
+        const chars = Array.from(a[0]);
+        if (chars.length !== 1) throw new AbuyaError("runtime", "namba_ndiko expects a single-character string", 0, 0);
+        return BigInt(chars[0].codePointAt(0)!);
+      },
     };
 
     for (const [concept, [term, arity]] of loadBuiltins().entries()) {
       this.builtinEnv.vars.set(term, [new Builtin(term, arity, impl[concept]), true]);
     }
+  }
+
+  private seqItems(name: string, v: AbuyaVal): AbuyaVal[] {
+    if (Array.isArray(v)) return v.slice();
+    if (typeof v === "string") return Array.from(v);
+    if (v instanceof AbuyaTuple) return v.items.slice();
+    if (v instanceof AbuyaSet) return v.values();
+    return this.bad(name, v);
+  }
+
+  private extremum(name: string, a: AbuyaVal[], dir: -1 | 1): AbuyaVal {
+    const items = a.length === 1 && (Array.isArray(a[0]) || a[0] instanceof AbuyaTuple)
+      ? (Array.isArray(a[0]) ? a[0] : a[0].items)
+      : a;
+    if (items.length === 0) throw new AbuyaError("runtime", `${name} needs at least one value`, 0, 0);
+    const allStr = items.every((x) => typeof x === "string");
+    const allNums = items.every((x) => isNum(x));
+    if (!allStr && !allNums) throw new AbuyaError("runtime", `${name} needs all numbers or all strings`, 0, 0);
+    let best = items[0];
+    for (let i = 1; i < items.length; i++) {
+      const cur = items[i];
+      const cmp = allStr
+        ? ((cur as string) < (best as string) ? -1 : (cur as string) > (best as string) ? 1 : 0)
+        : (typeof cur === "bigint" && typeof best === "bigint"
+            ? (cur < best ? -1 : cur > best ? 1 : 0)
+            : (toFloat(cur as number | bigint) < toFloat(best as number | bigint)
+                ? -1
+                : toFloat(cur as number | bigint) > toFloat(best as number | bigint)
+                  ? 1
+                  : 0));
+      if (cmp === dir) best = cur;
+    }
+    return best;
   }
 
   private async tick(): Promise<void> {
@@ -175,7 +427,10 @@ export class Interpreter {
     const t = a[0];
     if (!(t instanceof Task)) return this.bad("join", t);
     if (t.promise) await t.promise;
-    if (t.error !== null) throw new AbuyaError("runtime", `task failed: ${t.error}`, 0, 0);
+    if (t.error !== null) {
+      const msg = `task failed: ${t.error}`;
+      throw new AbuyaError("runtime", msg, 0, 0, runtimeHintFor(msg));
+    }
     return t.result;
   }
 
@@ -216,11 +471,14 @@ export class Interpreter {
   }
 
   private bad(name: string, v: AbuyaVal): never {
-    throw new AbuyaError("runtime", `'${name}' does not accept ${tname(v)}`, 0, 0);
+    const msg = `'${name}' does not accept ${tname(v)}`;
+    throw new AbuyaError("runtime", msg, 0, 0, runtimeHintFor(msg));
   }
 
-  private err(n: A.Pos, msg: string): AbuyaError {
-    return new AbuyaError("runtime", msg, n.line, n.col);
+  private err(n: A.Pos, msg: string, hint?: string): AbuyaError {
+    const e = new AbuyaError("runtime", msg, n.line, n.col, hint ?? runtimeHintFor(msg), this.stack.slice());
+    if (n.file) e.file = n.file;
+    return e;
   }
 
   async run(program: A.Program, echo = false): Promise<void> {
@@ -228,7 +486,10 @@ export class Interpreter {
       await this.runInner(program, echo);
     } catch (ex) {
       if (ex instanceof ThrowSig) {
-        throw new AbuyaError("runtime", `uncaught error: ${show(ex.value)}`, ex.node.line, ex.node.col);
+        const msg = `uncaught error: ${show(ex.value)}`;
+        const err = new AbuyaError("runtime", msg, ex.node.line, ex.node.col, runtimeHintFor(msg), ex.stack);
+        if (ex.node.file) err.file = ex.node.file;
+        throw err;
       }
       throw ex;
     }
@@ -264,6 +525,9 @@ export class Interpreter {
 
   private async exec(s: A.Stmt, env: Env): Promise<void> {
     await this.tick();
+    if (this.debugHook) {
+      this.debugHook.onBeforeExec(s, env, this.depth, this.stack);
+    }
     switch (s.kind) {
       case "Let":
         env.vars.set(s.name, [await this.eval(s.value, env), s.const]);
@@ -295,8 +559,14 @@ export class Interpreter {
             await this.block(s.body, env);
           } catch (ex) {
             if (ex instanceof BreakSig) break;
-            if (ex instanceof ContinueSig) continue;
+            if (ex instanceof ContinueSig) {
+              if (this.debugHook) this.debugHook.onBeforeExec(s, env, this.depth, this.stack);
+              continue;
+            }
             throw ex;
+          }
+          if (this.debugHook) {
+            this.debugHook.onBeforeExec(s, env, this.depth, this.stack);
           }
         }
         break;
@@ -327,9 +597,13 @@ export class Interpreter {
         else if (it instanceof AbuyaSet) items = it.values();
         else throw this.err(s, `cannot iterate over ${tname(it)}`);
 
-        for (const item of items) {
-          const local = new Env(env);
+        for (let idx = 0; idx < items.length; idx++) {
+          const item = items[idx];
+          const local = new Env(env, `kuom ${s.var}`);
           local.vars.set(s.var, [item, false]);
+          if (idx > 0 && this.debugHook) {
+            this.debugHook.onBeforeExec(s, local, this.depth, this.stack);
+          }
           try {
             await this.block(s.body, local);
           } catch (ex) {
@@ -352,7 +626,7 @@ export class Interpreter {
         break;
       }
       case "Throw":
-        throw new ThrowSig(await this.eval(s.value, env), s);
+        throw new ThrowSig(await this.eval(s.value, env), s, this.stack.slice());
       case "Try":
         await this.execTry(s, env);
         break;
@@ -402,7 +676,7 @@ export class Interpreter {
         for (const [pat, body] of s.cases) {
           const b = new Map<string, AbuyaVal>();
           if (this.matchPat(pat, v, b)) {
-            const local = new Env(env);
+            const local = new Env(env, "pimo");
             for (const [k, x] of b.entries()) local.vars.set(k, [x, false]);
             await this.block(body, local);
             break;
@@ -467,7 +741,7 @@ export class Interpreter {
         } else {
           val = ex.value;
         }
-        const local = new Env(env);
+        const local = new Env(env, `kawo ${s.var}`);
         local.vars.set(s.var, [val, false]);
         await this.block(s.handler, local);
       }
@@ -535,7 +809,7 @@ export class Interpreter {
         this.moduleCache.set(p, mod);
       } catch (ce) {
         if (ce instanceof AbuyaError) {
-          throw this.err(s, `in module '${s.path}' line ${ce.line}: ${ce.msg}`);
+          throw this.err(s, `in module '${s.path}' line ${ce.line}: ${ce.msg}`, ce.hint ?? runtimeHintFor(ce.msg));
         }
         throw ce;
       }
@@ -658,7 +932,20 @@ export class Interpreter {
       try {
         return await f.fn(args);
       } catch (ce) {
-        if (ce instanceof AbuyaError) throw this.err(e, ce.msg);
+        if (ce instanceof AbuyaError) {
+          const wrapped = new AbuyaError(
+            ce.kind,
+            ce.msg,
+            e.line,
+            e.col,
+            ce.hint ?? runtimeHintFor(ce.msg),
+            this.stack.slice(),
+          );
+          if (e.file) wrapped.file = e.file;
+          if (ce.expected !== undefined) wrapped.expected = ce.expected;
+          if (ce.actual !== undefined) wrapped.actual = ce.actual;
+          throw wrapped;
+        }
         throw ce;
       }
     }
@@ -692,19 +979,21 @@ export class Interpreter {
     if (this.depth >= MAX_DEPTH) {
       throw this.err(e, "stack overflow (call depth exceeded)");
     }
-    const local = new Env(f.env);
+    const local = new Env(f.env, `tich ${d.name}`);
     this.hoist(d.body, local);
     for (let i = 0; i < d.params.length; i++) {
       const val = i < args.length ? args[i] : await this.eval(d.defaults[i]!, local);
       local.vars.set(d.params[i], [val, false]);
     }
     this.depth += 1;
+    this.stack.push({ name: d.name, line: e.line });
     try {
       for (const s of d.body) await this.exec(s, local);
     } catch (ex) {
       if (ex instanceof ReturnSig) return ex.value;
       throw ex;
     } finally {
+      this.stack.pop();
       this.depth -= 1;
     }
     return null;
@@ -810,12 +1099,13 @@ export async function runSource(
     filename?: string;
     permissions?: string[];
   } = {},
-): Promise<{ stdout: string; stderr: string; code: number; error?: string }> {
+): Promise<{ stdout: string; stderr: string; code: number; error?: string; diagnostics: DiagnosticInfo[] }> {
   const timeoutSec = options.timeoutSec ?? 5.0;
   const maxBytes = options.maxOutputBytes ?? Number.MAX_SAFE_INTEGER;
   const filename = options.filename ?? "main.abu";
   const stdoutLines: string[] = [];
   const stderrLines: string[] = [];
+  const diagnostics: DiagnosticInfo[] = [];
   let outBytes = 0;
 
   const emitOut = (line: string) => {
@@ -832,15 +1122,18 @@ export async function runSource(
     an.analyze(prog);
     for (const w of an.warnings) {
       stderrLines.push(w.render(src, filename, "warning", options.lang));
+      diagnostics.push(w.toDiagnostic(options.lang, "warning"));
     }
     for (const e of an.errors) {
       stderrLines.push(e.render(src, filename, "error", options.lang));
+      diagnostics.push(e.toDiagnostic(options.lang, "error"));
     }
     if (an.errors.length > 0) {
       return {
         stdout: stdoutLines.join("\n"),
         stderr: stderrLines.join("\n") + (stderrLines.length ? "\n" : ""),
         code: 1,
+        diagnostics,
       };
     }
     const deadline = timeoutSec > 0 && Number.isFinite(timeoutSec) ? Date.now() + timeoutSec * 1000 : Number.MAX_SAFE_INTEGER;
@@ -855,23 +1148,43 @@ export async function runSource(
       stdout: stdoutLines.length > 0 ? stdoutLines.join("\n") + "\n" : "",
       stderr: stderrLines.length > 0 ? stderrLines.join("\n") + "\n" : "",
       code: 0,
+      diagnostics,
     };
   } catch (ex) {
     if (ex instanceof TimeoutSig) {
-      return { stdout: "", stderr: "", error: ex.message, code: -1 };
+      diagnostics.push({
+        kind: "timeout",
+        severity: "error",
+        message: ex.message,
+        hint: "Check for an infinite 'kinde' loop or long-running recursion.",
+        line: 1,
+        col: 1,
+      });
+      return { stdout: "", stderr: "", error: ex.message, code: -1, diagnostics };
     }
     if (ex instanceof AbuyaError) {
       stderrLines.push(ex.render(src, filename, "error", options.lang));
+      diagnostics.push(ex.toDiagnostic(options.lang, "error"));
       return {
         stdout: stdoutLines.length > 0 ? stdoutLines.join("\n") + "\n" : "",
         stderr: stderrLines.join("\n") + "\n",
         code: 1,
+        diagnostics,
       };
     }
+    const msg = ex instanceof Error ? ex.message : String(ex);
+    diagnostics.push({
+      kind: "runtime",
+      severity: "error",
+      message: msg,
+      line: 1,
+      col: 1,
+    });
     return {
       stdout: stdoutLines.length > 0 ? stdoutLines.join("\n") + "\n" : "",
-      stderr: (ex instanceof Error ? ex.message : String(ex)) + "\n",
+      stderr: msg + "\n",
       code: 1,
+      diagnostics,
     };
   }
 }
