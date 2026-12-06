@@ -9,7 +9,6 @@ Abuya is an experimental programming language whose source syntax uses proposed 
 
 The project is also a language-technology and terminology effort: its vocabulary is stored in a registry, and the implementation is designed so that terms can be reviewed and updated without rewriting the lexer. The long-term ambition is to build a useful programming environment that reflects Dholuo linguistic identity while remaining practical for software development.
 
-**Important linguistic note:** the Dholuo terms in the current repository are engineering proposals, not validated translations. The vocabulary registry marks them as `unverified`; some constructs deliberately use `PENDING_*` placeholders. Abuya should therefore be described as *Dholuo-inspired* or *Dholuo-oriented*, not as an authoritative or fully translated Dholuo programming language, until fluent Dholuo speakers and linguists have reviewed the terminology.
 
 ---
 
