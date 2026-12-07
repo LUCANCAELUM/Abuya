@@ -1,4 +1,4 @@
-# Abuya ( Algorithmic Bi-tonal unified yield architecture ) language A Dholuo-Inspired Programming Language
+# Abuya ( Algorithmic Bi-tonal unified yield architecture )  A Dholuo-Inspired Programming Language
 
 > **Project status:** Alpha / 0.1.0-alpha (unreleased)  
 > **Source extension:** `.abu`  
