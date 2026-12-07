@@ -234,6 +234,10 @@ function summarizeStmt(s: A.Stmt): string {
       return "pimo ...:";
     case "FuncDef":
       return `tich ${s.name}(...)`;
+    case "Yield":
+      return s.value ? "miyo ..." : "miyo";
+    case "SeqBlock":
+      return s.label ? `chwech ${s.label}:` : "chwech:";
     case "ExprStmt":
       if (s.expr.kind === "Call" && s.expr.callee.kind === "Name") {
         return `${s.expr.callee.name}(...)`;
@@ -486,8 +490,8 @@ export async function debugSource(
           line: ex.line || lastLine,
           col: ex.col || lastCol,
           stmtLabel: `${ex.kind} error`,
-          depth: ex.stack ? ex.stack.length : lastDepth,
-          stack: ex.stack ?? lastStack,
+          depth: ex.stackFrames ? ex.stackFrames.length : lastDepth,
+          stack: ex.stackFrames && ex.stackFrames.length > 0 ? ex.stackFrames : lastStack,
           scopes: errScopes.scopes,
           stdout: currentStdout(),
           errorMessage: ex.msg,

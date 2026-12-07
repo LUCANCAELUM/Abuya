@@ -25,7 +25,9 @@ export type Stmt =
   | MemberAssign
   | ClassDef
   | Match
-  | InterfaceDef;
+  | InterfaceDef
+  | Yield
+  | SeqBlock;
 
 export type Expr =
   | Num
@@ -41,12 +43,19 @@ export type Expr =
   | MapLit
   | Member
   | TupleLit
-  | SetLit;
+  | SetLit
+  | Await;
 
 export type Pattern = PLit | PBind | PSeq | POr;
 
 export interface Program extends Pos { kind: "Program"; body: Stmt[] }
-export interface Let extends Pos { kind: "Let"; name: string; value: Expr; const: boolean }
+export interface Let extends Pos {
+  kind: "Let";
+  name: string;
+  value: Expr;
+  const: boolean;
+  typeAnn?: string | null;
+}
 export interface Assign extends Pos { kind: "Assign"; name: string; value: Expr }
 export interface Print extends Pos { kind: "Print"; args: Expr[] }
 export interface If extends Pos { kind: "If"; cond: Expr; then: Stmt[]; orelse: Stmt[] | null }
@@ -58,6 +67,10 @@ export interface FuncDef extends Pos {
   params: string[];
   body: Stmt[];
   defaults: (Expr | null)[];
+  typeParams?: string[];
+  paramTypes?: (string | null)[];
+  returnType?: string | null;
+  async?: boolean;
 }
 export interface Return extends Pos { kind: "Return"; value: Expr | null }
 export interface Break extends Pos { kind: "Break" }
@@ -88,6 +101,7 @@ export interface MapLit extends Pos { kind: "MapLit"; pairs: [Expr, Expr][] }
 export interface Member extends Pos { kind: "Member"; target: Expr; name: string }
 export interface TupleLit extends Pos { kind: "TupleLit"; items: Expr[] }
 export interface SetLit extends Pos { kind: "SetLit"; items: Expr[] }
+export interface Await extends Pos { kind: "Await"; expr: Expr }
 export interface MemberAssign extends Pos { kind: "MemberAssign"; target: Expr; name: string; value: Expr }
 export interface ClassDef extends Pos {
   kind: "ClassDef";
@@ -95,6 +109,7 @@ export interface ClassDef extends Pos {
   base: Name | null;
   methods: FuncDef[];
   ifaces: Name[];
+  typeParams?: string[];
 }
 export interface PLit extends Pos { kind: "PLit"; value: bigint | number | string | boolean | null }
 export interface PBind extends Pos { kind: "PBind"; name: string | null }
@@ -102,3 +117,5 @@ export interface PSeq extends Pos { kind: "PSeq"; seqKind: "list" | "tuple"; ite
 export interface POr extends Pos { kind: "POr"; alts: Pattern[] }
 export interface Match extends Pos { kind: "Match"; subject: Expr; cases: [Pattern, Stmt[]][] }
 export interface InterfaceDef extends Pos { kind: "InterfaceDef"; name: string; methods: [string, number][] }
+export interface Yield extends Pos { kind: "Yield"; value: Expr | null }
+export interface SeqBlock extends Pos { kind: "SeqBlock"; label: string | null; body: Stmt[] }

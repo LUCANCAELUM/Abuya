@@ -1,24 +1,68 @@
 import * as A from "./ast.js";
+import { analyzeBiTonal, type BiTonalProfile } from "./bitonal.js";
 import { AbuyaError, suggestAbuyaConstruct } from "./errors.js";
-import { loadBuiltins } from "./lexer.js";
+import { loadBuiltinAliases, loadBuiltins } from "./lexer.js";
 
 export interface SymbolEntry {
   kind: "var" | "const" | "func" | "class" | "interface";
   arity: [number, number] | null;
+  typeAnn?: string | null;
+  paramTypes?: (string | null)[];
+  returnType?: string | null;
+  typeParams?: string[];
+  biTonal?: BiTonalProfile;
+}
+
+function normalizeType(t?: string | null): string | null {
+  if (!t) return null;
+  const base = t.replace(/\[.*$/, "").trim();
+  const map: Record<string, string> = {
+    namba_lilo: "int",
+    int: "int",
+    ratong: "float",
+    float: "float",
+    wach: "string",
+    string: "string",
+    adier_miriambo: "bool",
+    bool: "bool",
+    onge: "null",
+    null: "null",
+    jolist: "list",
+    list: "list",
+    mep: "map",
+    map: "map",
+    tup: "tuple",
+    tuple: "tuple",
+    kanyakla: "set",
+    set: "set",
+    gi_moko: "any",
+    any: "any",
+    nonro_onge: "null",
+  };
+  return map[base] ?? base;
 }
 
 export class Analyzer {
   private scopes: Map<string, SymbolEntry>[];
+  private typeParamsStack: Set<string>[] = [];
   diags: Array<["error" | "warning", AbuyaError]> = [];
   private funcDepth = 0;
   private loopDepth = 0;
   private deferredStack: A.FuncDef[][] = [];
+  private pureFuncStack: string[] = [];
+  private funcScopeDepths: number[] = [];
 
   constructor() {
     const builtinScope = new Map<string, SymbolEntry>();
     for (const [term, ar] of loadBuiltins().values()) {
       builtinScope.set(term, { kind: "func", arity: ar });
     }
+    for (const { alias, arity } of loadBuiltinAliases()) {
+      if (!builtinScope.has(alias)) {
+        builtinScope.set(alias, { kind: "func", arity });
+      }
+    }
+    builtinScope.set("chwech", { kind: "func", arity: [0, 1000] });
     this.scopes = [builtinScope, new Map()];
   }
 
@@ -42,6 +86,108 @@ export class Analyzer {
     for (let i = this.scopes.length - 1; i >= 0; i--) {
       const hit = this.scopes[i].get(name);
       if (hit !== undefined) return hit;
+    }
+    return null;
+  }
+
+  private isGenericParam(t: string | null): boolean {
+    if (!t) return false;
+    const base = t.replace(/\[.*$/, "").trim();
+    return this.typeParamsStack.some((s) => s.has(base));
+  }
+
+  private inferExprType(e: A.Expr): string | null {
+    switch (e.kind) {
+      case "Num":
+        return typeof e.value === "bigint" ? "int" : "float";
+      case "Str":
+        return "string";
+      case "Bool":
+        return "bool";
+      case "Null":
+        return "null";
+      case "ListLit":
+        return "list";
+      case "MapLit":
+        return "map";
+      case "TupleLit":
+        return "tuple";
+      case "SetLit":
+        return "set";
+      case "Name": {
+        const s = this.lookup(e.name);
+        return s?.typeAnn ? normalizeType(s.typeAnn) : null;
+      }
+      case "Call":
+        if (e.callee.kind === "Name") {
+          const s = this.lookup(e.callee.name);
+          if (s?.returnType) {
+            const retBase = s.returnType.replace(/\[.*$/, "").trim();
+            if (s.typeParams?.includes(retBase) && s.paramTypes) {
+              for (let i = 0; i < s.paramTypes.length && i < e.args.length; i++) {
+                const pt = s.paramTypes[i]?.replace(/\[.*$/, "").trim();
+                if (pt === retBase) {
+                  return this.inferExprType(e.args[i]);
+                }
+              }
+              return null;
+            }
+            if (!this.isGenericParam(s.returnType)) {
+              return normalizeType(s.returnType);
+            }
+          }
+        }
+        return null;
+      case "Unary":
+        if (e.op === "not") return "bool";
+        return this.inferExprType(e.operand);
+      case "Binary":
+        if (["==", "!=", "<", ">", "<=", ">=", "and", "or"].includes(e.op)) return "bool";
+        if (e.op === "/") return "float";
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  private checkTypeMatch(n: A.Pos, expectedRaw: string | null | undefined, expr: A.Expr, contextLabel: string): void {
+    const expected = normalizeType(expectedRaw);
+    if (!expected || expected === "any" || this.isGenericParam(expectedRaw ?? null)) return;
+    const actual = this.inferExprType(expr);
+    if (!actual || actual === "any") return;
+    if (expected === "float" && actual === "int") return;
+    if (expected !== actual) {
+      this.error(
+        n,
+        `expected ${expected} in ${contextLabel}, got ${actual}`,
+        `Ensure the value matches annotated type '${expectedRaw}'.`,
+      );
+    }
+  }
+
+  private checkBiTonalIdent(n: A.Pos, name: string): BiTonalProfile {
+    const prof = analyzeBiTonal(name);
+    if (prof.tone === "clash") {
+      this.error(
+        n,
+        `bi-tonal error: identifier '${name}' mixes high and low tone markers`,
+        "Use either high tone (á, é, í, ó, ú) for immutable/pure or low tone (à, è, ì, ò, ù) for mutable/effectful.",
+      );
+    }
+    if (prof.atr === "clash") {
+      this.error(
+        n,
+        `bi-tonal ATR harmony error: identifier '${name}' mixes [+ATR] and [-ATR] vowels`,
+        "Dholuo ATR vowel harmony requires consistent [+ATR] (ê, î, ô, û) or [-ATR] (ë, ï, ö, ü, ɛ, ɔ) root vowels.",
+      );
+    }
+    return prof;
+  }
+
+  private lookupWithDepth(name: string): { sym: SymbolEntry; scopeIndex: number } | null {
+    for (let i = this.scopes.length - 1; i >= 0; i--) {
+      const hit = this.scopes[i].get(name);
+      if (hit !== undefined) return { sym: hit, scopeIndex: i };
     }
     return null;
   }
@@ -77,11 +223,11 @@ export class Analyzer {
     return this.diags;
   }
 
-  private block(stmts: A.Stmt[], newScope = true, params: string[] = []): void {
+  private block(stmts: A.Stmt[], newScope = true, params: string[] = [], paramTypes?: (string | null)[]): void {
     if (newScope) this.scopes.push(new Map());
     const top = this.scopes[this.scopes.length - 1];
-    for (const p of params) {
-      top.set(p, { kind: "var", arity: null });
+    for (let i = 0; i < params.length; i++) {
+      top.set(params[i], { kind: "var", arity: null, typeAnn: paramTypes?.[i] ?? null });
     }
     const deferred: A.FuncDef[] = [];
     this.deferredStack.push(deferred);
@@ -89,7 +235,15 @@ export class Analyzer {
     for (const s of stmts) {
       if (s.kind === "FuncDef") {
         const minArity = s.defaults.filter((x) => x === null).length;
-        this.declare(s, s.name, { kind: "func", arity: [minArity, s.params.length] });
+        const prof = this.checkBiTonalIdent(s, s.name);
+        this.declare(s, s.name, {
+          kind: "func",
+          arity: [minArity, s.params.length],
+          paramTypes: s.paramTypes,
+          returnType: s.returnType ?? null,
+          typeParams: s.typeParams,
+          biTonal: prof,
+        });
         deferred.push(s);
       }
     }
@@ -115,13 +269,28 @@ export class Analyzer {
       const saved = this.loopDepth;
       this.loopDepth = 0;
       this.funcDepth += 1;
+      const fProf = analyzeBiTonal(f.name);
+      if (fProf.effect === "pure") {
+        this.pureFuncStack.push(f.name);
+      }
+      this.funcScopeDepths.push(this.scopes.length);
+      if (f.typeParams && f.typeParams.length > 0) {
+        this.typeParamsStack.push(new Set(f.typeParams));
+      }
       if (new Set(f.params).size !== f.params.length) {
         this.error(f, `duplicate parameter in function '${f.name}'`, `Each parameter in 'tich ${f.name}(...)' must have a unique name.`);
       }
       for (const dv of f.defaults) {
         if (dv !== null) this.expr(dv);
       }
-      this.block(f.body, true, f.params);
+      this.block(f.body, true, f.params, f.paramTypes);
+      if (f.typeParams && f.typeParams.length > 0) {
+        this.typeParamsStack.pop();
+      }
+      this.funcScopeDepths.pop();
+      if (fProf.effect === "pure") {
+        this.pureFuncStack.pop();
+      }
       this.funcDepth -= 1;
       this.loopDepth = saved;
     }
@@ -131,15 +300,37 @@ export class Analyzer {
 
   private stmt(s: A.Stmt): void {
     switch (s.kind) {
-      case "Let":
+      case "Let": {
         this.expr(s.value);
-        this.declare(s, s.name, { kind: s.const ? "const" : "var", arity: null });
+        this.checkTypeMatch(s, s.typeAnn, s.value, `'${s.name}'`);
+        const prof = this.checkBiTonalIdent(s, s.name);
+        if (s.const && prof.tone === "low") {
+          this.error(
+            s,
+            `bi-tonal error: low-tone identifier '${s.name}' encodes mutable state and cannot be bound with immutable 'chik'`,
+            `Use 'ket ${s.name} = ...' for mutable low-tone state or give it a high-tone name for immutable ownership.`,
+          );
+        }
+        this.declare(s, s.name, {
+          kind: s.const || prof.mutability === "immutable_owned" ? "const" : "var",
+          arity: null,
+          typeAnn: s.typeAnn ?? this.inferExprType(s.value),
+          biTonal: prof,
+        });
         break;
+      }
       case "Assign": {
         this.expr(s.value);
-        const sym = this.lookup(s.name);
+        const found = this.lookupWithDepth(s.name);
+        const sym = found?.sym ?? null;
         if (sym === null) {
           this.error(s, `undefined name '${s.name}'`, `Declare '${s.name}' with 'ket ${s.name} = ...' before assigning to it.`);
+        } else if (sym.biTonal && sym.biTonal.mutability === "immutable_owned") {
+          this.error(
+            s,
+            `bi-tonal error: high-tone/+ATR identifier '${s.name}' is immutable and cannot be reassigned`,
+            `High-tone or [+ATR] bindings enforce single-assignment immutability; use a low-tone name for mutable state.`,
+          );
         } else if (sym.kind === "const") {
           this.error(
             s,
@@ -152,10 +343,33 @@ export class Analyzer {
             `cannot assign to function '${s.name}'`,
             `Functions declared with 'tich ${s.name}' cannot be reassigned.`,
           );
+        } else {
+          if (this.pureFuncStack.length > 0 && found) {
+            const minLocalScope = this.funcScopeDepths[this.funcScopeDepths.length - 1] ?? 1;
+            if (found.scopeIndex < minLocalScope) {
+              const fnName = this.pureFuncStack[this.pureFuncStack.length - 1];
+              this.error(
+                s,
+                `bi-tonal effect error: pure function '${fnName}' cannot mutate outer variable '${s.name}'`,
+                `Give '${fnName}' a low-tone or [-ATR] name if it must perform side effects.`,
+              );
+            }
+          }
+          if (sym.typeAnn) {
+            this.checkTypeMatch(s, sym.typeAnn, s.value, `'${s.name}'`);
+          }
         }
         break;
       }
       case "Print":
+        if (this.pureFuncStack.length > 0) {
+          const fnName = this.pureFuncStack[this.pureFuncStack.length - 1];
+          this.error(
+            s,
+            `bi-tonal effect error: pure function '${fnName}' cannot perform 'nyis' I/O`,
+            `Remove 'nyis' or rename '${fnName}' with low-tone/[-ATR] morphology for side effects.`,
+          );
+        }
         for (const a of s.args) this.expr(a);
         break;
       case "If":
@@ -204,7 +418,7 @@ export class Analyzer {
             this.error(s, `'${b.name}' is not a class or interface`);
           }
         }
-        this.declare(s, s.name, { kind: "class", arity: null });
+        this.declare(s, s.name, { kind: "class", arity: null, typeParams: s.typeParams });
         const seen = new Set<string>();
         for (const m of s.methods) {
           if (seen.has(m.name)) this.error(m, `duplicate method '${m.name}' in class '${s.name}'`);
@@ -237,9 +451,23 @@ export class Analyzer {
         }
         break;
       case "Throw":
+        if (this.pureFuncStack.length > 0) {
+          const fnName = this.pureFuncStack[this.pureFuncStack.length - 1];
+          this.error(
+            s,
+            `bi-tonal effect error: pure function '${fnName}' cannot raise errors with 'chiw'`,
+          );
+        }
         this.expr(s.value);
         break;
       case "Import":
+        if (this.pureFuncStack.length > 0 && ["@fs", "@net", "@sqlite", "@node"].includes(s.path)) {
+          const fnName = this.pureFuncStack[this.pureFuncStack.length - 1];
+          this.error(
+            s,
+            `bi-tonal effect error: pure function '${fnName}' cannot import effectful module '${s.path}'`,
+          );
+        }
         this.declare(s, s.alias, { kind: "var", arity: null });
         break;
       case "FuncDef":
@@ -254,13 +482,26 @@ export class Analyzer {
         }
         if (s.value !== null) this.expr(s.value);
         break;
+      case "Yield":
+        if (this.funcDepth === 0) {
+          this.error(
+            s,
+            "'yield' ('miyo') outside of a function",
+            "'miyo' can only be used inside a 'tich' coroutine stream function.",
+          );
+        }
+        if (s.value !== null) this.expr(s.value);
+        break;
+      case "SeqBlock":
+        this.block(s.body);
+        break;
       case "Break":
       case "Continue":
         if (this.loopDepth === 0) {
           this.error(
             s,
             "'break'/'continue' ('wuok'/'dhi_nyime') outside of a loop",
-            "'wuok' and 'dhi_nyime' can only be used inside 'kinde', 'kendo', or 'kuom' loops.",
+            "'wuok' and 'dhi_nyime' can only be used inside 'kinde', 'kendo', 'kuom', or 'dwoko' loops.",
           );
         }
         break;
@@ -318,6 +559,9 @@ export class Analyzer {
       case "Unary":
         this.expr(e.operand);
         break;
+      case "Await":
+        this.expr(e.expr);
+        break;
       case "Binary":
         this.expr(e.left);
         this.expr(e.right);
@@ -327,6 +571,20 @@ export class Analyzer {
         for (const a of e.args) this.expr(a);
         if (e.callee.kind === "Name") {
           const sym = this.lookup(e.callee.name);
+          if (this.pureFuncStack.length > 0) {
+            const effectfulBuiltins = new Set([
+              "cwako_tich", "spawn", "yo_oro", "chan", "or_e_yo", "send", "yud_e_yo", "recv",
+              "lor_yo", "close", "kiful_tich", "mutex", "ja_tich", "actor", "or_ni", "send_to", "yud_ka", "ask",
+            ]);
+            const fnName = this.pureFuncStack[this.pureFuncStack.length - 1];
+            if (effectfulBuiltins.has(e.callee.name) || sym?.biTonal?.effect === "effectful") {
+              this.error(
+                e,
+                `bi-tonal effect error: pure function '${fnName}' cannot call effectful '${e.callee.name}'`,
+                `Pure high-tone/[+ATR] functions cannot invoke low-tone or concurrency/I/O side-effecting calls.`,
+              );
+            }
+          }
           if (sym && sym.kind === "func" && sym.arity !== null) {
             const [lo, hi] = sym.arity;
             if (e.args.length < lo || e.args.length > hi) {
@@ -336,6 +594,30 @@ export class Analyzer {
                 `function '${e.callee.name}' expects ${want} argument(s), got ${e.args.length}`,
                 `Check the parameter list of '${e.callee.name}'.`,
               );
+            } else if (sym.paramTypes) {
+              const genericBindings = new Map<string, string>();
+              const tpSet = new Set(sym.typeParams ?? []);
+              for (let i = 0; i < e.args.length && i < sym.paramTypes.length; i++) {
+                const pRaw = sym.paramTypes[i];
+                const pBase = pRaw?.replace(/\[.*$/, "").trim() ?? "";
+                if (pRaw && tpSet.has(pBase)) {
+                  const inferred = this.inferExprType(e.args[i]);
+                  if (inferred && inferred !== "any") {
+                    const bound = genericBindings.get(pBase);
+                    if (!bound) {
+                      genericBindings.set(pBase, inferred);
+                    } else if (bound !== inferred && !(bound === "float" && inferred === "int")) {
+                      this.error(
+                        e.args[i],
+                        `generic type '${pBase}' mismatch in '${e.callee.name}': expected ${bound}, got ${inferred}`,
+                        `Ensure arguments sharing type parameter '${pBase}' have compatible types.`,
+                      );
+                    }
+                  }
+                } else {
+                  this.checkTypeMatch(e.args[i], pRaw, e.args[i], `'${e.callee.name}'`);
+                }
+              }
             }
           }
         }

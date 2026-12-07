@@ -1,4 +1,4 @@
-import { translate } from "./messages.js";
+import { hintToDholuo, kindToDholuo, severityToDholuo, translate } from "./messages.js";
 
 export interface StackFrame {
   name: string;
@@ -43,14 +43,16 @@ const CONCEPT_TO_DHOLUO: Record<string, string> = {
   throw: "chiw",
   import: "kel",
   as: "kaka",
-  finally: "PENDING_FINALLY",
-  match: "PENDING_MATCH",
-  case: "PENDING_CASE",
-  class: "PENDING_CLASS",
-  interface: "PENDING_INTERFACE",
+  finally: "gikone",
+  match: "pimo",
+  case: "kaka_ni",
+  class: "kido_gik",
+  interface: "chik_tich",
+  async: "tich_machiegni",
+  await: "rit_nyaka",
 };
 
-const ENGLISH_ALIAS_SUGGESTIONS: Record<string, string> = {
+export const ENGLISH_ALIAS_SUGGESTIONS: Record<string, string> = {
   let: "ket",
   var: "ket",
   const: "chik",
@@ -62,6 +64,7 @@ const ENGLISH_ALIAS_SUGGESTIONS: Record<string, string> = {
   while: "kinde",
   repeat: "kendo ... sa",
   for: "kuom ... e",
+  in: "e",
   def: "tich",
   func: "tich",
   function: "tich",
@@ -82,7 +85,7 @@ const ENGLISH_ALIAS_SUGGESTIONS: Record<string, string> = {
   try: "tem",
   catch: "kawo",
   except: "kawo",
-  finally: "PENDING_FINALLY",
+  finally: "gikone",
   throw: "chiw",
   raise: "chiw",
   import: "kel",
@@ -94,21 +97,35 @@ const ENGLISH_ALIAS_SUGGESTIONS: Record<string, string> = {
   range: "tong",
   keys: "wach",
   has: "nigi",
-  class: "PENDING_CLASS",
-  interface: "PENDING_INTERFACE",
-  match: "PENDING_MATCH",
-  switch: "PENDING_MATCH",
-  case: "PENDING_CASE",
+  set: "kanyakla",
+  class: "kido_gik",
+  interface: "chik_tich",
+  match: "pimo",
+  switch: "pimo",
+  case: "kaka_ni",
+  async: "tich_machiegni",
+  await: "rit_nyaka",
+  spawn: "cwako_tich",
+  join: "riwo_tich",
+  chan: "yo_oro",
+  send: "or_e_yo",
+  recv: "yud_e_yo",
+  close: "lor_yo",
+  implements: "luwo_chik_mar",
+  mutex: "kiful_tich",
 };
 
 export function formatConceptTerm(concept: string): string {
   const term = CONCEPT_TO_DHOLUO[concept];
-  return term ? `'${term}' (${concept})` : `'${concept}'`;
+  return term ? `'${term}'` : `'${concept}'`;
 }
 
-export function suggestAbuyaConstruct(name: string): string | undefined {
+export function suggestAbuyaConstruct(name: string, lang?: string): string | undefined {
   const mapped = ENGLISH_ALIAS_SUGGESTIONS[name];
   if (mapped) {
+    if (lang === "luo") {
+      return `Abuya tiyo gi Dholuo: ti gi '${mapped}' kar '${name}'.`;
+    }
     return `Abuya uses Dholuo-inspired keywords: use '${mapped}' instead of '${name}'.`;
   }
   return undefined;
@@ -143,11 +160,12 @@ export class AbuyaError extends Error {
   }
 
   toDiagnostic(lang?: string, severity: "error" | "warning" = "error"): DiagnosticInfo {
+    const hint = this.hint ? (lang === "luo" ? hintToDholuo(this.hint) : this.hint) : undefined;
     return {
       kind: this.kind,
       severity,
       message: translate(this.msg, lang),
-      hint: this.hint,
+      hint,
       line: this.line,
       col: this.col,
       file: this.file,
@@ -156,8 +174,11 @@ export class AbuyaError extends Error {
   }
 
   render(source?: string, filename = "<stdin>", severity = "error", lang?: string): string {
+    const isLuo = lang === "luo";
+    const sevLabel = isLuo ? severityToDholuo(severity) : severity;
+    const kindLabel = isLuo ? kindToDholuo(this.kind) : this.kind;
     const out = [
-      `${severity}[${this.kind}]: ${translate(this.msg, lang)}`,
+      `${sevLabel}[${kindLabel}]: ${translate(this.msg, lang)}`,
       `  --> ${filename}:${this.line}:${this.col}`,
     ];
     if (source !== undefined) {
@@ -169,11 +190,13 @@ export class AbuyaError extends Error {
       }
     }
     if (this.stackFrames && this.stackFrames.length > 0) {
-      const trace = this.stackFrames.map((f) => `tich ${f.name} (line ${f.line})`).join(" -> ");
-      out.push(`  = stack: ${trace}`);
+      const lineWord = isLuo ? "layn" : "line";
+      const trace = this.stackFrames.map((f) => `tich ${f.name} (${lineWord} ${f.line})`).join(" -> ");
+      out.push(`  = ${isLuo ? "lor_tich" : "stack"}: ${trace}`);
     }
     if (this.hint) {
-      out.push(`  = hint: ${this.hint}`);
+      const renderedHint = isLuo ? hintToDholuo(this.hint) : this.hint;
+      out.push(`  = ${isLuo ? "paro" : "hint"}: ${renderedHint}`);
     }
     return out.join("\n");
   }

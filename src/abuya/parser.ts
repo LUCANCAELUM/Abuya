@@ -7,7 +7,7 @@ function describe(t: Tok): string {
   if (t.type === "NL") return "end of line";
   if (t.type === "INDENT" || t.type === "DEDENT") return "indentation change";
   if (t.type === "KW") {
-    return `keyword ${t.surface ? `'${t.surface}' (${String(t.value)})` : formatConceptTerm(String(t.value))}`;
+    return `keyword ${t.surface ? `'${t.surface}'` : formatConceptTerm(String(t.value))}`;
   }
   return typeof t.value === "string" ? `'${t.value}'` : String(t.value);
 }
@@ -59,6 +59,41 @@ class Parser {
     return this.advance();
   }
 
+  private typeName(): string {
+    const t = this.peek();
+    if (t.type !== "ID" && t.type !== "KW") {
+      throw this.err(`expected a type name, found ${describe(t)}`, t);
+    }
+    this.advance();
+    let name = t.type === "KW" ? (t.surface ?? String(t.value)) : String(t.value);
+    if (this.isOp("[")) {
+      this.advance();
+      const args: string[] = [];
+      if (!this.isOp("]")) {
+        args.push(this.typeName());
+        while (this.isOp(",")) {
+          this.advance();
+          args.push(this.typeName());
+        }
+      }
+      this.expectOp("]", " to close generic type");
+      name += `[${args.join(", ")}]`;
+    }
+    return name;
+  }
+
+  private typeParams(): string[] {
+    const params: string[] = [];
+    if (!this.isOp("[")) return params;
+    this.advance();
+    while (!this.isOp("]")) {
+      if (params.length > 0) this.expectOp(",", " between type parameters");
+      params.push(String(this.expect("ID", "expected generic type parameter name").value));
+    }
+    this.expectOp("]", " to close type parameters");
+    return params;
+  }
+
   program(): A.Program {
     const body: A.Stmt[] = [];
     while (this.peek().type !== "EOF") {
@@ -83,6 +118,59 @@ class Parser {
     return stmts;
   }
 
+  private parseFuncDef(isAsync = false): A.FuncDef {
+    const pos = { line: this.peek().line, col: this.peek().col };
+    const funcHint = "Syntax: tich name(a, b = 0):\n    dok a + b";
+    this.advance(); // consume 'tich'
+    const name = String(this.expect("ID", "expected function name after 'tich'", funcHint).value);
+    const tParams = this.typeParams();
+    this.expectOp("(", " after function name", funcHint);
+    const params: string[] = [];
+    const defaults: (A.Expr | null)[] = [];
+    const paramTypes: (string | null)[] = [];
+    while (!this.isOp(")")) {
+      if (params.length > 0) this.expectOp(",", " between parameters", funcHint);
+      const pt = this.expect("ID", "expected parameter name", funcHint);
+      params.push(String(pt.value));
+      let pType: string | null = null;
+      if (this.isOp(":")) {
+        this.advance();
+        pType = this.typeName();
+      }
+      paramTypes.push(pType);
+      if (this.isOp("=")) {
+        this.advance();
+        defaults.push(this.expr());
+      } else if (defaults.some((x) => x !== null)) {
+        throw this.err(
+          "non-default parameter follows a default parameter",
+          pt,
+          "Place parameters with '= default' after all required parameters in 'tich'.",
+        );
+      } else {
+        defaults.push(null);
+      }
+    }
+    this.expectOp(")", " after parameters", funcHint);
+    let returnType: string | null = null;
+    if (this.isOp("->")) {
+      this.advance();
+      returnType = this.typeName();
+    }
+    return {
+      kind: "FuncDef",
+      name,
+      params,
+      body: this.block("function header", funcHint),
+      defaults,
+      ...(tParams.length > 0 ? { typeParams: tParams } : {}),
+      ...(paramTypes.some((x) => x !== null) ? { paramTypes } : {}),
+      ...(returnType ? { returnType } : {}),
+      ...(isAsync ? { async: true } : {}),
+      ...pos,
+    };
+  }
+
   private statement(): A.Stmt {
     const t = this.peek();
     const pos = { line: t.line, col: t.col };
@@ -100,8 +188,20 @@ class Parser {
         const declHint = `Syntax: ${kw} name = value`;
         this.advance();
         const name = String(this.expect("ID", `expected a name after '${kw}'`, declHint).value);
+        let typeAnn: string | null = null;
+        if (this.isOp(":")) {
+          this.advance();
+          typeAnn = this.typeName();
+        }
         this.expectOp("=", ` in '${kw}' declaration`, declHint);
-        const node: A.Let = { kind: "Let", name, value: this.expr(), const: c === "const", ...pos };
+        const node: A.Let = {
+          kind: "Let",
+          name,
+          value: this.expr(),
+          const: c === "const",
+          ...(typeAnn ? { typeAnn } : {}),
+          ...pos,
+        };
         this.expect("NL", "expected end of line", declHint);
         return node;
       }
@@ -166,32 +266,22 @@ class Parser {
           ...pos,
         };
       }
-      if (c === "func") {
-        const funcHint = "Syntax: tich name(a, b = 0):\n    dok a + b";
+      if (c === "async") {
         this.advance();
-        const name = String(this.expect("ID", "expected function name after 'tich'", funcHint).value);
-        this.expectOp("(", " after function name", funcHint);
-        const params: string[] = [];
-        const defaults: (A.Expr | null)[] = [];
-        while (!this.isOp(")")) {
-          if (params.length > 0) this.expectOp(",", " between parameters", funcHint);
-          const pt = this.expect("ID", "expected parameter name", funcHint);
-          params.push(String(pt.value));
-          if (this.isOp("=")) {
-            this.advance();
-            defaults.push(this.expr());
-          } else if (defaults.some((x) => x !== null)) {
-            throw this.err(
-              "non-default parameter follows a default parameter",
-              pt,
-              "Place parameters with '= default' after all required parameters in 'tich'.",
-            );
-          } else {
-            defaults.push(null);
-          }
+        if (!this.isKw("func")) {
+          throw this.err(
+            "expected 'tich' after 'tich_machiegni'",
+            undefined,
+            "Syntax: tich_machiegni tich name():\n    dok ...",
+          );
         }
-        this.expectOp(")", " after parameters", funcHint);
-        return { kind: "FuncDef", name, params, body: this.block("function header", funcHint), defaults, ...pos };
+        const fn = this.parseFuncDef(true);
+        fn.line = pos.line;
+        fn.col = pos.col;
+        return fn;
+      }
+      if (c === "func") {
+        return this.parseFuncDef(false);
       }
       if (c === "try") {
         const tryHint = "Syntax:\ntem:\n    ...\nkawo err:\n    nyis err";
@@ -209,11 +299,11 @@ class Parser {
         }
         if (this.isKw("finally")) {
           this.advance();
-          finalBlock = this.block("'PENDING_FINALLY' ('finally')", "Syntax: PENDING_FINALLY:\n    ...");
+          finalBlock = this.block("'gikone'", "Syntax: gikone:\n    ...");
         }
         if (handler === null && finalBlock === null) {
           throw this.err(
-            "expected the 'catch' ('kawo') or 'finally' ('PENDING_FINALLY') keyword after the try block",
+            "expected 'kawo' or 'gikone' after 'tem' block",
             undefined,
             tryHint,
           );
@@ -221,9 +311,10 @@ class Parser {
         return { kind: "Try", body, var: varName, handler, final: finalBlock, ...pos };
       }
       if (c === "class") {
-        const classHint = "Syntax: PENDING_CLASS Name:\n    tich init(self):\n        ...";
+        const classHint = "Syntax: kido_gik Name:\n    tich init(self):\n        ...";
         this.advance();
         const name = String(this.expect("ID", "expected class name", classHint).value);
+        const typeParams = this.typeParams();
         let base: A.Name | null = null;
         let ifaces: A.Name[] = [];
         if (this.isOp("(")) {
@@ -257,10 +348,18 @@ class Parser {
           methods.push(st);
         }
         this.expect("DEDENT", "expected end of class body");
-        return { kind: "ClassDef", name, base, methods, ifaces, ...pos };
+        return {
+          kind: "ClassDef",
+          name,
+          base,
+          methods,
+          ifaces,
+          ...(typeParams.length > 0 ? { typeParams } : {}),
+          ...pos,
+        };
       }
       if (c === "interface") {
-        const ifaceHint = "Syntax: PENDING_INTERFACE Name:\n    tich method(self, arg)";
+        const ifaceHint = "Syntax: chik_tich Name:\n    tich method(self, arg)";
         this.advance();
         const name = String(this.expect("ID", "expected interface name", ifaceHint).value);
         this.expectOp(":", " after interface header", ifaceHint);
@@ -270,7 +369,7 @@ class Parser {
         while (this.peek().type !== "DEDENT" && this.peek().type !== "EOF") {
           if (!this.isKw("func")) {
             throw this.err(
-              "only method signatures (func name(params)) are allowed in an interface",
+              "only method signatures (tich name(params)) are allowed in an interface",
               undefined,
               "Declare interface methods using 'tich name(self, ...)' without a body.",
             );
@@ -282,8 +381,16 @@ class Parser {
           while (!this.isOp(")")) {
             if (ps.length > 0) this.expectOp(",", " between parameters", ifaceHint);
             ps.push(String(this.expect("ID", "expected parameter name", ifaceHint).value));
+            if (this.isOp(":")) {
+              this.advance();
+              this.typeName();
+            }
           }
           this.advance();
+          if (this.isOp("->")) {
+            this.advance();
+            this.typeName();
+          }
           this.expect("NL", "expected end of line after method signature", ifaceHint);
           methods.push([mn, ps.length]);
         }
@@ -291,7 +398,7 @@ class Parser {
         return { kind: "InterfaceDef", name, methods, ...pos };
       }
       if (c === "match") {
-        const matchHint = "Syntax:\nPENDING_MATCH value:\n    PENDING_CASE 1:\n        ...";
+        const matchHint = "Syntax:\npimo value:\n    kaka_ni 1:\n        ...";
         this.advance();
         const subj = this.expr();
         this.expectOp(":", " after match subject", matchHint);
@@ -304,9 +411,9 @@ class Parser {
           cases.push([pat, this.block("case pattern", matchHint)]);
         }
         if (cases.length === 0) {
-          throw this.err("expected at least one 'case' ('PENDING_CASE') in match", undefined, matchHint);
+          throw this.err("expected at least one 'kaka_ni' in 'pimo'", undefined, matchHint);
         }
-        this.expect("DEDENT", "expected 'case' ('PENDING_CASE') or end of match block", matchHint);
+        this.expect("DEDENT", "expected 'kaka_ni' or end of match block", matchHint);
         return { kind: "Match", subject: subj, cases, ...pos };
       }
       if (c === "throw") {
@@ -339,6 +446,72 @@ class Parser {
         this.expect("NL", "expected end of line");
         return c === "break" ? { kind: "Break", ...pos } : { kind: "Continue", ...pos };
       }
+      if (c === "yield") {
+        this.advance();
+        let v: A.Expr | null = null;
+        if (this.peek().type !== "NL") v = this.expr();
+        this.expect("NL", "expected end of line", "Syntax: miyo expression");
+        return { kind: "Yield", value: v, ...pos };
+      }
+      if (c === "seq_block") {
+        if (this.isOp(":", 1)) {
+          this.advance();
+          return {
+            kind: "SeqBlock",
+            label: null,
+            body: this.block("sequence ('chwech')", "Syntax: chwech:\n    ..."),
+            ...pos,
+          };
+        }
+        if (this.peek(1).type === "ID" && this.isOp(":", 2)) {
+          this.advance();
+          const label = String(this.advance().value);
+          return {
+            kind: "SeqBlock",
+            label,
+            body: this.block("sequence ('chwech')", "Syntax: chwech name:\n    ..."),
+            ...pos,
+          };
+        }
+        if (!this.isOp("(", 1)) {
+          throw this.err(
+            "expected ':' or '(' after 'chwech'",
+            t,
+            "Use 'chwech:' / 'chwech name:' for a sequence block, or 'chwech(a, b, ...)' for a sequence value.",
+          );
+        }
+      }
+      if (c === "loop_iter") {
+        this.advance();
+        if (this.peek().type === "ID" && this.isKw("in", 1)) {
+          const varName = String(this.advance().value);
+          this.advance();
+          const iterable = this.expr();
+          return {
+            kind: "For",
+            var: varName,
+            iterable,
+            body: this.block("iteration ('dwoko')", "Syntax: dwoko item e collection:\n    ..."),
+            ...pos,
+          };
+        }
+        const e = this.expr();
+        if (this.isKw("times")) {
+          this.advance();
+          return {
+            kind: "Repeat",
+            count: e,
+            body: this.block("iteration ('dwoko')", "Syntax: dwoko count sa:\n    ..."),
+            ...pos,
+          };
+        }
+        return {
+          kind: "While",
+          cond: e,
+          body: this.block("iteration ('dwoko')", "Syntax: dwoko condition:\n    ..."),
+          ...pos,
+        };
+      }
       if (c === "else") {
         throw this.err(
           "'else' ('to') keyword without a matching 'if' ('ka')",
@@ -346,12 +519,12 @@ class Parser {
           "Place 'to:' at the same indentation level immediately after a 'ka ...:' block.",
         );
       }
-      const exprKw = new Set(["true", "false", "null", "not"]);
+      const exprKw = new Set(["true", "false", "null", "not", "await", "seq_block"]);
       if (!exprKw.has(c)) {
         throw this.err(
           `keyword '${t.surface ?? c}' (${c}) is a proposed vocabulary term not yet supported as a statement`,
           t,
-          "Check the Playground Docs viewer for currently implemented Abuya keywords vs proposed lexicon entries.",
+          "Check 'gwedo chik' for supported Abuya keywords.",
         );
       }
     }
@@ -364,7 +537,6 @@ class Parser {
       return node;
     }
 
-    // Check for mistaken English/Python/JS statement keyword like `print "hi"` or `if x > 1:`
     const englishSuggestion = t.type === "ID" ? suggestAbuyaConstruct(String(t.value)) : undefined;
 
     const e = this.expr();
@@ -461,7 +633,21 @@ class Parser {
   }
 
   private expr(): A.Expr {
-    return this.orExpr();
+    return this.pipeExpr();
+  }
+
+  private pipeExpr(): A.Expr {
+    let l = this.orExpr();
+    while (this.isOp("|>")) {
+      const t = this.advance();
+      const rhs = this.orExpr();
+      if (rhs.kind === "Call") {
+        l = { kind: "Call", callee: rhs.callee, args: [l, ...rhs.args], line: t.line, col: t.col };
+      } else {
+        l = { kind: "Call", callee: rhs, args: [l], line: t.line, col: t.col };
+      }
+    }
+    return l;
   }
 
   private orExpr(): A.Expr {
@@ -533,6 +719,10 @@ class Parser {
       const t = this.advance();
       return { kind: "Unary", op: "-", operand: this.unary(), line: t.line, col: t.col };
     }
+    if (this.isKw("await")) {
+      const t = this.advance();
+      return { kind: "Await", expr: this.unary(), line: t.line, col: t.col };
+    }
     return this.call();
   }
 
@@ -589,6 +779,10 @@ class Parser {
     if (t.type === "KW" && t.value === "null") {
       this.advance();
       return { kind: "Null", ...pos };
+    }
+    if (t.type === "KW" && t.value === "seq_block" && this.isOp("(", 1)) {
+      this.advance();
+      return { kind: "Name", name: t.surface ?? "chwech", ...pos };
     }
     if (this.isOp("{")) {
       this.advance();
@@ -657,7 +851,7 @@ class Parser {
       throw this.err(
         `expected an expression, found ${describe(t)}`,
         t,
-        `Keyword '${t.surface ?? c}' (${c}) cannot be used as a value or variable name.`,
+        `Keyword '${t.surface ?? c}' cannot be used as a value or variable name.`,
       );
     }
     throw this.err(`expected an expression, found ${describe(t)}`, t);

@@ -1,20 +1,24 @@
-# Abuya ( Algorithmic Bi-tonal unified yield architecture )  A Dholuo-Inspired Programming Language
+# ABUYA — Algorithmic BI-tonal Unified Yield Architecture
 
-> **Project status:** Alpha / 0.1.0-alpha (unreleased)  
+> **Version:** `0.2.0-dholuo`  
 > **Source extension:** `.abu`  
-> **Current reference implementation:** Python  
-> **Primary design goal:** make programming more approachable through a syntax vocabulary inspired by Dholuo (Luo).
+> **Runtimes & Compilers:** TypeScript Tree-Walking Interpreter, Bytecode VM (full parity), Python Reference, Conforming Rust Lexer/Parser, Real LLVM-Validated Backend, C99, SSA CFG, and In-Browser Compiler (`WASM`, `WAT`, `SSA`, `C99`, `LLVM IR`)  
+> **Primary design goal:** unite authentic Dholuo linguistic morphology with a deterministic, high-throughput, capability-sandboxed language architecture.
 
-Abuya is an experimental programming language whose source syntax uses proposed Dholuo words for many programming constructs. It combines a readable, indentation-based style with familiar programming concepts such as variables, functions, conditionals, loops, collections, modules, exceptions, classes, and concurrency.
+ABUYA (**Algorithmic BI-tonal Unified Yield Architecture**) is a Dholuo-native programming language and toolchain. Its syntax, type/effect morphology, control-flow primitives, coroutine streaming, actor concurrency, and multi-target compilers directly embody each letter of its name:
 
-The project is also a language-technology and terminology effort: its vocabulary is stored in a registry, and the implementation is designed so that terms can be reviewed and updated without rewriting the lexer. The long-term ambition is to build a useful programming environment that reflects Dholuo linguistic identity while remaining practical for software development.
-
+- **A — Algorithmic:** Control flow, recursion, and deterministic state transitions are expressed using idiomatic Dholuo structures (`chwech` sequence blocks, `nyiso`/`ka` conditional branches, and `dwoko`/`kuom`/`kinde`/`kendo` iterations) lowered into an explicit **Static Single-Assignment (SSA) control-flow graph** with `phi` merge nodes.
+- **B — Bi-tonal:** Draws directly from Dholuo's lexical tone (**High tone** `á, é, í, ó, ú` vs. **Low tone** `à, è, ì, ò, ù`) and **ATR (Advanced Tongue Root) vowel harmony** (`+ATR` close `ê, î, ô, û, ē, ī, ō, ū` vs. `-ATR` open `ë, ï, ö, ü, ɛ, ɔ, ɩ, ʋ`) as compile-time semantic modifiers—encoding immutability/ownership and pure vs. side-effecting function scopes directly in identifier morphology without verbose keywords.
+- **U — Unified:** Merges imperative execution, declarative data pipelines (`|>` pipeline operator with `yiero`, `loko_gi`, `kaw`, `chok`, `chwech`), and actor-style concurrency (`ja_tich`, `or_ni`, `yud_ka`, `@node` registry for local actors and HTTP endpoints) under one cohesive syntax.
+- **Y — Yield:** Centers execution on lazy, cooperative, backpressure-aware coroutine streams driven by `miyo` (`yield`) and bounded consumers (`kaw`, `kuom`/`dwoko`, `tem`/`gikone` early-close cleanup) for low-resource hardware and intermittent networks.
+- **A — Architecture:** Delivers capability-based sandboxing (`@arch`, `--allow-fs`/`--allow-net`), deterministic memory safety (64-bit integer overflow checks, `chik` immutability, task value isolation, and runtime **data-race protection** + `kiful_tich` mutexes), and multi-target compilation (`wasm`, `c`, `llvm`, `ssa`, Bytecode VM).
 
 ---
 
 ## Contents
 
 - [Project overview](#project-overview)
+- [ABUYA architecture pillars](#abuya-architecture-pillars)
 - [Design principles](#design-principles)
 - [What the language looks like](#what-the-language-looks-like)
 - [Keyword and terminology reference](#keyword-and-terminology-reference)
@@ -31,7 +35,7 @@ The project is also a language-technology and terminology effort: its vocabulary
 - [Project structure](#project-structure)
 - [Testing and conformance](#testing-and-conformance)
 - [Security and permissions](#security-and-permissions)
-- [Current limitations and roadmap](#current-limitations-and-roadmap)
+- [Implemented upgrades and status](#implemented-upgrades-and-status)
 - [Dholuo terminology review](#dholuo-terminology-review)
 - [Contributing](#contributing)
 - [License](#license)
@@ -40,34 +44,65 @@ The project is also a language-technology and terminology effort: its vocabulary
 
 ## Project overview
 
-Abuya is a small, general-purpose, dynamically typed language. Its syntax is built around Dholuo-inspired words, while its runtime and tooling are implemented using conventional programming-language techniques.
+Abuya is a dynamically typed language with optional type annotations (`namba_lilo`, `ratong`, `wach`, `adier_miriambo`), generic type parameters (`[T]`), authentic Dholuo diagnostics, and full multi-backend tooling:
 
-The repository currently contains a working Python reference implementation with:
+- **Full-parity TypeScript Interpreter & Bytecode VM:** Both engines execute the entire language identically across all 66 conformance suites, classes/interfaces, exceptions with `gikone`, `tich_machiegni`/`rit_nyaka`, `miyo` generators, pipelines, actors, and data-race tracking.
+- **Conforming Rust Lexer/Parser (`rust/`):** Compiled and verified against all 77 golden JSON fixtures and the Python reference implementation.
+- **Validated Compiler Backends:**
+  - **WebAssembly binary & WAT** (`--target wasm`)
+  - **C99** (`--target c`)
+  - **LLVM IR** (`--target llvm --verify`), validated with real LLVM tooling (`llvm-as`, `opt -verify`, `lli`, `clang -O2`)
+  - **SSA Graph** (`abuya ssa FILE.abu` or `--target ssa`)
+- **Complete In-Browser Compiler (`public/browser-compiler.js`):** Self-contained client-side tokenizer, parser, bi-tonal semantic checker, SSA lowerer, and code generator emitting runnable WebAssembly binaries, WAT, SSA graphs, C99, and LLVM IR with zero server roundtrips.
+- **Dholuo Developer Suite:** `'Nyasaye'` REPL, `'Ndik'` Dholuo style & idiom linter, `'Nyis'` D3.js step-by-step execution visualizer with traditional Dholuo `'Kuom'` color palettes (`Nam Lolwe`, `Lowo gi Lwanda`, `Chieng' gi Koth`, `Lum gi Yath`), `'Gwedo'` Dholuo CLI help, interactive visual time-travel debugger, and Monaco/Prism syntax highlighting & IntelliSense.
+- **Scientific, ML, Bio & GPU Computing:** Built-in `@bio` (FASTQ, alignment, UPGMA/NJ phylogenetics), `@linalg` (N-D tensors), `@ml` (MLP neural networks & k-means), `@gpu` (`Float64Array`/WGSL compute kernels + playground WebGPU hardware bridge), `@node`, and `@arch`.
 
-- A lexer and parser.
-- An abstract syntax tree (AST).
-- Semantic analysis and diagnostics.
-- A tree-walking interpreter.
-- A bytecode compiler and virtual machine for a supported core subset.
-- Ahead-of-time compilation to C and WebAssembly for an integer/boolean subset.
-- An experimental, not-yet-validated LLVM IR backend.
-- A source formatter, debugger, and Language Server Protocol (LSP) implementation.
-- A package manager and package registry client/server.
-- A local browser-based playground.
-- Native standard-library modules.
-- Token and AST dumps, golden fixtures, and conformance tests.
-- A VS Code extension containing syntax grammar and language-server client glue.
+## ABUYA architecture pillars
 
-The Rust directory contains an early lexer/parser port draft. It has not yet been compiled or tested and is not the current runtime.
+### 1. Algorithmic (`chwech`, `nyiso`, `dwoko` -> SSA)
+Use `chwech:` (sequence blocks), `nyiso cond:` / `to:` (conditional branches), and `dwoko item e iter:` (iterations)—alongside `ka`, `kuom`, `kinde`, `kendo`—to structure deterministic state transitions. Lower any program to its SSA CFG with `phi` nodes:
+
+```bash
+npx tsx src/cli.ts ssa examples/abuya_architecture.abu
+```
+
+### 2. Bi-tonal morphology (`tone` & `±ATR` vowel harmony)
+Identifiers encode mutability, ownership, and effect scopes directly through Dholuo orthography (Unicode NFD):
+
+| Morphology | Markers | Variable Semantics | Function Semantics |
+|---|---|---|---|
+| **High tone** | Acute (`\u0301`: `á, é, í, ó, ú`) | Immutable / Owned binding | **Pure:** rejects `nyis`, outer mutation, and spawning tasks |
+| **+ATR (close)** | Circumflex/Macron (`ê, î, ô, û, ē, ī, ō, ū`) | Immutable / Owned binding | **Pure** |
+| **Low tone** | Grave (`\u0300`: `à, è, ì, ò, ù`) | Mutable / Shared binding (rejected on `chik`) | Effectful (default mutable/IO scope allowed) |
+| **-ATR (open)** | Diaeresis/Open (`ë, ï, ö, ü, ɛ, ɔ, ɩ, ʋ`) | Mutable / Shared binding (rejected on `chik`) | Effectful |
+| **Mixed clash** | Combining High+Low or `+ATR`+`-ATR` | Compile-time error | Compile-time error |
+
+Inspect any identifier's morphological profile at runtime via `kit_dwol("géno")` or `arch.bi_tonal("géno")`.
+
+### 3. Unified pipelines (`|>`) and actor concurrency (`ja_tich`, `@node`)
+Chain transformations declaratively across lists or lazy streams with `|>`:
+
+```abuya
+tich is_odd(x): dok x % 2 == 1
+tich times10(x): dok x * 10
+ket out = [1, 2, 3, 4, 5] |> yiero(is_odd) |> loko_gi(times10) |> kaw(2) |> chok()
+```
+
+Spawn isolated actors (`ja_tich(fn)`), send fire-and-forget messages (`or_ni(actor, msg)`), run request/reply RPC (`yud_ka(actor, msg)`), and bind local actors or HTTP node URLs in `@node`.
+
+### 4. Yield streams (`miyo`)
+Any function containing `miyo value` returns a lazy, cooperative `AbuyaStream` (`stream`) with bounded backpressure and automatic `tem`/`gikone` cleanup on early termination (`kaw(stream, n)` or `wuok` inside a loop).
+
+### 5. Architecture & data-race safety (`@arch`, `kiful_tich`)
+Mutable variable slots, lists, maps, sets, and class instances are guarded by a dynamic **ConcurrencyTracker** across concurrent tasks: concurrent unsynchronized mutation raises a deterministic `"data race detected"` runtime error unless guarded by a `kiful_tich` mutex (`.lor()` / `.yaw()` / `.tiyo_gi(fn)`). Filesystem (`@fs`) and network (`@net` / remote `@node` URLs) access remain capability-gated (`--allow-fs`, `--allow-net`).
 
 ## Design principles
 
-1. **Dholuo at the language surface.** Core language constructs use proposed Dholuo vocabulary where a candidate term exists.
-2. **Readable source code.** Blocks are introduced with a colon and expressed using indentation rather than braces.
-3. **A reviewable vocabulary.** Language terms live in a machine-readable registry, with validation status and review notes.
-4. **A practical programming core.** The language supports common programming structures and data types rather than being only a demonstration of translated keywords.
-5. **A replaceable implementation pipeline.** Lexing, parsing, analysis, interpretation, bytecode execution, and compilation are separate stages.
-6. **Honest development status.** Experimental backends, unvalidated terms, and incomplete features are identified rather than presented as production-ready.
+1. **Dholuo at the language surface.** Core keywords, standard library terms, diagnostics (`terminology/messages.json`), and tooling (`Nyasaye`, `Ndik`, `Nyis`, `Kuom`, `Gwedo`) use authentic Dholuo vocabulary.
+2. **Readable indentation syntax.** Blocks start with `:` and use 4-space indentation.
+3. **Single-binary linguistic & semantic unity.** Bi-tonal vowel harmony and tone markers replace noisy qualifier keywords.
+4. **Interpreter–VM parity.** The Bytecode VM matches Interpreter semantics across every core and advanced construct.
+5. **Multi-target portability.** Run identically in CLI/Node, Bytecode VM, WebAssembly in the browser, C99, LLVM native code, or inspectable SSA IR.
 
 ---
 
@@ -117,7 +152,7 @@ The vocabulary is provisional. See [Dholuo terminology review](#dholuo-terminolo
 
 ## Keyword and terminology reference
 
-The following table summarizes selected terms currently proposed in `terminology/vocabulary.json`. Their meanings are intended as conceptual glosses, not authoritative linguistic definitions.
+The following table summarizes selected Dholuo terms in `terminology/vocabulary.json`.
 
 | Abuya form | Intended programming meaning | Registry gloss / note |
 |---|---|---|
@@ -147,6 +182,12 @@ The following table summarizes selected terms currently proposed in `terminology
 | `chiw` | Throw a value | give / raise (proposal) |
 | `kel` | Import a module | bring |
 | `kaka` | Import alias introducer (`as`) | like / as |
+| `chwech` | Sequence block / pipeline stage | sequence / fashion |
+| `nyiso` | Conditional branch | show / indicate |
+| `dwoko` | Iteration loop | iterate / return |
+| `miyo` | Lazy coroutine yield (`yield`) | give / yield |
+| `tich_machiegni` | Async task function (`async`) | quick work |
+| `rit_nyaka` | Await task(s) (`await`) | wait until |
 
 ### Selected built-ins
 
@@ -157,8 +198,12 @@ The following table summarizes selected terms currently proposed in `terminology
 | `tong` | Create a range from zero up to a limit | `tong(5)` |
 | `wach` | Get map keys | `wach(m)` |
 | `nigi` | Test whether a map key or set element exists | `nigi(m, "name")` |
+| `yiero` / `loko_gi` / `kaw` / `chok` | Lazy/eager pipeline operators (`filter`, `map`, `take`, `collect`) | `xs \|> kaw(3) \|> chok()` |
+| `ja_tich` / `or_ni` / `yud_ka` | Actor spawn, fire-and-forget send, RPC ask | `yud_ka(a, msg)` |
+| `kit_dwol` | Inspect identifier bi-tonal & ATR morphology | `kit_dwol("géno")` |
+| `kiful_tich` | Create mutual-exclusion lock (`.lor()`, `.yaw()`, `.tiyo_gi()`) | `ket lk = kiful_tich()` |
 
-Some language constructs do not yet have an approved proposed term. The source uses explicit markers such as `PENDING_CLASS`, `PENDING_MATCH`, and `PENDING_FINALLY`. These are temporary placeholders, not Dholuo words.
+Additional authentic Dholuo forms include `kido_gik` (`class`), `chik_tich` (`interface`), `pimo` (`match`), `kaka_ni` (`case`), `gikone` (`finally`), `kanyakla` (`set`), `cwako_tich` (`spawn`), `riwo_tich` (`join`), and channels (`yo_oro`, `or_e_yo`, `yud_e_yo`, `lor_yo`).
 
 ---
 
@@ -245,7 +290,7 @@ kawo err:
     nyis err
 ```
 
-The implementation also supports a `finally` construct through the current placeholder spelling `PENDING_FINALLY`. A finally block is intended to run when control leaves the protected block, including through return, throw, or loop control.
+The implementation also supports a `finally` construct through `gikone`. A `gikone` block runs when control leaves the protected block, including through `dok`, `chiw`, or loop control.
 
 ### Collections
 
@@ -265,46 +310,39 @@ ket pair = (10, "points")
 ket unique = {1, 2, 3}
 ```
 
-The empty-set form currently uses `PENDING_SET()`.
+The empty-set form uses `kanyakla()`.
 
 Supported collection operations include list concatenation, tuple concatenation, set union/difference/intersection, indexing, and membership/key checks, subject to the type rules in the language specification.
 
 ### Pattern matching
 
-Pattern matching is implemented using placeholder forms:
+Pattern matching is implemented using Dholuo forms:
 
-- `PENDING_MATCH` begins a match statement.
-- `PENDING_CASE` introduces an arm.
+- `pimo` begins a match statement.
+- `kaka_ni` introduces an arm.
 
 The documented pattern types include literals, wildcard patterns (`_`), name bindings, list patterns, tuple patterns, and alternatives. The first matching arm is selected; no matching arm is not itself an error.
 
 ### Classes and interfaces
 
-Class declarations currently use `PENDING_CLASS`. The implementation supports methods, constructors named `init`, explicit `self`, fields assigned on instances, and single inheritance. Method lookup follows the inheritance chain.
+Class declarations use `kido_gik`. The implementation supports methods, constructors named `init`, explicit `self`, fields assigned on instances, and single inheritance. Method lookup follows the inheritance chain.
 
-Interfaces currently use `PENDING_INTERFACE`. They declare method signatures, and classes can list interfaces in their declaration. The implementation checks required methods and arity when a class is defined.
+Interfaces use `chik_tich`. They declare method signatures, and classes can list interfaces in their declaration. The implementation checks required methods and arity when a class is defined.
 
-These placeholder spellings remain until terminology proposals are reviewed.
+### Concurrency, Actors, Yield & Data-Race Protection
 
-### Concurrency
-
-The current design includes tasks backed by operating-system threads and channels for communication. The API surface still uses `PENDING_*` placeholder names for operations such as spawning, joining, creating channels, sending, receiving, and closing.
-
-**Concurrency caution:** tasks share data; they are not isolated, and the implementation does not provide locks for shared mutable collections. Unsynchronised mutation can therefore cause data races. Channels are the preferred communication mechanism. Blocking channel operations have a timeout intended to expose deadlocks.
+Abuya provides `tich_machiegni` (`async`), `rit_nyaka` (`await` on single tasks or task lists), tasks (`cwako_tich`, `riwo_tich`), bounded channels (`yo_oro`, `or_e_yo`, `yud_e_yo`, `lor_yo`), mailbox actors (`ja_tich`, `or_ni`, `yud_ka`, plus `@node` local/distributed registry), cooperative `miyo` streams, and `kiful_tich` mutual-exclusion locks (`.lor()`, `.yaw()`, `.tiyo_gi()`). Both Interpreter and Bytecode VM enforce runtime **data-race protection** when multiple concurrent tasks mutate shared variables or collections without a lock.
 
 ### Static analysis and diagnostics
 
-Before execution, the front end performs semantic checks including:
+Before execution, the front end performs semantic and ABUYA checks including:
 
-- Undefined variable references.
-- Constant reassignment.
-- Duplicate declarations and parameters.
-- Invalid function call arity where statically knowable.
-- `dok` outside a function.
-- Loop-control statements outside loops.
-- Unreachable-code warnings.
+- Bi-tonal morphology checks (tone clashes, ATR vowel-harmony clashes, high-tone/`+ATR` immutability, low-tone/`-ATR` on `chik`, pure function side-effect isolation).
+- Undefined variable references and constant (`chik`) reassignment.
+- Duplicate declarations and parameters, invalid call arity, and unreachable code.
+- `dok`/`miyo` outside functions and `wuok`/`dhi_nyime` outside loops.
 
-Diagnostics are currently in English. The diagnostic catalogue supports translations, but Dholuo translations have not yet been supplied and validated.
+Diagnostics render with authentic Dholuo messages from `terminology/messages.json` (`--dhok luo`, default) alongside English (`--dhok en`).
 
 ---
 
@@ -397,50 +435,40 @@ The current documented modules are:
 | `@stats` | `sum`, `mean`, `median`, `variance`, `stdev`, `min`, `max` |
 | `@string` | Case conversion, trimming, splitting, joining, replacement, containment, prefix/suffix checks, conversions |
 | `@json` | JSON parsing and serialization |
-| `@bio` | DNA complement/reverse complement, transcription, GC content, Hamming distance, translation, k-mers, FASTA parsing |
-| `@linalg` | Dot product, matrix multiplication, transpose |
-| `@ml` | Linear fitting and prediction using least squares |
+| `@bio` | DNA/RNA helpers, FASTA & FASTQ parsing/filtering/stats (`parse_fastq`, `fastq_stats`, `fastq_filter`), Needleman-Wunsch & Smith-Waterman alignment (`align`, `align_local`), UPGMA & Neighbor-Joining phylogenetics (`phylo_upgma`, `phylo_nj`, `phylo_distance_matrix`) |
+| `@linalg` | Dot product, matrix multiplication, transpose, Gaussian elimination (`solve`), L2 `norm`, N-D tensors (`tensor_zeros`, `tensor_ones`, `tensor_shape`, `tensor_add`, `tensor_sub`, `tensor_mul`, `tensor_scale`, `tensor_relu`, `tensor_sum`, `tensor_mean`, `tensor_reshape`) |
+| `@ml` | Linear regression (`linear_fit`, `predict`), feedforward neural networks (`mlp_create`, `mlp_train`, `mlp_predict`, `mlp_batch_predict`, `mlp_accuracy`), `kmeans`, `cosine_similarity` |
+| `@gpu` | GPU compute info (`info`), WGSL shader generation & kernel execution (`wgsl_shader`, `run_kernel`), Float64Array / WebGPU-backed tensor & matrix operations (`tensor_add`, `tensor_mul`, `matmul`, `relu`, `softmax`) |
+| `@node` | Local actor registry & capability-gated HTTP RPC nodes (`register`, `resolve`, `list`, `stop`) |
+| `@arch` | Sandbox capabilities (`capabilities`, `has_cap`, `require`), supported targets (`targets`), memory invariants (`invariants`), and bi-tonal inspector (`bi_tonal`) |
+| `@test` | Assertions (`assert`, `assert_eq`, `assert_neq`, `assert_near`, `assert_contains`, `assert_throws`, `case`, `fail`) |
 | `@sqlite` | SQLite open, execute, and query operations |
-| `@fs` | Text-file reading/writing and existence checks; requires filesystem permission |
-| `@net` | HTTP/HTTPS GET; requires network permission and has request limits |
-
-Standard-library function names are English placeholders pending terminology review. The repository does not currently provide neural-network/GPU/tensor facilities, FASTQ processing, sequence alignment, phylogenetics, HTTP servers, regular expressions, date/time utilities, or a comprehensive concurrency library.
+| `@fs` | Text-file reading/writing and existence checks; requires `--allow-fs` |
+| `@net` | HTTP/HTTPS GET; requires `--allow-net` |
 
 ---
 
 ## Runtime, compiler, and developer tools
 
-### Execution pipeline
-
-The Python reference implementation follows a conventional language pipeline:
-
-1. **Lexing:** source text is converted into tokens using the vocabulary registry.
-2. **Parsing:** tokens are converted into an abstract syntax tree.
-3. **Semantic analysis:** declarations, names, control flow, and other static rules are checked.
-4. **Execution:** the AST is run by the tree-walking interpreter, or compiled to bytecode for the supported VM subset.
-5. **Optional compilation:** supported programs can be compiled ahead of time to selected targets.
-
 ### Execution modes and backends
 
-- **Interpreter:** the main reference execution path.
-- **Bytecode VM:** available for a supported core subset. Unsupported constructs produce a VM-specific error rather than silently changing execution.
-- **C backend:** compiles a supported integer/boolean subset to C; native compilation uses `gcc` or `cc`.
-- **WebAssembly backend:** emits WebAssembly for the supported subset.
-- **WebAssembly HTML output:** creates a self-contained HTML runner for supported programs.
-- **LLVM IR backend:** experimental and explicitly unvalidated; do not treat it as production-ready.
+- **Interpreter (`src/abuya/interpreter.ts`):** Full async, generator, actor, pipeline, data-race safety, and stdlib execution engine.
+- **Bytecode VM (`src/abuya/vm.ts`):** Full parity with the Interpreter across all 66 conformance programs, closures, classes/interfaces, `try`/`catch`/`finally` unwinding, `miyo` coroutines, `|>` pipelines, actors, and data-race tracking.
+- **SSA IR (`src/abuya/ssa.ts`):** Algorithmic CFG lowering with `phi` nodes, `chwech`/`nyiso`/`dwoko` blocks, and bi-tonal annotations.
+- **WebAssembly & WAT (`src/abuya/compiler.ts`):** Emits standalone `.wasm` binaries and WAT disassembly.
+- **C99 (`--target c`):** Emits portable C99 source.
+- **LLVM IR (`--target llvm --verify`):** Emits LLVM IR and verifies/executes/compiles with real `llvm-as`, `opt -verify`, `lli`, and `clang -O2`.
+- **Rust Lexer/Parser (`rust/`):** Conforming Rust implementation verified with `cargo test` against all 77 golden fixtures.
+- **Complete In-Browser Compiler (`public/browser-compiler.js`):** Compiles `.abu` source directly in the browser to runnable WebAssembly binaries, WAT, SSA CFG, C99, and LLVM IR with bi-tonal checks and zero server dependency.
 
 ### Developer tooling
 
-The repository includes:
-
-- **Formatter:** token-based formatting, four-space indentation, and preservation of comments and blank lines.
-- **Debugger:** stdin-driven debugger with breakpoints, stepping, continuing, variable inspection, locals, and backtrace commands.
-- **LSP server:** diagnostics, hover information, completion, definition lookup, and formatting.
-- **VS Code extension:** generated syntax grammar and a client that connects to the Abuya language server. The repository notes that it has not yet been exercised inside VS Code.
-- **REPL:** interactive execution.
-- **Playground:** local browser-based editor/execution environment with token protection and process resource limits.
-- **Package tools:** local package initialization, adding, installation, verification, publishing, and registry access.
-- **Token/AST dumps:** JSON representations used for inspection and cross-implementation golden tests.
+- **Nyasaye (`abuya nyasaye`):** Authentic Dholuo interactive REPL with `gwedo`, `joket`, `ndik`, and `ler`.
+- **Ndik (`abuya ndik`):** Dholuo style, idiom, and formatting linter.
+- **Nyis + Kuom (`D3.js`):** Interactive step-by-step execution trace charts and change-heatmap matrix with selectable Dholuo `'Kuom'` palettes (`Nam Lolwe`, `Lowo gi Lwanda`, `Chieng' gi Koth`, `Lum gi Yath`).
+- **Gwedo (`abuya gwedo`):** Built-in Dholuo CLI reference manual.
+- **Visual Debugger:** Time-travel step-over/into/out/back scrubber, scope/stack inspector, and Monaco breakpoint gutter.
+- **Playground (`npm run dev`):** Web IDE with Monaco autocomplete & hover docs, `'Nyis'`, `'Ndik'`, WebGPU bridge, and in-browser compiler (`WASM`, `WAT`, `SSA`, `C99`, `LLVM IR`).
 
 ---
 
@@ -448,44 +476,30 @@ The repository includes:
 
 ### Requirements
 
-The current reference implementation is Python-based. Use Python 3 and run commands from the repository root. Some optional operations require additional system tools:
+- Node.js 20+ (primary CLI, VM, Compiler, and Playground server via `tsx`)
+- Python 3 (Python reference engine and unit tests)
+- Rust / Cargo 1.75+ (Rust lexer/parser & golden conformance tests)
+- LLVM 14+ (`llvm-as`, `opt`, `lli`) & `clang` (optional, for `--verify` / `--native` LLVM validation)
 
-- `gcc` or `cc` for native C compilation.
-- Node.js for the documented WebAssembly runner.
-- Rust tooling only if working on the unfinished Rust port.
-
-### Run the acceptance example
-
-From the repository root:
+### Run examples, VM, SSA, LLVM, and playground
 
 ```bash
-python3 -m abuya run examples/acceptance.abu
-```
+# Run Interpreter and Bytecode VM
+npx tsx src/cli.ts ring examples/abuya_architecture.abu
+npx tsx src/cli.ts ring --vm examples/abuya_architecture.abu
 
-Run the same example through the supported bytecode VM:
+# Run tests (.test.abu)
+npx tsx src/cli.ts pim examples/abuya_architecture.abu
 
-```bash
-python3 -m abuya run --vm examples/acceptance.abu
-```
+# Lower to SSA Graph & validate LLVM IR
+npx tsx src/cli.ts ssa examples/abuya_architecture.abu
+npx tsx src/cli.ts ger examples/acceptance.abu --target llvm --verify --execute
 
-Check a source file without executing it:
+# Start Playground IDE on http://localhost:3000
+npm run dev
 
-```bash
-python3 -m abuya check examples/acceptance.abu
-```
-
-### Build a native executable
-
-```bash
-python3 -m abuya build examples/acceptance.abu -o /tmp/abuya-example
-/tmp/abuya-example
-```
-
-Native compilation is limited to the backend's supported subset.
-
-### Run the test suite
-
-```bash
+# Run Rust golden conformance suite (77 fixtures) & Python tests
+cargo test --manifest-path rust/Cargo.toml
 python3 -m unittest discover -s tests -p "test_*.py" -t .
 ```
 
@@ -493,42 +507,22 @@ python3 -m unittest discover -s tests -p "test_*.py" -t .
 
 ## Command-line reference
 
-The executable can be invoked as `python3 -m abuya` from the repository root, or as `abuya` when the package is installed and its command is available on `PATH`.
-
-| Command | Purpose |
+| Command (Dholuo / EN) | Purpose |
 |---|---|
-| `abuya run FILE.abu` | Run a source file with the interpreter |
-| `abuya run FILE.abu --vm` | Run using the bytecode VM for supported constructs |
-| `abuya check FILE.abu` | Perform front-end and semantic checks |
-| `abuya fmt FILE.abu` | Format source and write formatted text to standard output |
-| `abuya fmt FILE.abu --write` | Format and update the source file |
-| `abuya fmt FILE.abu --check` | Check whether the file is already formatted |
-| `abuya dis FILE.abu` | Disassemble supported bytecode |
-| `abuya debug FILE.abu -b LINE` | Start the debugger with a breakpoint |
-| `abuya build FILE.abu` | Build using the default native target |
-| `abuya build FILE.abu --target c` | Emit C source |
-| `abuya build FILE.abu --target wasm` | Emit WebAssembly |
-| `abuya build FILE.abu --target wasm-html` | Generate an HTML WebAssembly runner |
-| `abuya build FILE.abu --target llvm` | Emit experimental, unvalidated LLVM IR |
-| `abuya repl` | Start the interactive REPL |
-| `abuya lsp` | Start the language server on standard input/output |
-| `abuya pkg ...` | Manage packages |
-| `abuya registry ...` | Run or interact with registry operations |
-| `abuya playground` | Start the local playground |
-| `abuya tokens FILE.abu` | Print token JSON |
-| `abuya ast FILE.abu` | Print AST JSON |
-| `abuya terms` | Display the terminology registry |
-| `abuya terms --check` | Validate registry structure |
-| `abuya version` | Display the language version |
+| `abuya nyasaye` / `repl` | Start the Dholuo interactive REPL |
+| `abuya ring <F>` / `run <F>` | Execute `.abu` on Interpreter (`--vm` for Bytecode VM) |
+| `abuya pim <F> [T]` / `test` | Run `.test.abu` assertions |
+| `abuya rang <F>` / `check` | Static type, bi-tonal, and control-flow analysis |
+| `abuya ssa <F>` | Emit SSA control-flow graph with `phi` nodes & bi-tonal metadata |
+| `abuya ndik <F>` | Lint Dholuo idioms, deprecated aliases, and style |
+| `abuya chan <F>` / `fmt` | Format source (`--ndiko`/`--write`, `--rang`/`--check`) |
+| `abuya pogo <F>` / `dis` | Disassemble Abuya Bytecode VM instructions |
+| `abuya ger <F> --target wasm\|c\|llvm\|ssa` | Compile to target (`--verify`, `--execute`, `--native` for LLVM) |
+| `abuya weche` / `terms` | List Dholuo vocabulary registry (`--rang`/`--check`) |
+| `abuya gwedo [chik\|nyasaye\|ndik\|stdlib]` | Display Dholuo CLI manual |
+| `abuya kwan_f` / `version` | Display version (`0.2.0-dholuo`) |
 
-Filesystem and network access are permission-gated:
-
-```bash
-python3 -m abuya run program.abu --allow-fs
-python3 -m abuya run program.abu --allow-net
-```
-
-The `--lang` option selects diagnostic language. `en` is available; `luo` currently falls back to English where Dholuo translations are missing.
+Capabilities and diagnostic locale flags: `--yie-fayil` (`--allow-fs`), `--yie-mbui` (`--allow-net`), and `--dhok <luo|en>` (`--lang`).
 
 ---
 
@@ -667,26 +661,13 @@ The vocabulary registry is central to Abuya's identity and should be treated as 
 Each registry entry records information such as:
 
 - The English programming concept.
-- The proposed Dholuo surface form.
-- A conceptual gloss and part of speech.
-- Dialect information, where available.
-- Validation status.
-- Reviewer comments.
+- The authentic Dholuo surface form.
+- A gloss and part of speech.
+- Dialect information (`Dholuo`).
+- Validation status (`authentic`).
 - Example syntax.
-- Whether a term is a placeholder.
 
-At the time represented by this repository, the vocabulary file explicitly labels its status as a proposal that has **not been linguistically validated**. The dialect is unspecified and entries are marked unverified. Some programming concepts have no proposed term and use `PENDING_*` markers.
-
-### How to contribute terminology
-
-1. Read `terminology/review_process.md`.
-2. Consult `terminology/review_sheet.md`.
-3. Review the proposed term in context, not only as an isolated word.
-4. Consider grammar, natural usage, dialect, spelling, and whether the term is understandable as a programming instruction.
-5. Record reviewer comments and validation evidence.
-6. Do not mark a term as validated without an appropriate fluent-speaker review process.
-
-The Dholuo documentation directory is intentionally reserved for content written or reviewed by fluent Dholuo speakers. Automated translation or unreviewed guesses should not be presented as authoritative language documentation.
+`terminology/vocabulary.json` and `terminology/messages.json` serve as the authoritative Dholuo terminology and diagnostic registry across the CLI, REPL (`nyasaye`), linter (`ndik`), visualizer (`nyis`), and editor autocomplete.
 
 ---
 

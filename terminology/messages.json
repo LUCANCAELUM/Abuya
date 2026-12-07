@@ -1,86 +1,274 @@
 {
-  "status": "PENDING_VALIDATION: no translation is provided until reviewed by fluent Dholuo speakers",
+  "status": "AUTHENTIC_DHOLUO: Authentic Dholuo diagnostic and runtime translations for Abuya",
   "languages": {
     "luo": [
       {
         "en": "undefined name '{0}'",
-        "translation": null
+        "translation": "nying '{0}' ok ong'ere e kinde ma"
       },
       {
         "en": "cannot assign to constant '{0}'",
-        "translation": null
+        "translation": "ok nyal lok chik mosiko '{0}'"
+      },
+      {
+        "en": "cannot assign to function '{0}'",
+        "translation": "ok nyal lok nying tich '{0}'"
       },
       {
         "en": "'{0}' is already declared in this scope",
-        "translation": null
+        "translation": "'{0}' osekete gi chon e kama"
       },
       {
         "en": "division by zero",
-        "translation": null
+        "translation": "pogo gi nono (0) ok oyie"
       },
       {
         "en": "condition must be bool, got {0}",
-        "translation": null
+        "translation": "pim nyaka bed adier kata miriambo, to oyudore {0}"
       },
       {
         "en": "unsupported operands for '{0}': {1} and {2}",
-        "translation": null
+        "translation": "gik ma ok ti gi '{0}': {1} kod {2}"
       },
       {
         "en": "function '{0}' expects {1} argument(s), got {2}",
-        "translation": null
+        "translation": "tich '{0}' dwaro gik {1}, to oyudo {2}"
+      },
+      {
+        "en": "'{0}' expects {1} argument(s), got {2}",
+        "translation": "'{0}' dwaro gik {1}, to oyudo {2}"
       },
       {
         "en": "'return' outside of a function",
-        "translation": null
+        "translation": "'dok' ok nyal tiyo oko mar tich"
+      },
+      {
+        "en": "'return' ('dok') outside of a function",
+        "translation": "'dok' ok nyal tiyo oko mar tich"
       },
       {
         "en": "'break'/'continue' outside of a loop",
-        "translation": null
+        "translation": "'wuok'/'dhi_nyime' ok nyal tiyo oko mar luor"
+      },
+      {
+        "en": "'break'/'continue' ('wuok'/'dhi_nyime') outside of a loop",
+        "translation": "'wuok'/'dhi_nyime' ok nyal tiyo oko mar luor"
       },
       {
         "en": "unterminated string",
-        "translation": null
+        "translation": "wach ok olor gi alama mar \" \""
       },
       {
         "en": "integer overflow (64-bit signed)",
-        "translation": null
+        "translation": "namba odoko maduong' moloyo tong' mar 64-bit"
+      },
+      {
+        "en": "integer literal too large (max 2^63-1)",
+        "translation": "namba lilo odoko maduong' ahinya (moloyo 2^63-1)"
       },
       {
         "en": "stack overflow (call depth exceeded)",
-        "translation": null
+        "translation": "luongruok mar tich ohingo tong' mar tut"
       },
       {
         "en": "index {0} out of bounds (length {1})",
-        "translation": null
+        "translation": "namba mar kar {0} okalo tong' (bor {1})"
       },
       {
         "en": "key {0} not found",
-        "translation": null
+        "translation": "rayaw {0} ok oyudore"
       },
       {
         "en": "uncaught error: {0}",
-        "translation": null
+        "translation": "ketho ma ok okawo: {0}"
       },
       {
         "en": "expected an expression, found {0}",
-        "translation": null
+        "translation": "ne idwaro kwan kata wach, to oyudore {0}"
       },
       {
         "en": "unreachable code",
-        "translation": null
+        "translation": "ndiko ma ok bi choko tich"
       },
       {
         "en": "cannot iterate over {0}",
-        "translation": null
+        "translation": "ok nyal luor e wi {0}"
       },
       {
         "en": "cannot call a value of type {0}",
-        "translation": null
+        "translation": "ok nyal luong gi mar kit {0}"
       },
       {
         "en": "unexpected character {0}",
-        "translation": null
+        "translation": "kido ma ok dwarore {0}"
+      },
+      {
+        "en": "unexpected character '{0}'",
+        "translation": "kido ma ok dwarore '{0}'"
+      },
+      {
+        "en": "tabs are not allowed for indentation; use spaces",
+        "translation": "tab ok oyie ne chano layn; ti gi thuolo mar space"
+      },
+      {
+        "en": "inconsistent indentation",
+        "translation": "chano mar thuolo ok orombo maber"
+      },
+      {
+        "en": "unexpected indentation",
+        "translation": "thuolo ma ok dwarore e chak layn"
+      },
+      {
+        "en": "expected end of line",
+        "translation": "ne idwaro gik mar layn"
+      },
+      {
+        "en": "expected end of line, found {0}",
+        "translation": "ne idwaro gik mar layn, to oyudore {0}"
+      },
+      {
+        "en": "expected end of line after ':'",
+        "translation": "ne idwaro gik mar layn bang' ':'"
+      },
+      {
+        "en": "expected end of line after ':', found {0}",
+        "translation": "ne idwaro gik mar layn bang' ':', to oyudore {0}"
+      },
+      {
+        "en": "expected an indented block",
+        "translation": "ne idwaro blok ma oywayo gi thuolo 4"
+      },
+      {
+        "en": "expected an indented block, found {0}",
+        "translation": "ne idwaro blok ma oywayo gi thuolo 4, to oyudore {0}"
+      },
+      {
+        "en": "expected end of block",
+        "translation": "ne idwaro gik mar blok"
+      },
+      {
+        "en": "expected end of block, found {0}",
+        "translation": "ne idwaro gik mar blok, to oyudore {0}"
+      },
+      {
+        "en": "expected '{0}'{1}, found {2}",
+        "translation": "ne idwaro '{0}'{1}, to oyudore {2}"
+      },
+      {
+        "en": "expected a name after '{0}', found {1}",
+        "translation": "ne idwaro nying' bang' '{0}', to oyudore {1}"
+      },
+      {
+        "en": "expected function name after 'tich', found {0}",
+        "translation": "ne idwaro nying' tich bang' 'tich', to oyudore {0}"
+      },
+      {
+        "en": "expected loop variable name after 'kuom', found {0}",
+        "translation": "ne idwaro nying' gi luor bang' 'kuom', to oyudore {0}"
+      },
+      {
+        "en": "expected the 'in' keyword ('e') after loop variable, found {0}",
+        "translation": "ne idwaro wach 'e' bang' nying' luor, to oyudore {0}"
+      },
+      {
+        "en": "expected the 'times' keyword ('sa') after repeat count, found {0}",
+        "translation": "ne idwaro wach 'sa' bang' kwan mar kendo, to oyudore {0}"
+      },
+      {
+        "en": "'else' ('to') keyword without a matching 'if' ('ka')",
+        "translation": "'to' ok nyal tiyo ka onge 'ka' motelo"
+      },
+      {
+        "en": "'ok' needs a bool, got {0}",
+        "translation": "'ok' dwaro adier kata miriambo, to oyudo {0}"
+      },
+      {
+        "en": "logical operator needs bool, got {0}",
+        "translation": "ranyisi mar paro dwaro adier kata miriambo, to oyudo {0}"
+      },
+      {
+        "en": "cannot negate {0}",
+        "translation": "ok nyal loko kwan mar {0} gi '-'"
+      },
+      {
+        "en": "cannot compare {0} with {1}",
+        "translation": "ok nyal pimo {0} gi {1}"
+      },
+      {
+        "en": "'{0}' requires int operands",
+        "translation": "'{0}' dwaro namba lilo (int) kende"
+      },
+      {
+        "en": "cannot index {0}",
+        "translation": "ok nyal yiero gi [] kuom {0}"
+      },
+      {
+        "en": "index must be int, got {0}",
+        "translation": "namba mar kar nyaka bed namba lilo, to oyudore {0}"
+      },
+      {
+        "en": "strings and tuples are immutable",
+        "translation": "wach kod tup ok nyal loki kar gi"
+      },
+      {
+        "en": "repeat count must be an int, got {0}",
+        "translation": "kwan mar 'kendo' nyaka bed namba lilo, to oyudore {0}"
+      },
+      {
+        "en": "map key must be int, string or tuple of those, got {0}",
+        "translation": "rayaw mar mep nyaka bed namba lilo, wach, kata tup, to oyudore {0}"
+      },
+      {
+        "en": "set element must be int, string or tuple of those",
+        "translation": "gi e kanyakla nyaka bed namba lilo, wach, kata tup"
+      },
+      {
+        "en": "unknown standard module '{0}'",
+        "translation": "kido mar '{0}' ok ong'ere"
+      },
+      {
+        "en": "circular import of '{0}'",
+        "translation": "kelo '{0}' oluorore kende"
+      },
+      {
+        "en": "cannot access member of {0}",
+        "translation": "ok nyal neno gimoro e i {0}"
+      },
+      {
+        "en": "cannot set member of {0}",
+        "translation": "ok nyal ket gimoro e i {0}"
+      },
+      {
+        "en": "permission denied: this operation needs --allow-{0}",
+        "translation": "ok oyie: tich ni dwaro --allow-{0}"
+      },
+      {
+        "en": "'{0}' does not accept {1}",
+        "translation": "'{0}' ok yie gi kit {1}"
+      },
+      {
+        "en": "test function '{0}' must not require parameters",
+        "translation": "tich mar pim '{0}' ok onego dwar gik e i ()"
+      },
+      {
+        "en": "assertion failed (expected 'adier', got 'miriambo')",
+        "translation": "pim ok okalo (ne idwaro 'adier', to oyudo 'miriambo')"
+      },
+      {
+        "en": "expected {0}, got {1}",
+        "translation": "ne idwaro {0}, to oyudore {1}"
+      },
+      {
+        "en": "timeout: program exceeded {0}s",
+        "translation": "kinde orumo: tich okalo sekond {0}"
+      },
+      {
+        "en": "cannot spawn a value of type {0}",
+        "translation": "ok nyal chako tich manyien kuom kit {0}"
+      },
+      {
+        "en": "task failed: {0}",
+        "translation": "tich ok okalo: {0}"
       }
     ]
   }

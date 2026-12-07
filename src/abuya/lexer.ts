@@ -18,7 +18,7 @@ export interface Tok {
 
 interface VocabFile {
   entries: Array<{ concept: string; dholuo_term: string; aliases?: string[] }>;
-  builtins?: Array<{ concept: string; dholuo_term: string; arity: number | [number, number] }>;
+  builtins?: Array<{ concept: string; dholuo_term: string; aliases?: string[]; arity: number | [number, number] }>;
 }
 
 let cachedVocabFile: VocabFile | null = null;
@@ -56,8 +56,20 @@ export function loadBuiltins(vocabPath?: string): Map<string, [string, [number, 
   return out;
 }
 
+export function loadBuiltinAliases(vocabPath?: string): Array<{ alias: string; concept: string; arity: [number, number] }> {
+  const data = readVocabFile(vocabPath);
+  const out: Array<{ alias: string; concept: string; arity: [number, number] }> = [];
+  for (const b of data.builtins ?? []) {
+    const arity: [number, number] = Array.isArray(b.arity) ? [b.arity[0], b.arity[1]] : [b.arity, b.arity];
+    for (const alias of b.aliases ?? []) {
+      out.push({ alias, concept: b.concept, arity });
+    }
+  }
+  return out;
+}
+
 export const TOKEN_RE =
-  /(?<ws> +)|(?<comment>#.*)|(?<num>\d+\.\d+|\d+)|(?<str>"(?:[^"\\\n]|\\.)*")|(?<id>[\p{L}_][\p{L}\p{N}_]*)|(?<op>==|!=|<=|>=|\/\/|[+\-*/%()[\]{}.<>=,:])/uy;
+  /(?<ws> +)|(?<comment>#.*)|(?<num>\d+\.\d+|\d+)|(?<str>"(?:[^"\\\n]|\\.)*")|(?<id>[\p{L}_][\p{L}\p{N}\p{M}_]*)|(?<op>==|!=|<=|>=|\/\/|->|\|>|[+\-*/%()[\]{}.<>=,:])/uy;
 
 const ESC: Record<string, string> = { n: "\n", t: "\t", '"': '"', "\\": "\\" };
 

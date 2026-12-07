@@ -2,12 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 import * as A from "./ast.js";
 import { AbuyaError, type DiagnosticInfo, type StackFrame } from "./errors.js";
-import { I64_MAX, I64_MIN, loadBuiltins, tokenize } from "./lexer.js";
+import { I64_MAX, I64_MIN, loadBuiltinAliases, loadBuiltins, tokenize } from "./lexer.js";
 import { parse } from "./parser.js";
 import { Analyzer } from "./semantic.js";
+import { analyzeBiTonal } from "./bitonal.js";
 import {
+  AbuyaActor,
   AbuyaMap,
+  AbuyaMutex,
   AbuyaSet,
+  AbuyaStream,
   AbuyaTuple,
   AbuyaVal,
   BoundMethod,
@@ -15,24 +19,28 @@ import {
   Builtin,
   Chan,
   ClassObj,
+  ConcurrencyTracker,
   ContinueSig,
   Env,
   FunctionObj,
   Instance,
   InterfaceObj,
   ModuleObj,
+  NodeEndpoint,
   ReturnSig,
+  StreamClosedSig,
   Task,
   ThrowSig,
   TimeoutSig,
   isNum,
+  isolateValue,
   show,
   tname,
   toFloat,
   validKey,
   valuesEqual,
 } from "./runtime.js";
-import { makeModule, type TestRunHooks } from "./stdlib.js";
+import { makeModule, type InterpContext, type TestRunHooks } from "./stdlib.js";
 
 const MAX_DEPTH = 400;
 
@@ -78,7 +86,7 @@ export function runtimeHintFor(msg: string): string | undefined {
     return "Ensure recursive 'tich' functions reach a base case ('dok') before exceeding the call-depth limit (400).";
   }
   if (msg.startsWith("cannot call a value of type")) {
-    return "Only 'tich' functions, built-in functions, and 'PENDING_CLASS' constructors can be called with '(...)'.";
+    return "Only 'tich' functions, built-in functions, and 'kido_gik' constructors can be called with '(...)'.";
   }
   if (msg.startsWith("uncaught error:")) {
     return "Wrap code that may throw ('chiw') in 'tem: ... kawo err:' to catch and handle the error.";
@@ -114,7 +122,16 @@ export function runtimeHintFor(msg: string): string | undefined {
     return "Unary '-' only applies to numeric ('int' or 'float') values.";
   }
   if (msg.startsWith("unknown standard module")) {
-    return "Available built-in modules include '@math', '@stats', '@string', '@json', '@bio', '@linalg', '@ml', '@test', '@sqlite', '@fs', '@net'.";
+    return "Available built-in modules include '@math', '@stats', '@string', '@json', '@bio', '@linalg', '@ml', '@gpu', '@node', '@arch', '@test', '@sqlite', '@fs', '@net'.";
+  }
+  if (msg.startsWith("data race detected")) {
+    return "Protect shared mutable state across concurrent tasks with a 'kiful_tich()' mutex or isolate state inside 'ja_tich' actors.";
+  }
+  if (msg.startsWith("send to a stopped actor")) {
+    return "Ensure the target 'ja_tich' actor has not been stopped via 'node.stop(...)' before sending messages.";
+  }
+  if (msg.startsWith("unknown node endpoint")) {
+    return "Register endpoints with 'node.register(name, actor)' before resolving them via 'node.resolve(address)'.";
   }
   if (msg.startsWith("task failed:")) {
     return "A spawned concurrency task raised an unhandled error.";
@@ -126,12 +143,29 @@ export function runtimeHintFor(msg: string): string | undefined {
     return "Check the number of arguments passed inside '(...)'.";
   }
   if (msg.startsWith("cannot spawn")) {
-    return "Pass a 'tich' function, bound method, or built-in function as the first argument to 'spawn'.";
+    return "Pass a 'tich' function, bound method, or built-in function as the first argument to 'cwako_tich'.";
   }
   if (msg.includes("has no member") || msg.startsWith("cannot access member") || msg.startsWith("cannot set member")) {
     return "Check the field, method, or module export name using dot notation ('obj.member').";
   }
   return undefined;
+}
+
+function hasYield(stmts: A.Stmt[]): boolean {
+  for (const s of stmts) {
+    if (s.kind === "Yield") return true;
+    if (s.kind === "SeqBlock" && hasYield(s.body)) return true;
+    if (s.kind === "If" && (hasYield(s.then) || (s.orelse && hasYield(s.orelse)))) return true;
+    if ((s.kind === "While" || s.kind === "Repeat" || s.kind === "For") && hasYield(s.body)) return true;
+    if (
+      s.kind === "Try" &&
+      (hasYield(s.body) || (s.handler && hasYield(s.handler)) || (s.final && hasYield(s.final)))
+    ) {
+      return true;
+    }
+    if (s.kind === "Match" && s.cases.some(([, b]) => hasYield(b))) return true;
+  }
+  return false;
 }
 
 export class Interpreter {
@@ -142,8 +176,13 @@ export class Interpreter {
   moduleCache = new Map<string, ModuleObj>();
   loading: string[] = [];
   permissions = new Set<string>();
+  nodeRegistry = new Map<string, AbuyaActor | Chan>();
   testHooks?: TestRunHooks;
   debugHook?: DebugHook;
+  private tracker = new ConcurrencyTracker();
+  private taskId = 1;
+  private heldMutexes = new Set<AbuyaMutex>();
+  private actorErrors = new WeakMap<Chan, string>();
   private depth = 0;
   private stack: StackFrame[] = [];
   private budget: Budget;
@@ -169,6 +208,7 @@ export class Interpreter {
       send: (a) => this.bSend(a),
       recv: (a) => this.bRecv(a),
       close: (a) => this.bClose(a),
+      mutex: () => new AbuyaMutex(),
       implements: (a) =>
         a[0] instanceof Instance &&
         a[1] instanceof InterfaceObj &&
@@ -310,10 +350,41 @@ export class Interpreter {
         if (chars.length !== 1) throw new AbuyaError("runtime", "namba_ndiko expects a single-character string", 0, 0);
         return BigInt(chars[0].codePointAt(0)!);
       },
+      filter: (a) => this.bFilter(a),
+      map: (a) => this.bMap(a),
+      take: (a) => this.bTake(a),
+      collect: (a) => this.bCollect(a),
+      actor: (a) => this.bActor(a),
+      send_to: (a) => this.bSendTo(a),
+      ask: (a) => this.bAsk(a),
+      bi_tonal: (a) => this.bBiTonal(a),
     };
+
+    this.builtinEnv.vars.set("chwech", [
+      new Builtin("chwech", [0, 1000], async (args) => {
+        if (args.length === 0) return [];
+        if (args.length === 1) {
+          const v = args[0];
+          if (v instanceof AbuyaStream) return await this.drainStream(v);
+          if (v instanceof AbuyaMap) return v.keys();
+          if (Array.isArray(v)) return v.slice();
+          if (typeof v === "string") return Array.from(v);
+          if (v instanceof AbuyaTuple) return v.items.slice();
+          if (v instanceof AbuyaSet) return v.values();
+          return [v];
+        }
+        return args.slice();
+      }),
+      true,
+    ]);
 
     for (const [concept, [term, arity]] of loadBuiltins().entries()) {
       this.builtinEnv.vars.set(term, [new Builtin(term, arity, impl[concept]), true]);
+    }
+    for (const { alias, concept, arity } of loadBuiltinAliases()) {
+      if (!this.builtinEnv.vars.has(alias) && impl[concept]) {
+        this.builtinEnv.vars.set(alias, [new Builtin(alias, arity, impl[concept]), true]);
+      }
     }
   }
 
@@ -360,8 +431,247 @@ export class Interpreter {
     }
   }
 
+  private assertSafe(obj: object, desc: string): void {
+    try {
+      this.tracker.assertSafeMutation(obj, this.taskId, this.heldMutexes, desc);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      throw new AbuyaError("runtime", msg, 0, 0, runtimeHintFor(msg));
+    }
+  }
+
+  private async drainStream(stream: AbuyaStream): Promise<AbuyaVal[]> {
+    const out: AbuyaVal[] = [];
+    try {
+      while (true) {
+        await this.tick();
+        const step = await stream.next();
+        if (step.done) break;
+        out.push(step.value);
+      }
+    } finally {
+      stream.close();
+    }
+    return out;
+  }
+
+  private needCallable(fn: AbuyaVal, name: string): void {
+    if (!(fn instanceof FunctionObj || fn instanceof BoundMethod || fn instanceof Builtin)) {
+      throw new AbuyaError("runtime", `'${name}' needs a callable function, got ${tname(fn)}`, 0, 0);
+    }
+  }
+
+  private async bFilter(a: AbuyaVal[]): Promise<AbuyaVal> {
+    const seq = a[0];
+    const pred = a[1];
+    this.needCallable(pred, "yiero");
+    if (seq instanceof AbuyaStream) {
+      return new AbuyaStream(async (out) => {
+        try {
+          while (true) {
+            const step = await seq.next();
+            if (step.done) break;
+            const keep = await this.callValue(pred, [step.value], { line: 0, col: 0 });
+            if (typeof keep !== "boolean") {
+              throw new AbuyaError("runtime", `yiero predicate must return bool, got ${tname(keep)}`, 0, 0);
+            }
+            if (keep) await out.yieldValue(step.value);
+          }
+        } finally {
+          seq.close();
+        }
+      });
+    }
+    const items = this.seqItems("yiero", seq);
+    const out: AbuyaVal[] = [];
+    for (const item of items) {
+      const keep = await this.callValue(pred, [item], { line: 0, col: 0 });
+      if (typeof keep !== "boolean") {
+        throw new AbuyaError("runtime", `yiero predicate must return bool, got ${tname(keep)}`, 0, 0);
+      }
+      if (keep) out.push(item);
+    }
+    return out;
+  }
+
+  private async bMap(a: AbuyaVal[]): Promise<AbuyaVal> {
+    const seq = a[0];
+    const fn = a[1];
+    this.needCallable(fn, "loko_gi");
+    if (seq instanceof AbuyaStream) {
+      return new AbuyaStream(async (out) => {
+        try {
+          while (true) {
+            const step = await seq.next();
+            if (step.done) break;
+            const mapped = await this.callValue(fn, [step.value], { line: 0, col: 0 });
+            await out.yieldValue(mapped);
+          }
+        } finally {
+          seq.close();
+        }
+      });
+    }
+    const items = this.seqItems("loko_gi", seq);
+    const out: AbuyaVal[] = [];
+    for (const item of items) {
+      out.push(await this.callValue(fn, [item], { line: 0, col: 0 }));
+    }
+    return out;
+  }
+
+  private bTake(a: AbuyaVal[]): AbuyaVal {
+    const seq = a[0];
+    const countVal = a[1];
+    if (typeof countVal !== "bigint" || countVal < 0n) {
+      throw new AbuyaError("runtime", `kaw count must be a non-negative int, got ${tname(countVal)}`, 0, 0);
+    }
+    const limit = Number(countVal);
+    if (seq instanceof AbuyaStream) {
+      return new AbuyaStream(async (out) => {
+        try {
+          for (let i = 0; i < limit; i++) {
+            const step = await seq.next();
+            if (step.done) break;
+            await out.yieldValue(step.value);
+          }
+        } finally {
+          seq.close();
+        }
+      });
+    }
+    return this.seqItems("kaw", seq).slice(0, limit);
+  }
+
+  private async bCollect(a: AbuyaVal[]): Promise<AbuyaVal> {
+    const seq = a[0];
+    if (seq instanceof AbuyaStream) return await this.drainStream(seq);
+    if (seq instanceof AbuyaMap) return seq.keys();
+    return this.seqItems("chok", seq);
+  }
+
+  private bActor(a: AbuyaVal[]): AbuyaVal {
+    const handler = a[0];
+    this.needCallable(handler, "ja_tich");
+    const initState = a.length > 1 ? a[1] : null;
+    const actorName = handler instanceof FunctionObj ? handler.def.name : handler instanceof Builtin ? handler.name : "actor";
+    const actor = new AbuyaActor(actorName, initState);
+    const child = this.fork();
+    actor.promise = (async () => {
+      while (true) {
+        const env = await actor.dequeue();
+        if (!env) break;
+        try {
+          const arity =
+            handler instanceof FunctionObj
+              ? handler.def.params.length
+              : 2;
+          const callArgs = arity === 0 ? [] : arity === 1 ? [env.payload] : [actor.state, env.payload];
+          const res = await child.callValue(handler, callArgs, { line: 0, col: 0 });
+          let replyVal: AbuyaVal;
+          if (res instanceof AbuyaTuple && res.items.length === 2) {
+            actor.state = isolateValue(res.items[0]);
+            replyVal = isolateValue(res.items[1]);
+          } else {
+            actor.state = isolateValue(res);
+            replyVal = actor.state;
+          }
+          if (env.reply) {
+            await env.reply.send(replyVal);
+          }
+        } catch (ex) {
+          const errMsg = ex instanceof ThrowSig ? show(ex.value) : ex instanceof AbuyaError ? ex.msg : ex instanceof Error ? ex.message : String(ex);
+          if (env.reply) {
+            this.actorErrors.set(env.reply, errMsg);
+            env.reply.close();
+          }
+        }
+      }
+    })();
+    return actor;
+  }
+
+  private async bSendTo(a: AbuyaVal[]): Promise<AbuyaVal> {
+    const target = a[0];
+    const msg = a[1];
+    if (target instanceof AbuyaActor) {
+      target.enqueue(msg, null);
+      return null;
+    }
+    if (target instanceof Chan) {
+      await target.send(msg);
+      return null;
+    }
+    if (target instanceof NodeEndpoint) {
+      if (target.target instanceof AbuyaActor) {
+        target.target.enqueue(msg, null);
+        return null;
+      }
+      if (target.target instanceof Chan) {
+        await target.target.send(msg);
+        return null;
+      }
+      if (target.remoteUrl) {
+        if (!this.permissions.has("net")) {
+          throw new AbuyaError("runtime", "permission denied: this operation needs --allow-net", 0, 0);
+        }
+        await fetch(target.remoteUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ payload: msg }, (_k, v) => (typeof v === "bigint" ? Number(v) : v)),
+          signal: AbortSignal.timeout(5000),
+        });
+        return null;
+      }
+    }
+    return this.bad("or_ni", target);
+  }
+
+  private async bAsk(a: AbuyaVal[]): Promise<AbuyaVal> {
+    const rawTarget = a[0];
+    const msg = a[1];
+    if (rawTarget instanceof NodeEndpoint && rawTarget.remoteUrl) {
+      if (!this.permissions.has("net")) {
+        throw new AbuyaError("runtime", "permission denied: this operation needs --allow-net", 0, 0);
+      }
+      const res = await fetch(rawTarget.remoteUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ask: true, payload: msg }, (_k, v) => (typeof v === "bigint" ? Number(v) : v)),
+        signal: AbortSignal.timeout(5000),
+      });
+      return await res.text();
+    }
+    const actor = rawTarget instanceof NodeEndpoint ? rawTarget.target : rawTarget;
+    if (!(actor instanceof AbuyaActor)) {
+      return this.bad("yud_ka", rawTarget);
+    }
+    const reply = new Chan(1);
+    actor.enqueue(msg, reply);
+    const val = await reply.recv();
+    const errMsg = this.actorErrors.get(reply);
+    if (errMsg !== undefined) {
+      throw new AbuyaError("runtime", `actor '${actor.name}' failed: ${errMsg}`, 0, 0);
+    }
+    return val;
+  }
+
+  private bBiTonal(a: AbuyaVal[]): AbuyaVal {
+    if (typeof a[0] !== "string") return this.bad("kit_dwol", a[0]);
+    const prof = analyzeBiTonal(a[0]);
+    const m = new AbuyaMap();
+    m.set("name", prof.name);
+    m.set("tone", prof.tone);
+    m.set("atr", prof.atr);
+    m.set("mutability", prof.mutability);
+    m.set("effect", prof.effect);
+    m.set("markers", prof.markers);
+    return m;
+  }
+
   private push(a: AbuyaVal[]): AbuyaVal {
     if (Array.isArray(a[0])) {
+      this.assertSafe(a[0], "list");
       a[0].push(a[1]);
       return null;
     }
@@ -369,6 +679,7 @@ export class Interpreter {
       if (!validKey(a[1])) {
         throw new AbuyaError("runtime", "set element must be int, string or tuple of those", 0, 0);
       }
+      this.assertSafe(a[0], "set");
       a[0].add(a[1]);
       return null;
     }
@@ -388,28 +699,34 @@ export class Interpreter {
     if (!items.every(validKey)) {
       throw new AbuyaError("runtime", "set element must be int, string or tuple of those", 0, 0);
     }
-    return new AbuyaSet(items);
+    const out = new AbuyaSet(items);
+    this.tracker.claim(out, this.taskId);
+    return out;
   }
 
   private fork(): Interpreter {
     const c = new Interpreter(this.out, this.budget);
-    // Share builtinEnv, globals, baseDir, moduleCache, permissions
     (c as unknown as { builtinEnv: Env; globals: Env }).builtinEnv = this.builtinEnv;
     (c as unknown as { globals: Env }).globals = this.globals;
     c.baseDir = this.baseDir;
     c.moduleCache = this.moduleCache;
     c.permissions = this.permissions;
+    c.nodeRegistry = this.nodeRegistry;
+    c.tracker = this.tracker;
+    c.actorErrors = this.actorErrors;
+    c.taskId = this.tracker.nextTaskId++;
     return c;
   }
 
   private bSpawn(a: AbuyaVal[]): AbuyaVal {
     const fn = a[0];
-    const args = a.slice(1);
+    const args = a.slice(1).map((x) => isolateValue(x));
     if (!(fn instanceof FunctionObj || fn instanceof BoundMethod || fn instanceof Builtin)) {
       throw new AbuyaError("runtime", `cannot spawn a value of type ${tname(fn)}`, 0, 0);
     }
     const task = new Task();
     const child = this.fork();
+    this.tracker.activeTasks++;
     task.promise = (async () => {
       try {
         task.result = await child.callValue(fn, args, { line: 0, col: 0 });
@@ -418,6 +735,8 @@ export class Interpreter {
         else if (ex instanceof AbuyaError) task.error = ex.msg;
         else if (ex instanceof TimeoutSig) throw ex;
         else task.error = ex instanceof Error ? ex.message : String(ex);
+      } finally {
+        this.tracker.activeTasks--;
       }
     })();
     return task;
@@ -515,28 +834,34 @@ export class Interpreter {
     }
   }
 
-  private async block(stmts: A.Stmt[], env: Env): Promise<void> {
+  private async block(stmts: A.Stmt[], env: Env, stream: AbuyaStream | null = null): Promise<void> {
     const local = new Env(env);
     this.hoist(stmts, local);
     for (const s of stmts) {
-      await this.exec(s, local);
+      await this.exec(s, local, stream);
     }
   }
 
-  private async exec(s: A.Stmt, env: Env): Promise<void> {
+  private async exec(s: A.Stmt, env: Env, stream: AbuyaStream | null = null): Promise<void> {
     await this.tick();
     if (this.debugHook) {
       this.debugHook.onBeforeExec(s, env, this.depth, this.stack);
     }
     switch (s.kind) {
-      case "Let":
-        env.vars.set(s.name, [await this.eval(s.value, env), s.const]);
+      case "Let": {
+        const val = await this.eval(s.value, env);
+        if (!s.const) this.tracker.claim(env.slot(s.name), this.taskId);
+        if (val !== null && typeof val === "object") this.tracker.claim(val, this.taskId);
+        env.vars.set(s.name, [val, s.const]);
         break;
+      }
       case "Assign": {
         const v = await this.eval(s.value, env);
         const e = env.find(s.name);
         if (!e) throw this.err(s, `undefined name '${s.name}'`);
         if (e.vars.get(s.name)![1]) throw this.err(s, `cannot assign to constant '${s.name}'`);
+        this.assertSafe(e.slot(s.name), `variable '${s.name}'`);
+        if (v !== null && typeof v === "object") this.tracker.claim(v, this.taskId);
         e.vars.set(s.name, [v, false]);
         break;
       }
@@ -548,15 +873,18 @@ export class Interpreter {
       }
       case "If":
         if (await this.cond(s.cond, env)) {
-          await this.block(s.then, env);
+          await this.block(s.then, env, stream);
         } else if (s.orelse !== null) {
-          await this.block(s.orelse, env);
+          await this.block(s.orelse, env, stream);
         }
+        break;
+      case "SeqBlock":
+        await this.block(s.body, env, stream);
         break;
       case "While":
         while (await this.cond(s.cond, env)) {
           try {
-            await this.block(s.body, env);
+            await this.block(s.body, env, stream);
           } catch (ex) {
             if (ex instanceof BreakSig) break;
             if (ex instanceof ContinueSig) {
@@ -578,7 +906,7 @@ export class Interpreter {
         const count = n > 0n ? n : 0n;
         for (let i = 0n; i < count; i++) {
           try {
-            await this.block(s.body, env);
+            await this.block(s.body, env, stream);
           } catch (ex) {
             if (ex instanceof BreakSig) break;
             if (ex instanceof ContinueSig) continue;
@@ -589,6 +917,32 @@ export class Interpreter {
       }
       case "For": {
         const it = await this.eval(s.iterable, env);
+        if (it instanceof AbuyaStream) {
+          let idx = 0;
+          try {
+            while (true) {
+              await this.tick();
+              const step = await it.next();
+              if (step.done) break;
+              const local = new Env(env, `kuom ${s.var}`);
+              local.vars.set(s.var, [step.value, false]);
+              if (idx > 0 && this.debugHook) {
+                this.debugHook.onBeforeExec(s, local, this.depth, this.stack);
+              }
+              idx++;
+              try {
+                await this.block(s.body, local, stream);
+              } catch (ex) {
+                if (ex instanceof BreakSig) break;
+                if (ex instanceof ContinueSig) continue;
+                throw ex;
+              }
+            }
+          } finally {
+            it.close();
+          }
+          break;
+        }
         let items: AbuyaVal[];
         if (Array.isArray(it)) items = it.slice();
         else if (typeof it === "string") items = Array.from(it);
@@ -605,7 +959,7 @@ export class Interpreter {
             this.debugHook.onBeforeExec(s, local, this.depth, this.stack);
           }
           try {
-            await this.block(s.body, local);
+            await this.block(s.body, local, stream);
           } catch (ex) {
             if (ex instanceof BreakSig) break;
             if (ex instanceof ContinueSig) continue;
@@ -619,8 +973,10 @@ export class Interpreter {
         const ix = await this.index(s, t, await this.eval(s.index, env), true);
         const val = await this.eval(s.value, env);
         if (t instanceof AbuyaMap) {
+          this.assertSafe(t, "map");
           t.set(ix as AbuyaVal, val);
         } else if (Array.isArray(t)) {
+          this.assertSafe(t, "list");
           t[ix as number] = val;
         }
         break;
@@ -628,11 +984,12 @@ export class Interpreter {
       case "Throw":
         throw new ThrowSig(await this.eval(s.value, env), s, this.stack.slice());
       case "Try":
-        await this.execTry(s, env);
+        await this.execTry(s, env, stream);
         break;
       case "MemberAssign": {
         const t = await this.eval(s.target, env);
         if (!(t instanceof Instance)) throw this.err(s, `cannot set member of ${tname(t)}`);
+        this.assertSafe(t, `object '${t.cls.name}'`);
         t.fields.set(s.name, await this.eval(s.value, env));
         break;
       }
@@ -678,7 +1035,7 @@ export class Interpreter {
           if (this.matchPat(pat, v, b)) {
             const local = new Env(env, "pimo");
             for (const [k, x] of b.entries()) local.vars.set(k, [x, false]);
-            await this.block(body, local);
+            await this.block(body, local, stream);
             break;
           }
         }
@@ -691,6 +1048,14 @@ export class Interpreter {
         break;
       case "Return":
         throw new ReturnSig(s.value !== null ? await this.eval(s.value, env) : null);
+      case "Yield": {
+        if (!stream) {
+          throw this.err(s, "'yield' ('miyo') outside of a coroutine stream function");
+        }
+        const yv = s.value !== null ? await this.eval(s.value, env) : null;
+        await stream.yieldValue(yv);
+        break;
+      }
       case "Break":
         throw new BreakSig();
       case "Continue":
@@ -727,10 +1092,10 @@ export class Interpreter {
     return Number(i);
   }
 
-  private async execTry(s: A.Try, env: Env): Promise<void> {
+  private async execTry(s: A.Try, env: Env, stream: AbuyaStream | null = null): Promise<void> {
     try {
       try {
-        await this.block(s.body, env);
+        await this.block(s.body, env, stream);
       } catch (ex) {
         if (!(ex instanceof ThrowSig) && !(ex instanceof AbuyaError)) throw ex;
         if (s.handler === null || s.var === null) throw ex;
@@ -743,11 +1108,11 @@ export class Interpreter {
         }
         const local = new Env(env, `kawo ${s.var}`);
         local.vars.set(s.var, [val, false]);
-        await this.block(s.handler, local);
+        await this.block(s.handler, local, stream);
       }
     } finally {
       if (s.final !== null) {
-        await this.block(s.final, env);
+        await this.block(s.final, env, stream);
       }
     }
   }
@@ -772,7 +1137,12 @@ export class Interpreter {
 
   private async doImport(s: A.Import, env: Env): Promise<void> {
     if (s.path.startsWith("@")) {
-      const mod = makeModule(s.path.slice(1), this);
+      const mod = makeModule(s.path.slice(1), {
+        permissions: this.permissions,
+        nodeRegistry: this.nodeRegistry,
+        callValue: (fn, args, pos) => this.callValue(fn, args, pos),
+        testHooks: this.testHooks,
+      });
       if (!mod) throw this.err(s, `unknown standard module '${s.path}'`);
       env.vars.set(s.alias, [mod, true]);
       return;
@@ -799,6 +1169,9 @@ export class Interpreter {
         sub.moduleCache = this.moduleCache;
         sub.loading = this.loading;
         sub.permissions = this.permissions;
+        sub.nodeRegistry = this.nodeRegistry;
+        sub.tracker = this.tracker;
+        sub.actorErrors = this.actorErrors;
         this.loading.push(p);
         try {
           await sub.run(prog);
@@ -841,7 +1214,12 @@ export class Interpreter {
       case "Name": {
         const f = env.find(e.name);
         if (!f) throw this.err(e, `undefined name '${e.name}'`);
-        return f.vars.get(e.name)![0];
+        const [val, isConst] = f.vars.get(e.name)!;
+        if (!isConst) this.tracker.noteRead(f.slot(e.name), this.taskId, this.heldMutexes);
+        if (val !== null && typeof val === "object") {
+          this.tracker.noteRead(val, this.taskId, this.heldMutexes);
+        }
+        return val;
       }
       case "Unary": {
         const v = await this.eval(e.operand, env);
@@ -861,11 +1239,13 @@ export class Interpreter {
           }
           m.set(kk, await this.eval(val, env));
         }
+        this.tracker.claim(m, this.taskId);
         return m;
       }
       case "Member": {
         const t = await this.eval(e.target, env);
         if (t instanceof Instance) {
+          this.tracker.noteRead(t, this.taskId, this.heldMutexes);
           if (t.fields.has(e.name)) return t.fields.get(e.name)!;
           const m = t.cls.find(e.name);
           if (!m) throw this.err(e, `object of class '${t.cls.name}' has no member '${e.name}'`);
@@ -876,10 +1256,62 @@ export class Interpreter {
           if (!m) throw this.err(e, `class '${t.name}' has no member '${e.name}'`);
           return m;
         }
+        if (t instanceof AbuyaMutex) {
+          if (e.name === "lor" || e.name === "lock") {
+            return new Builtin(e.name, 0, async () => {
+              await t.acquire();
+              this.heldMutexes.add(t);
+              return null;
+            });
+          }
+          if (e.name === "yaw" || e.name === "unlock") {
+            return new Builtin(e.name, 0, () => {
+              this.heldMutexes.delete(t);
+              t.release();
+              return null;
+            });
+          }
+          if (e.name === "tiyo_gi" || e.name === "with_lock") {
+            return new Builtin(e.name, 1, async (args) => {
+              await t.acquire();
+              this.heldMutexes.add(t);
+              try {
+                return await this.callValue(args[0], [], e);
+              } finally {
+                this.heldMutexes.delete(t);
+                t.release();
+              }
+            });
+          }
+          throw this.err(e, `mutex has no member '${e.name}'`);
+        }
         if (!(t instanceof ModuleObj)) throw this.err(e, `cannot access member of ${tname(t)}`);
         const hit = t.env.vars.get(e.name);
         if (!hit) throw this.err(e, `module '${t.name}' has no member '${e.name}'`);
         return hit[0];
+      }
+      case "Await": {
+        const v = await this.eval(e.expr, env);
+        if (v instanceof Task) {
+          if (v.promise) await v.promise;
+          if (v.error !== null) {
+            throw this.err(e, `task failed: ${v.error}`);
+          }
+          return v.result;
+        }
+        if (Array.isArray(v) && v.every((x) => x instanceof Task)) {
+          const out: AbuyaVal[] = [];
+          for (const t of v) {
+            const task = t as Task;
+            if (task.promise) await task.promise;
+            if (task.error !== null) {
+              throw this.err(e, `task failed: ${task.error}`);
+            }
+            out.push(task.result);
+          }
+          return out;
+        }
+        return v;
       }
       case "TupleLit": {
         const items: AbuyaVal[] = [];
@@ -893,15 +1325,21 @@ export class Interpreter {
           if (!validKey(it)) throw this.err(i, "set element must be int, string or tuple of those");
           items.push(it);
         }
-        return new AbuyaSet(items);
+        const sObj = new AbuyaSet(items);
+        this.tracker.claim(sObj, this.taskId);
+        return sObj;
       }
       case "ListLit": {
         const items: AbuyaVal[] = [];
         for (const i of e.items) items.push(await this.eval(i, env));
+        this.tracker.claim(items, this.taskId);
         return items;
       }
       case "Index": {
         const t = await this.eval(e.target, env);
+        if (t instanceof AbuyaMap || Array.isArray(t)) {
+          this.tracker.noteRead(t, this.taskId, this.heldMutexes);
+        }
         const ix = await this.index(e, t, await this.eval(e.index, env));
         if (t instanceof AbuyaMap) return t.get(ix as AbuyaVal) ?? null;
         if (t instanceof AbuyaTuple) return t.items[ix as number];
@@ -954,6 +1392,7 @@ export class Interpreter {
     }
     if (f instanceof ClassObj) {
       const inst = new Instance(f);
+      this.tracker.claim(inst, this.taskId);
       const init = f.find("init");
       if (init) {
         await this.invoke(init, [inst, ...args], e);
@@ -969,6 +1408,36 @@ export class Interpreter {
   }
 
   private async invoke(f: FunctionObj, args: AbuyaVal[], e: A.Pos): Promise<AbuyaVal> {
+    if (f.def.async) {
+      const d = f.def;
+      const lo = d.defaults.filter((x) => x === null).length;
+      const hi = d.params.length;
+      if (args.length < lo || args.length > hi) {
+        const want = lo === hi ? `${lo}` : `${lo} to ${hi}`;
+        throw this.err(e, `function '${d.name}' expects ${want} argument(s), got ${args.length}`);
+      }
+      const task = new Task();
+      const child = this.fork();
+      const safeArgs = args.map((x) => isolateValue(x));
+      this.tracker.activeTasks++;
+      task.promise = (async () => {
+        try {
+          task.result = await child.invokeBody(f, safeArgs, e);
+        } catch (ex) {
+          if (ex instanceof ThrowSig) task.error = show(ex.value);
+          else if (ex instanceof AbuyaError) task.error = ex.msg;
+          else if (ex instanceof TimeoutSig) throw ex;
+          else task.error = ex instanceof Error ? ex.message : String(ex);
+        } finally {
+          this.tracker.activeTasks--;
+        }
+      })();
+      return task;
+    }
+    return await this.invokeBody(f, args, e);
+  }
+
+  private async invokeBody(f: FunctionObj, args: AbuyaVal[], e: A.Pos): Promise<AbuyaVal> {
     const d = f.def;
     const lo = d.defaults.filter((x) => x === null).length;
     const hi = d.params.length;
@@ -984,6 +1453,21 @@ export class Interpreter {
     for (let i = 0; i < d.params.length; i++) {
       const val = i < args.length ? args[i] : await this.eval(d.defaults[i]!, local);
       local.vars.set(d.params[i], [val, false]);
+    }
+    if (hasYield(d.body)) {
+      return new AbuyaStream(async (stream) => {
+        this.depth += 1;
+        this.stack.push({ name: d.name, line: e.line });
+        try {
+          for (const s of d.body) await this.exec(s, local, stream);
+        } catch (ex) {
+          if (ex instanceof ReturnSig || ex instanceof StreamClosedSig) return;
+          throw ex;
+        } finally {
+          this.stack.pop();
+          this.depth -= 1;
+        }
+      });
     }
     this.depth += 1;
     this.stack.push({ name: d.name, line: e.line });
@@ -1152,15 +1636,24 @@ export async function runSource(
     };
   } catch (ex) {
     if (ex instanceof TimeoutSig) {
+      const hintEn = "Check for an infinite 'kinde' loop or long-running recursion.";
+      const msg =
+        options.lang === "luo"
+          ? `kinde okalo: tich osekalo sekond ${ex.timeoutSec}`
+          : ex.message;
+      const hint =
+        options.lang === "luo"
+          ? "Non ka luor mar 'kinde' ok rum kata tich luongore nyaka chieng'."
+          : hintEn;
       diagnostics.push({
         kind: "timeout",
         severity: "error",
-        message: ex.message,
-        hint: "Check for an infinite 'kinde' loop or long-running recursion.",
+        message: msg,
+        hint,
         line: 1,
         col: 1,
       });
-      return { stdout: "", stderr: "", error: ex.message, code: -1, diagnostics };
+      return { stdout: "", stderr: "", error: msg, code: -1, diagnostics };
     }
     if (ex instanceof AbuyaError) {
       stderrLines.push(ex.render(src, filename, "error", options.lang));

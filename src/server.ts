@@ -1,10 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import express from "express";
+import { compileToC, compileToLLVM, compileToSSA, compileToWasm, validateLLVMIR } from "./abuya/compiler.js";
 import { debugSource } from "./abuya/debugger.js";
+import { AbuyaError } from "./abuya/errors.js";
 import { runSource } from "./abuya/interpreter.js";
-import { VOCAB_PATH } from "./abuya/lexer.js";
+import { tokenize, VOCAB_PATH } from "./abuya/lexer.js";
+import { lintDholuo } from "./abuya/ndik.js";
+import { parse } from "./abuya/parser.js";
+import { Analyzer } from "./abuya/semantic.js";
 import { runTestSuite } from "./abuya/testing.js";
+import { runBytecode } from "./abuya/vm.js";
 
 const ROOT = process.cwd();
 const EXAMPLES_DIR = path.join(ROOT, "examples");
@@ -33,76 +39,303 @@ function loadExamples(): { main: Record<string, string>; tests: Record<string, s
 
 interface SyntaxGuideSection {
   id: string;
+  category: "core" | "control" | "types" | "abuya" | "concurrency" | "science" | "tooling";
   title: string;
   dholuoKeywords: string;
+  grammar: string;
   summary: string;
+  rules: string[];
   code: string;
   target: "main" | "tests";
 }
 
 const SYNTAX_GUIDES: SyntaxGuideSection[] = [
   {
+    id: "lexical",
+    category: "core",
+    title: "1. Lexical Structure, Indentation & UTF-8 Identifiers",
+    dholuoKeywords: "# · 4-space INDENT/DEDENT · \\n \\t \\\" \\\\ · Unicode NFD \\p{M}",
+    grammar: "Ident ::= [\\p{L}_] [\\p{L}\\p{M}\\p{N}_]*   |   Comment ::= '#' [^\\n]*",
+    summary: "Source files are UTF-8 encoded. Significant indentation defines block scope after ':', matching off-side rules like Python.",
+    rules: [
+      "Hard tabs (\\t) in leading indentation are syntax errors; use exact multiples of 4 spaces (verified by 'ndik' and 'chan').",
+      "Inside matching '()', '[]', or '{}', indentation changes and NEWLINE tokens are suppressed to allow multi-line expressions.",
+      "Identifiers support combining diacritics (\\p{M}) and Dholuo open vowels (ɛ, ɔ, ɩ, ʋ) so tonal and ATR markers remain part of the token.",
+      "String literals use double quotes \"...\" only; escape sequences supported are \\n, \\t, \\\", and \\\\.",
+    ],
+    code: "# UTF-8 Dholuo identifiers and multi-line list\nket kwan_duto = [\n    10,\n    20,\n    30,\n]\nket nying = \"Abuya\\t0.2\"\nnyis nying, kwan_duto",
+    target: "main",
+  },
+  {
     id: "vars",
-    title: "Variables & Constants",
-    dholuoKeywords: "ket · chik",
-    summary: "Use ket (put/place) for mutable bindings and chik (fixed law) for constants that cannot be reassigned.",
-    code: "ket higa = 20\nhiga = 21\nchik PI = 3.14159\nnyis higa, PI",
+    category: "core",
+    title: "2. Bindings, Constants, Type Annotations & Scope",
+    dholuoKeywords: "ket · chik · : type · = (assign)",
+    grammar: "Decl ::= ('ket' | 'chik') IDENT (':' Type)? '=' Expr   |   Assign ::= LValue '=' Expr",
+    summary: "Variables use lexical block scope. 'ket' creates a mutable slot; 'chik' creates an immutable constant.",
+    rules: [
+      "Re-declaring an already defined name in the same block scope is a compile-time semantic error.",
+      "Assignment ('x = v') updates the nearest enclosing variable binding; assigning to an undeclared name or a 'chik' constant fails.",
+      "Optional static type annotations use ':' after parameter/variable names and '-> RetType' on functions.",
+      "Nested functions capture enclosing bindings by lexical closure; top-level and block 'tich' declarations are hoisted within their block.",
+    ],
+    code: "ket higa: namba_lilo = 20\nhiga = 21\nchik PI: ratong = 3.14159\nket le: jolist[wach] = [\"Kwach\", \"Thuon\"]\nnyis higa, PI, le",
+    target: "main",
+  },
+  {
+    id: "types-primitives",
+    category: "types",
+    title: "3. Primitive Types, 64-Bit Integer Overflow & Strict Equality",
+    dholuoKeywords: "namba_lilo · ratong · wach · adier · miriambo · onge · kit_gi",
+    grammar: "Num ::= INT64 | FLOAT64   |   Bool ::= 'adier' | 'miriambo'   |   Null ::= 'onge'",
+    summary: "Dynamically typed core with strict distinction between 64-bit signed ints, IEEE-754 floats, booleans, immutable strings, and null.",
+    rules: [
+      "Integers ('namba_lilo') are arbitrary-checked signed 64-bit values (-2^63 .. 2^63-1); overflow raises a runtime error instead of silently wrapping.",
+      "Strings ('wach') are UTF-8, indexable (s[i] returns a 1-char string), iterable, and immutable (index assignment is rejected).",
+      "Booleans ('adier' / 'miriambo') do NOT coerce to numbers or truthy integers: 'adier == 1' is miriambo, and conditions require explicit bools.",
+      "Type conversions are always explicit via lok_wach(x), lok_namba(x), lok_ratong(x), lok_adier(x); inspect any runtime type via kit_gi(x).",
+    ],
+    code: "ket n: namba_lilo = 42\nket f: ratong = n / 5\nket fl: namba_lilo = n // 5\nnyis kit_gi(n), f, fl, (adier == 1), lok_wach(n)",
+    target: "main",
+  },
+  {
+    id: "operators",
+    category: "core",
+    title: "4. Operators, Exact Precedence Table & Short-Circuit Logic",
+    dholuoKeywords: "() . [] · ok - · * / // % · + - · == != < <= > >= moloyo · kod · kata · |>",
+    grammar: "Prec(hi->lo): Postfix > Unary(ok,-) > Mul(*,/,//,%) > Add(+,-) > Cmp(==,!=,<,<=,>,>=,moloyo) > kod > kata > |>",
+    summary: "Arithmetic, comparison, short-circuit boolean operators, and left-to-right data pipelines obey a strict 8-tier precedence table.",
+    rules: [
+      "'/' always produces ratong (float); '//' and '%' require int operands and truncate/mod toward JS/Abuya integer semantics; zero divisors raise an error.",
+      "'+' on two strings concatenates; 'str * n' repeats the string n times (n >= 0); mismatched '+' types raise a type error.",
+      "'moloyo' is exact infix greater-than ('>'); 'kod' (AND) and 'kata' (OR) short-circuit and require boolean operands on evaluated sides.",
+      "'|>' (lowest precedence, level 1) pipes LHS as the 1st argument into RHS: 'x |> f(a)' desugars strictly to 'f(x, a)'.",
+    ],
+    code: "nyis 10 // 3, 10 % 3, 10 / 4\nnyis (7 moloyo 3) kod (ok miriambo)\nnyis \"Ber \" * 3\nnyis [1, 2, 3, 4] |> lok_chien()",
+    target: "main",
+  },
+  {
+    id: "collections",
+    category: "types",
+    title: "5. Collections: Lists, Maps, Immutable Tuples & Sets",
+    dholuoKeywords: "jolist [..] · mep {k:v} · tuple (a,b) · kanyakla {a,b} · kwan · medi · wach · nigi",
+    grammar: "List ::= '[' Expr,* ']' | Map ::= '{' (Expr ':' Expr),* '}' | Tuple ::= '(' Expr ',' Expr,* ')' | Set ::= '{' Expr,+ '}' | kanyakla()",
+    summary: "Four first-class collection primitives with strict bounds, insertion order preservation, and algebraic operations.",
+    rules: [
+      "Lists ('[...]') and Tuples ('(a, b)' or '()') use 0-based strict indexing; out-of-bounds or negative indices raise immediate runtime errors (no silent wrap).",
+      "Maps ('{k: v}') restrict keys to namba_lilo, wach, or tuples of valid keys; reading a missing key raises an error—check first with nigi(m, key).",
+      "Empty literal '{}' is ALWAYS an empty map; construct an empty set via kanyakla() or set literals with >=1 element '{1, 2}'.",
+      "Operators: list+list concatenates; tuple+tuple concatenates; set | & - ^ perform union, intersection, difference, and symmetric difference.",
+    ],
+    code: "ket xs = [10, 20]\nmedi(xs, 30)\nket m = {\"a\": 1, \"b\": 2}\nket s1 = {1, 2, 3} | {3, 4}\nket pair = (\"ok\", adier)\nnyis kwan(xs), wach(m), nigi(m, \"b\"), s1, pair",
     target: "main",
   },
   {
     id: "cond",
-    title: "Conditionals & Boolean Logic",
-    dholuoKeywords: "ka · to · kod · kata · ok · moloyo · adier · miriambo",
-    summary: "Conditions require explicit booleans (adier or miriambo). Combine checks with kod (and), kata (or), ok (not), and moloyo (>).",
-    code: "ket score = 85\nka score moloyo 80 kod ok miriambo:\n    nyis \"Distinction\"\nto:\n    nyis \"Keep going\"",
+    category: "control",
+    title: "6. Conditionals & Algorithmic Branches (A)",
+    dholuoKeywords: "ka · nyiso · to · to ka / to nyiso",
+    grammar: "IfStmt ::= ('ka' | 'nyiso') Expr ':' Block ('to' ':' Block | 'to' IfStmt)?",
+    summary: "Both idiomatic 'ka' and algorithmic 'nyiso' branch deterministically into SSA join blocks with phi merge nodes.",
+    rules: [
+      "Condition expression MUST evaluate to a boolean (adier or miriambo); non-bool conditions raise a runtime type error.",
+      "Single-statement inline bodies are allowed after ':' (e.g., 'ka x == 0: dok 1'); multi-statement bodies require an indented block.",
+      "Chain multiple branches with 'to ka <cond>:' or 'to nyiso <cond>:'; terminate with an optional fallback 'to:'.",
+      "Every 'nyiso'/'ka' branch lowers cleanly to 'nyiso.then', 'nyiso.else', and 'nyiso.join' SSA blocks.",
+    ],
+    code: "ket score = 85\nnyiso score moloyo 90:\n    nyis \"A\"\nto ka score moloyo 75:\n    nyis \"B\"\nto:\n    nyis \"C\"",
     target: "main",
   },
   {
     id: "loops",
-    title: "Loops & Iteration",
-    dholuoKeywords: "kinde · kendo ... sa · kuom ... e · wuok · dhi_nyime",
-    summary: "Abuya supports condition loops (kinde), fixed-count loops (kendo N sa:), and collection iteration (kuom item e items:), with wuok (break) and dhi_nyime (continue).",
-    code: "kendo 3 sa:\n    nyis \"Hello\"\n\nkuom i e tong(5):\n    ka i == 3:\n        dhi_nyime\n    nyis i",
+    category: "control",
+    title: "7. Loops, Sequence Blocks & Iteration Control (A)",
+    dholuoKeywords: "chwech · kinde · kendo N sa · kuom · dwoko · e · tong · wuok · dhi_nyime",
+    grammar: "Loop ::= 'kinde' Expr ':' Block | 'kendo' Expr 'sa'? ':' Block | ('kuom'|'dwoko') IDENT 'e' Expr ':' Block | 'chwech' IDENT? ':' Block",
+    summary: "Four structured control forms—chwech sequence blocks, condition loops, fixed-count repeat loops, and snapshot/stream iteration—all SSA-lowered.",
+    rules: [
+      "'chwech [label]:' creates a scoped lexical sequence block lowered into its own named SSA basic block.",
+      "'kendo N sa:' repeats N times (N must be non-negative int; <=0 runs zero times); 'kinde cond:' evaluates cond before each iteration.",
+      "'kuom x e col:' / 'dwoko x e col:' iterate lists, tuples, strings, sets, map keys, or lazy 'miyo' streams with snapshot safety for finite collections.",
+      "'wuok' (break) exits the innermost loop and cleanly closes active streams; 'dhi_nyime' (continue) jumps to the loop header (using either outside a loop is a compile error).",
+    ],
+    code: "chwech accum:\n    ket total = 0\n    dwoko i e tong(6):\n        ka i == 2: dhi_nyime\n        ka i == 5: wuok\n        total = total + i\n    nyis \"total =\", total",
     target: "main",
   },
   {
     id: "funcs",
-    title: "Functions & Recursion",
-    dholuoKeywords: "tich · dok",
-    summary: "Define functions with tich (work/task) and return values with dok (return). Functions support default parameter values and recursion.",
-    code: "tich greet(name, prefix = \"Ber\"):\n    dok prefix + \", \" + name\n\nnyis greet(\"Abuya\")",
+    category: "core",
+    title: "8. Functions, Defaults, Generics, Overloading & Call-Depth",
+    dholuoKeywords: "tich · [T] · -> Type · dok · Param Defaults",
+    grammar: "FuncDef ::= 'tich_machiegni'? 'tich' IDENT ('[' IDENT,+ ']')? '(' Param,* ')' ('->' Type)? ':' Block",
+    summary: "First-class lexically scoped functions with trailing default arguments, generic type parameters [T], and explicit return annotations.",
+    rules: [
+      "Default parameter values ('b = 0') may only appear after non-default parameters; expressions for defaults evaluate fresh on every call.",
+      "Functions without an executed 'dok' (return) statement implicitly evaluate to 'onge' (null); 'dok' with no expression also returns 'onge'.",
+      "Generic type parameters ('tich id[T](x: T) -> T:') are parsed into the AST and checked alongside static arity verification.",
+      "Unbounded recursion is safely guarded by a deterministic call-depth limit on both Interpreter and Bytecode VM.",
+    ],
+    code: "tich romo[T](x: T) -> T:\n    dok x\n\ntich greet(name: wach, prefix = \"Ber\") -> wach:\n    dok prefix + \", \" + name\n\nnyis romo(42), greet(\"Abuya\")",
+    target: "main",
+  },
+  {
+    id: "bitonal",
+    category: "abuya",
+    title: "9. Bi-Tonal Tone & ±ATR Vowel Harmony Morphology (B)",
+    dholuoKeywords: "High Tone (á,é,í,ó,ú) · +ATR (ê,î,ô,û,ē,ī,ō,ū) · Low Tone (à,è,ì,ò,ù) · -ATR (ë,ï,ö,ü,ɛ,ɔ) · kit_dwol",
+    grammar: "Tone ::= \\u0301 (High/Immutable/Pure) | \\u0300 (Low/Mutable/Effectful)   |   ATR ::= [+ATR Close] | [-ATR Open]",
+    summary: "Encodes mutability, ownership, and effect purity directly inside identifier orthography via NFD Unicode normalization at compile time.",
+    rules: [
+      "High tone (acute \\u0301) or +ATR close vowels (ˆ, ¯) mark variables as IMMUTABLE_OWNED (reassignment is a compile error, even with 'ket').",
+      "High tone / +ATR functions are strictly PURE: calling 'nyis', mutating enclosing outer variables, or spawning tasks/actors inside them is rejected at compile time.",
+      "Low tone (grave \\u0300) or -ATR open vowels (¨, ɛ, ɔ, ɩ, ʋ) mark MUTABLE_SHARED / EFFECTFUL bindings and cannot be declared with 'chik'.",
+      "Combining High + Low tone OR mixing +ATR and -ATR vowels in the same identifier is a compile-time clash error. Inspect live profiles via kit_dwol(name).",
+    ],
+    code: "# Pure +ATR / high-tone function & immutable binding\ntich géno(x):\n    ket nêngo = x * x\n    dok nêngo\n\nket dàk = 10\ndàk = dàk + géno(4)\nnyis dàk, kit_dwol(\"géno\"), kit_dwol(\"dàk\")",
+    target: "main",
+  },
+  {
+    id: "yield-streams",
+    category: "abuya",
+    title: "10. Lazy Yield Coroutines & Backpressure Streams (Y)",
+    dholuoKeywords: "miyo · kaw(stream, n) · tem/gikone cleanup",
+    grammar: "YieldStmt ::= 'miyo' Expr?   |   StreamConsumer ::= 'kuom'/'dwoko' x 'e' stream ':' | 'kaw' '(' stream ',' n ')'",
+    summary: "Any function body containing 'miyo' compiles to a lazy, pull-driven cooperative coroutine returning an AbuyaStream with guaranteed cleanup.",
+    rules: [
+      "Execution inside a generator suspends at each 'miyo value' with zero eager buffering, enforcing natural producer-consumer backpressure.",
+      "Streams are single-pass iterables composable with '|>', 'kaw(n)', 'yiero(fn)', 'loko_gi(fn)', 'chok()', or 'kuom'/'dwoko' loops.",
+      "When a consumer stops early (via 'kaw(n)' reaching limit or 'wuok' in a loop), the runtime injects stream closure so 'gikone' blocks ALWAYS run.",
+      "Using 'miyo' outside a function definition is a compile-time semantic error.",
+    ],
+    code: "ket cleaned = []\ntich gen_nums():\n    tem:\n        ket i = 1\n        kinde adier:\n            miyo i\n            i = i + 1\n    gikone:\n        medi(cleaned, \"closed\")\n\nnyis gen_nums() |> kaw(4) |> chok()\nnyis cleaned",
+    target: "main",
+  },
+  {
+    id: "pipelines",
+    category: "abuya",
+    title: "11. Unified Data Pipelines & Stream Combinators (U)",
+    dholuoKeywords: "|> · yiero · loko_gi · kaw · chok · chwech",
+    grammar: "PipeExpr ::= Expr '|>' CallExpr   |   Expr '|>' FuncExpr   (left-associative, precedence 1)",
+    summary: "Thread lists, tuples, strings, sets, or lazy 'miyo' streams through declarative stages with zero intermediate allocation overhead.",
+    rules: [
+      "'lhs |> fn(b, c)' passes lhs as the FIRST argument: 'fn(lhs, b, c)'; 'lhs |> fn' passes 'fn(lhs)'.",
+      "yiero(seq, pred) filters elements; loko_gi(seq, fn) transforms elements; kaw(seq, n) takes first n items (and closes streams); chok(seq) realizes into a list.",
+      "yiero and loko_gi preserve laziness when given an AbuyaStream, chaining yield stages demand-driven without building temporary lists.",
+      "chwech(seq) converts any finite iterable or stream into a sequence snapshot list.",
+    ],
+    code: "tich is_even(n): dok n % 2 == 0\ntich square(n): dok n * n\n\nket res = tong(10) |> yiero(is_even) |> loko_gi(square) |> kaw(3) |> chok()\nnyis res",
+    target: "main",
+  },
+  {
+    id: "oop",
+    category: "control",
+    title: "12. Classes, Constructors, Inheritance & Interfaces",
+    dholuoKeywords: "kido_gik · chik_tich · init · self · luwo_chik_mar",
+    grammar: "Class ::= 'kido_gik' IDENT ('(' IDENT,+ ')')? ':' ClassBody   |   Interface ::= 'chik_tich' IDENT ':' MethodSig+",
+    summary: "Single-inheritance classes with explicit 'self', optional 'init' constructor, and compile/definition-time structural interface checking.",
+    rules: [
+      "Methods receive the instance as explicit first parameter 'self'; constructor method must be named 'init(self, ...)'.",
+      "Calling ClassName(args...) allocates an instance, runs 'init' if present (inherited or own), and forbids non-null return from 'init'.",
+      "A class's parent list '(' Base, Iface1, ... ')' allows at most ONE parent 'kido_gik' plus zero or more 'chik_tich' interfaces.",
+      "Interface conformance (missing methods or parameter arity mismatch) fails when the class is defined; check dynamically with luwo_chik_mar(obj, Iface).",
+    ],
+    code: "chik_tich Printable:\n    tich format(self)\n\nkido_gik Point(Printable):\n    tich init(self, x, y):\n        self.x = x\n        self.y = y\n    tich format(self):\n        dok \"(\" + lok_wach(self.x) + \", \" + lok_wach(self.y) + \")\"\n\nket pt = Point(3, 4)\nnyis pt.format(), luwo_chik_mar(pt, Printable)",
+    target: "main",
+  },
+  {
+    id: "match",
+    category: "control",
+    title: "13. Structural Pattern Matching",
+    dholuoKeywords: "pimo · kaka_ni · _ · | (alternatives)",
+    grammar: "Match ::= 'pimo' Expr ':' ('kaka_ni' Pattern ':' Block)+   |   Pattern ::= Literal | '_' | IDENT | '[' Pat,* ']' | '(' Pat,* ')' | Pat '|' Pat",
+    summary: "Match scalar literals, wildcards, bindings, nested lists/tuples, and OR-alternatives destructuring values into arm scopes.",
+    rules: [
+      "Arms test top-to-bottom; the first matching 'kaka_ni' pattern executes its block, binding captured names in an arm-local scope.",
+      "Wildcard '_' matches any value without creating a variable binding.",
+      "Alternative patterns 'kaka_ni 1 | 2 | 3:' succeed if any sub-pattern matches (sub-patterns must bind the same names consistently).",
+      "Falling through with no matching arm is valid and behaves as a no-op.",
+    ],
+    code: "ket evt = (\"point\", [10, 20])\npimo evt:\n    kaka_ni (\"zero\", _):\n        nyis \"origin\"\n    kaka_ni (\"point\", [x, y]):\n        nyis \"coords:\", x, y\n    kaka_ni _:\n        nyis \"unknown\"",
     target: "main",
   },
   {
     id: "errors",
-    title: "Error Handling",
-    dholuoKeywords: "tem · kawo · chiw · PENDING_FINALLY / gikone",
-    summary: "Wrap risky code in tem: (try), catch errors with kawo err: (catch), raise errors with chiw (throw), and run cleanup in gikone: (finally).",
-    code: "tem:\n    chiw \"invalid input\"\nkawo err:\n    nyis \"Caught:\", err\ngikone:\n    nyis \"Cleanup complete\"",
+    category: "control",
+    title: "14. Exceptions, Stack Unwinding & Finally Guarantees",
+    dholuoKeywords: "tem · kawo · chiw · gikone",
+    grammar: "Try ::= 'tem' ':' Block ('kawo' IDENT? ':' Block)? ('gikone' ':' Block)?   |   Throw ::= 'chiw' Expr",
+    summary: "Structured exception handling with arbitrary thrown values, runtime error catching, and guaranteed 'gikone' cleanup.",
+    rules: [
+      "A 'tem:' block must have at least one 'kawo [err]:' handler or a 'gikone:' finally block.",
+      "'kawo err:' intercepts both explicit 'chiw val' values and runtime errors (as error message strings); compile-time syntax/semantic errors are not caught.",
+      "'gikone:' ALWAYS executes whether control exits normally, via 'kawo', via 'chiw', via 'dok' (return), or via 'wuok'/'dhi_nyime'.",
+      "Control flow (e.g. 'dok' inside 'gikone') overrides pending unwinding cleanly across both Interpreter and Bytecode VM.",
+    ],
+    code: "tich safe_div(a, b):\n    tem:\n        nyiso b == 0:\n            chiw \"pogo gi onge\"\n        dok a // b\n    kawo err:\n        nyis \"kawo:\", err\n        dok 0\n    gikone:\n        nyis \"gikone orumo\"\n\nnyis safe_div(10, 0)",
     target: "main",
   },
   {
     id: "modules",
-    title: "Imports & Standard Library",
-    dholuoKeywords: "kel ... kaka",
-    summary: "Import built-in modules (@math, @stats, @string, @json, @bio, @linalg, @ml, @test, @sqlite) or local .abu files with kel path kaka alias.",
-    code: "kel \"@math\" kaka math\nkel \"@stats\" kaka st\nnyis math.sqrt(81), st.mean([10, 20, 30])",
+    category: "core",
+    title: "15. Modules, Relative File Imports & Capability Sandbox",
+    dholuoKeywords: "kel · kaka · @math · @stats · @string · @json · @sqlite · @fs · @net",
+    grammar: "Import ::= 'kel' STRING ('kaka' IDENT)?",
+    summary: "Import standard '@...' libraries or relative '.abu' files cached per resolved canonical path.",
+    rules: [
+      "File paths resolve relative to the importing file's directory; circular imports are detected and rejected immediately.",
+      "If 'kaka alias' is omitted, alias defaults to the basename without '@'/'.abu' extension.",
+      "Native '@fs' and '@net' (and HTTP endpoints in '@node') require explicit CLI capabilities: --allow-fs (--yie-fayil) and --allow-net (--yie-mbui).",
+      "'@sqlite' supports in-memory ':memory:' databases and parameterized exec/query calls safely.",
+    ],
+    code: "kel \"@math\" kaka m\nkel \"@stats\" kaka st\nkel \"@json\" kaka js\n\nket payload = js.dump({\"mean\": st.mean([4, 8, 12]), \"root\": m.sqrt(49)})\nnyis payload",
     target: "main",
   },
   {
-    id: "oop-match",
-    title: "Classes, Interfaces & Pattern Matching",
-    dholuoKeywords: "kido_gik / PENDING_CLASS · chik_tich / PENDING_INTERFACE · pimo / PENDING_MATCH · kaka_ni / PENDING_CASE",
-    summary: "Define classes and interfaces or structurally match values using either the proposed Dholuo keywords or legacy PENDING_* identifiers.",
-    code: "kido_gik Point:\n    tich init(self, x, y):\n        self.x = x\n        self.y = y\n\nket p = Point(3, 4)\npimo p.x:\n    kaka_ni 3:\n        nyis \"x is three\"\n    kaka_ni _:\n        nyis \"other\"",
+    id: "concurrency",
+    category: "concurrency",
+    title: "16. Async/Await, Channels, Actors, @node & Data-Race Protection (U+A)",
+    dholuoKeywords: "tich_machiegni · rit_nyaka · cwako_tich · riwo_tich · yo_oro · ja_tich · or_ni · yud_ka · @node · kiful_tich",
+    grammar: "Async ::= 'tich_machiegni' FuncDef   |   Await ::= 'rit_nyaka' Expr   |   Actor ::= ja_tich(fn, state?)",
+    summary: "Structured concurrency combining Tasks, bounded deadlock-detecting Channels, isolated Mailbox Actors, and runtime Data-Race protection.",
+    rules: [
+      "'tich_machiegni tich f():' returns a Task handle; 'rit_nyaka task' or 'rit_nyaka [t1, t2]' awaits single or multiple concurrent tasks.",
+      "ja_tich(fn, initState?) accepts 1-arg handlers fn(msg) OR 2-arg stateful handlers fn(state, msg) returning (newState, reply). Communicate via or_ni (tell) & yud_ka (ask).",
+      "@node.register(name, actor_or_url) / node.resolve(name) unify local actors and remote HTTP node endpoints behind the same yud_ka/or_ni primitives.",
+      "Runtime ConcurrencyTracker detects unsynchronized multi-task mutation of shared variables, lists, maps, sets, or instances and raises 'data race detected' unless guarded by kiful_tich() (.lor()/.yaw()/.tiyo_gi()).",
+    ],
+    code: "kel \"@node\" kaka node\n\ntich counter(state, delta):\n    ket nxt = state + delta\n    dok (nxt, nxt)\n\nket act = ja_tich(counter, 100)\nnode.register(\"ctr\", act)\nnyis yud_ka(node.resolve(\"ctr\"), 25), yud_ka(act, 5)\nnode.stop(\"ctr\")",
     target: "main",
   },
   {
-    id: "testing",
-    title: "Automated Testing",
-    dholuoKeywords: "@test · tich test_* · tich pim_*",
-    summary: "Write test functions prefixed with test_ or pim_ in tests.abu and click Run Tests to verify assertions.",
-    code: "kel \"@test\" kaka test\n\ntich test_math():\n    test.assert_eq(2 + 3, 5)\n    test.assert(10 moloyo 2)\n\ntich pim_list():\n    test.assert_contains([1, 2, 3], 2)",
+    id: "science-gpu",
+    category: "science",
+    title: "17. Bioinformatics, N-D Tensors, Neural Networks & WebGPU/WGSL",
+    dholuoKeywords: "@bio · @linalg · @ml · @gpu",
+    grammar: "bio.align(a, b) | bio.parse_fastq(txt) | la.tensor_zeros([r, c]) | ml.mlp_create([in, h, out], lr) | gpu.wgsl_shader(op)",
+    summary: "Built-in scientific stack for genomics, phylogenetics, tensor algebra, neural training, and WGSL compute kernel execution.",
+    rules: [
+      "@bio provides FASTA/FASTQ parsing (parse_fastq, fastq_stats, fastq_filter), Needleman-Wunsch (align) & Smith-Waterman (align_local), and UPGMA / Neighbor-Joining Newick trees.",
+      "@linalg supports arbitrary N-dimensional tensors (tensor_zeros, tensor_ones, tensor_add, tensor_sub, tensor_mul, tensor_relu, tensor_reshape), matmul, and linear solver solve(A, b).",
+      "@ml provides linear regression, K-means clustering, cosine similarity, and backpropagation MLP networks (mlp_create, mlp_train, mlp_predict, mlp_accuracy).",
+      "@gpu runs SIMD/Float64Array kernels and generates/executes WGSL '@compute @workgroup_size(64)' shaders in Node and via WebGPU hardware in the playground.",
+    ],
+    code: "kel \"@bio\" kaka bio\nkel \"@linalg\" kaka la\nkel \"@gpu\" kaka gpu\n\nnyis bio.align(\"GATTACA\", \"GCATGCU\")\nnyis la.tensor_relu([[-2, 3], [0, -1]])\nnyis gpu.tensor_add([1, 2, 3], [4, 5, 6])",
+    target: "main",
+  },
+  {
+    id: "arch-tooling",
+    category: "tooling",
+    title: "18. Architecture Sandboxing, SSA/LLVM/WASM Targets, Browser Compiler & Tests",
+    dholuoKeywords: "@arch · @test · abuya ssa · abuya ger · Browser Compiler · test_* · pim_*",
+    grammar: "TestFn ::= 'tich' ('test_' | 'pim_') IDENT '(' ')' ':' Block",
+    summary: "Deterministic architecture inspection (@arch), multi-target native/SSA/WebAssembly backends, browser compilation, and @test test suites.",
+    rules: [
+      "@arch exposes active capabilities (arch.capabilities(), arch.has_cap, arch.require), supported compilation targets (wasm, c, llvm, ssa, vm), and runtime invariants.",
+      "'abuya ssa FILE.abu' emits full Static Single-Assignment CFG with basic block predecessors, phi nodes, and bi-tonal annotations.",
+      "The in-browser compiler (WASM, WAT, SSA, C99, LLVM IR) compiles and executes numeric/control programs client-side with zero server calls.",
+      "Functions prefixed 'test_*' or 'pim_*' in tests.abu / *.test.abu run automatically under 'Run Tests' / 'abuya pim' with full shared global scope from main.abu.",
+    ],
+    code: "kel \"@test\" kaka test\nkel \"@arch\" kaka arch\n\ntich pim_abuya_arch():\n    test.assert_contains(arch.targets(), \"wasm\")\n    test.assert_contains(arch.targets(), \"llvm\")\n    test.assert_contains(arch.targets(), \"ssa\")\n    test.assert_eq(2 + 3 * 4, 14)",
     target: "tests",
   },
 ];
@@ -121,7 +354,7 @@ function loadDocsPayload() {
   return {
     disclaimer:
       raw.disclaimer ??
-      "Meanings are intended as conceptual glosses, not authoritative linguistic definitions.",
+      "Authentic Dholuo programming terminology for the Abuya language.",
     status: raw.status ?? "",
     counts: {
       entries: entries.length,
@@ -266,12 +499,14 @@ const PAGE = `<!doctype html>
   .filter-seg{display:flex;gap:.2rem;flex-wrap:wrap}
   .filter-btn{font-size:12px;padding:.3rem .6rem;border:1px solid #e2e8f0;background:#fff;color:#475569;border-radius:4px}
   .filter-btn.active{background:#0f172a;color:#fff;border-color:#0f172a}
-  .syntax-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(22rem,1fr));gap:1rem}
-  .syntax-card{border:1px solid #e2e8f0;border-radius:6px;padding:.85rem 1rem;background:#fff;display:flex;flex-direction:column;gap:.45rem}
+  .syntax-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(26rem,1fr));gap:1rem}
+  .syntax-card{border:1px solid #e2e8f0;border-radius:6px;padding:.95rem 1.05rem;background:#fff;display:flex;flex-direction:column;gap:.55rem}
   .syntax-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:.5rem}
   .syntax-card h3{margin:0;font-size:14px;font-weight:700;color:#0f172a}
-  .syntax-kw{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#6d28d9}
+  .syntax-kw{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#6d28d9;margin-top:.15rem}
+  .syntax-grammar{padding:.38rem .55rem;background:#f5f3ff;border-left:3px solid #6d28d9;border-radius:3px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:#4c1d95;overflow-x:auto;white-space:pre-wrap;word-break:break-word}
   .syntax-desc{margin:0;font-size:13px;color:#334155}
+  .syntax-rules{margin:0;padding-left:1.15rem;font-size:12.5px;line-height:1.45;color:#334155;display:flex;flex-direction:column;gap:.2rem}
   .syntax-code{margin:0;padding:.55rem .7rem;background:#f8fafc;border:1px solid #e2e8f0;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-x:auto;color:#0f172a;white-space:pre}
   .vocab-table-wrap{border:1px solid #e2e8f0;border-radius:6px;overflow-x:auto;background:#fff}
   table.vocab-table{width:100%;border-collapse:collapse;font-size:13px;text-align:left}
@@ -286,10 +521,54 @@ const PAGE = `<!doctype html>
   .term-status-prop{font-size:12px;color:#64748b}
   .term-example{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#0f172a;white-space:pre-wrap}
   .docs-empty{padding:1.25rem;text-align:center;color:#64748b;font-size:13px}
+
+  /* Ndik Linter Panel */
+  button.ndik-btn{background:#4338ca;color:#fff;border-color:#4338ca;font-weight:600;white-space:nowrap}
+  button.ndik-btn:hover{background:#3730a3}
+  button.vm-btn{background:#334155;color:#fff;border-color:#334155;font-weight:600;white-space:nowrap}
+  button.vm-btn:hover{background:#1e293b}
+  button.wasm-btn{background:#0369a1;color:#fff;border-color:#0369a1;font-weight:600;white-space:nowrap}
+  button.wasm-btn:hover{background:#075985}
+  button.nyis-btn{background:#0f766e;color:#fff;border-color:#0f766e;font-weight:600;white-space:nowrap}
+  button.nyis-btn:hover{background:#115e59}
+  .ndik-panel{margin-top:.75rem;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;background:#fff;display:none}
+  .ndik-panel.visible{display:block}
+  .ndik-head{display:flex;justify-content:space-between;align-items:center;padding:.55rem .8rem;font-size:13px;font-weight:600;border-bottom:1px solid #e2e8f0;background:#f8fafc}
+  .ndik-head.pass{background:#ecfdf5;color:#065f46;border-bottom-color:#a7f3d0}
+  .ndik-head.warn{background:#fffbeb;color:#92400e;border-bottom-color:#fde68a}
+  .ndik-head.fail{background:#fef2f2;color:#991b1b;border-bottom-color:#fecaca}
+  .ndik-list{list-style:none;margin:0;padding:0}
+  .ndik-item{padding:.55rem .8rem;border-bottom:1px solid #f1f5f9;font-size:13px;cursor:pointer}
+  .ndik-item:hover{background:#f8fafc}
+  .ndik-item:last-child{border-bottom:none}
+  .ndik-meta{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#475569;margin-right:.45rem}
+  .ndik-sug{margin-top:.2rem;font-size:12px;color:#0f766e}
+
+  /* Nyis D3 Visualization Panel */
+  .nyis-panel{margin-top:.75rem;border:1px solid #cbd5e1;border-radius:6px;overflow:hidden;background:#fff;display:none}
+  .nyis-panel.visible{display:block}
+  .nyis-head{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;padding:.6rem .85rem;background:#f8fafc;border-bottom:1px solid #e2e8f0}
+  .nyis-title-wrap h2{margin:0;font-size:14px;font-weight:700;color:#0f172a}
+  .nyis-sub{font-size:12px;color:#64748b}
+  .nyis-controls{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
+  .nyis-kuom-label{font-size:12px;font-weight:600;color:#334155;white-space:nowrap}
+  .nyis-swatches{display:inline-flex;align-items:center;gap:3px;padding:3px 6px;border:1px solid #e2e8f0;border-radius:4px;background:#fff}
+  .nyis-swatch{width:10px;height:10px;border-radius:2px;display:inline-block}
+  .nyis-summary{display:flex;gap:1.5rem;flex-wrap:wrap;padding:.5rem .85rem;border-bottom:1px solid #e2e8f0;font-size:12px;color:#334155;font-variant-numeric:tabular-nums;background:#fff}
+  .nyis-summary strong{color:#0f172a}
+  .nyis-vars-bar{display:flex;gap:.35rem;flex-wrap:wrap;padding:.5rem .85rem;border-bottom:1px solid #e2e8f0;background:#f8fafc;align-items:center}
+  .nyis-var-btn{display:inline-flex;align-items:center;gap:.35rem;font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;padding:.22rem .55rem;border:1px solid #cbd5e1;border-radius:4px;background:#fff;color:#0f172a;white-space:nowrap}
+  .nyis-var-btn.off{opacity:.42;background:#f1f5f9}
+  .nyis-var-dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+  .nyis-body{padding:.85rem;display:flex;flex-direction:column;gap:1rem;position:relative}
+  .nyis-chart-block h3{margin:0 0 .4rem;font-size:12px;font-weight:700;color:#334155;text-transform:uppercase;letter-spacing:.04em}
+  .nyis-svg-wrap{width:100%;overflow-x:auto;border:1px solid #e2e8f0;border-radius:4px;background:#fff}
+  .nyis-empty{padding:1.25rem;text-align:center;color:#64748b;font-size:13px}
+  .nyis-tooltip{position:fixed;pointer-events:none;background:#0f172a;color:#f8fafc;padding:.45rem .65rem;border-radius:4px;font-size:12px;line-height:1.4;z-index:9999;display:none;max-width:20rem;box-shadow:0 4px 12px rgba(15,23,42,.22);font-variant-numeric:tabular-nums}
 </style>
 <h1>Abuya playground</h1>
 <div class="controls">
-  <select id=lang aria-label="Language"><option value=en>English</option><option value=luo>Dholuo (PENDING_TRANSLATION)</option></select>
+  <select id=lang aria-label="Language"><option value=en>English</option><option value=luo>Dholuo</option></select>
   <select id=ex aria-label="Example program"></select>
   <button type="button" class="docs-toggle" id="toggle-docs" aria-expanded="true">Hide Reference Guide</button>
 </div>
@@ -312,10 +591,56 @@ const PAGE = `<!doctype html>
 </div>
 <div class="toolbar">
   <button id=run class="primary">Run</button>
+  <button id=run-vm class="vm-btn" type="button" title="Run on Abuya Bytecode VM">Run VM</button>
+  <button id=run-wasm class="wasm-btn" type="button" title="Compile to WebAssembly entirely in-browser and execute client-side">WASM (Browser)</button>
+  <select id=browser-target aria-label="In-browser compile target" style="border:1px solid #cbd5e1;border-radius:8px;padding:7px 9px;font-size:13px;background:#fff;color:#0f172a">
+    <option value="wat">Browser: WAT</option>
+    <option value="ssa">Browser: SSA</option>
+    <option value="c">Browser: C99</option>
+    <option value="llvm">Browser: LLVM IR</option>
+  </select>
+  <button id=compile-browser class="subtle" type="button" title="Compile in-browser (WAT, SSA CFG, C99, or LLVM IR) with zero server roundtrip">Compile (Browser)</button>
+  <button id=run-gpu class="wasm-btn" type="button" title="Probe WebGPU hardware adapter and run WGSL compute kernel">GPU (WebGPU)</button>
   <button id=debug-start class="dbg-btn" type="button">Debug</button>
+  <button id=nyis-btn class="nyis-btn" type="button" title="Nyis: Picha mar lokruok mar gik gi D3.js">Nyis (D3)</button>
+  <button id=ndik-btn class="ndik-btn" type="button" title="Ndik: Nono chike mag Dholuo">Ndik</button>
   <button id=run-tests class="test-btn">Run Tests</button>
   <span class="hint" id="hint"></span>
 </div>
+<section id="nyis-panel" class="nyis-panel" aria-label="Nyis Picha mar Lokruok">
+  <div class="nyis-head">
+    <div class="nyis-title-wrap">
+      <h2>NYIS — Picha mar Lokruok mar Nengo (D3.js)</h2>
+      <div class="nyis-sub">Pimo lokruok mar gik moseket e okang&#39; ka okang&#39; mar tich</div>
+    </div>
+    <div class="nyis-controls">
+      <label class="nyis-kuom-label" for="nyis-kuom">Kuom (Rangi):</label>
+      <select id="nyis-kuom" aria-label="Kuom mar Rangi">
+        <option value="lolwe">Nam Lolwe (Pi gi Toho)</option>
+        <option value="lowo">Lowo gi Lwanda (Chilo gi Kidi)</option>
+        <option value="chieng">Chieng&#39; gi Koth (Polo gi Mor)</option>
+        <option value="lum">Lum gi Yath (Bungu gi Aluru)</option>
+      </select>
+      <div id="nyis-swatches" class="nyis-swatches" aria-hidden="true"></div>
+      <button type="button" class="subtle" id="nyis-refresh">Los Kendo</button>
+      <button type="button" class="subtle" id="nyis-close">Lor</button>
+    </div>
+  </div>
+  <div id="nyis-summary" class="nyis-summary"></div>
+  <div id="nyis-vars-bar" class="nyis-vars-bar"></div>
+  <div class="nyis-body">
+    <div class="nyis-chart-block">
+      <h3>Lokruok mar Namba e Okang&#39; ka Okang&#39;</h3>
+      <div id="nyis-line-wrap" class="nyis-svg-wrap"></div>
+    </div>
+    <div class="nyis-chart-block">
+      <h3>Ranyisi mar Lokruok Duto (Gik ma Olokore)</h3>
+      <div id="nyis-matrix-wrap" class="nyis-svg-wrap"></div>
+    </div>
+  </div>
+</section>
+<div id="nyis-tooltip" class="nyis-tooltip"></div>
+<div id="ndik-panel" class="ndik-panel" aria-live="polite"></div>
 <section id="dbg-panel" class="dbg-panel" aria-label="Abuya Visual Debugger">
   <div id="dbg-bar" class="dbg-bar">
     <div class="dbg-actions">
@@ -369,15 +694,17 @@ const PAGE = `<!doctype html>
       <button type="button" class="docs-tab" data-tab="stdlib" role="tab" aria-selected="false">Standard Library</button>
     </div>
     <div id="docs-controls" class="docs-filters" style="display:none">
-      <input type="search" id="docs-search" class="docs-search" placeholder="Search Dholuo term, Python/JS/C++ concept, or conceptual gloss..." aria-label="Search documentation">
+      <input type="search" id="docs-search" class="docs-search" placeholder="Search Dholuo term, programming concept, or stdlib module..." aria-label="Search documentation">
       <div class="filter-seg" id="docs-cat-filters"></div>
     </div>
     <div id="docs-content"></div>
   </div>
 </section>
 
+<script src="/vendor/d3/d3.min.js"></script>
 <script src="/vendor/monaco/vs/loader.js"></script>
 <script src="/public/monaco-abuya.js"></script>
+<script src="/public/browser-compiler.js"></script>
 <script>
 const EX_BUNDLE=__EXAMPLES__;
 const DOCS_DATA=__DOCS_DATA__;
@@ -386,11 +713,11 @@ const EX_TESTS=EX_BUNDLE.tests||{};
 const DEFAULT_TESTS=__DEFAULT_TESTS__;
 const LESSON={
   en:"Edit main.abu or write automated tests in tests.abu using tich test_*(): (or pim_*:) and @test assertions.",
-  luo:"PENDING_TRANSLATION: Edit main.abu or write automated tests in tests.abu using tich test_*(): and @test assertions."
+  luo:"Ndik main.abu kata los pim e tests.abu gi tich pim_*(): gi @test. Ti gi Nyis (D3) mondo ine lokruok mar nengo, kata Ndik mondo inon chike mag Dholuo."
 };
 const HINT={
-  en:"Snippets: tich, ka-to, kinde, kendo, kuom, test, pim, assert-eq, assert-throws (Ctrl+Space)",
-  luo:"PENDING_TRANSLATION: Snippets: tich, ka, kinde, kendo, kuom, test, pim, assert-eq, assert-throws"
+  en:"Snippets: tich, tich-kit, ka-to, kinde, kendo, kuom, pimo, pim (Ctrl+Space)",
+  luo:"Weche machuok: tich, tich-kit, ka-to, kinde, kendo, kuom, pimo, pim (Ctrl+Space)"
 };
 const ex=document.getElementById('ex'),lang=document.getElementById('lang'),lesson=document.getElementById('lesson'),hint=document.getElementById('hint');
 const outEl=document.getElementById('out'),resultsEl=document.getElementById('test-results');
@@ -462,6 +789,9 @@ function insertSnippetIntoEditor(text,targetKind){
 
 ex.onchange=()=>{
   stopDebugger();
+  nyisPanel.className='nyis-panel';
+  ndikPanel.className='ndik-panel';
+  hideNyisTip();
   breakpoints.clear();
   refreshDebugDecorations();
   setCode(EX[ex.value]||'');
@@ -575,15 +905,149 @@ function renderTestResults(res){
   }
 }
 
-async function runCode(){
+async function runCode(engine){
   stopDebugger();
   clearMarkers(testEditor);
   resultsEl.className='results';
   resultsEl.replaceChildren();
-  const r=await fetch('/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:getCode(),lang:lang.value})});
+  const r=await fetch('/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:getCode(),lang:lang.value,engine:engine||'interp'})});
   const j=await r.json();
   outEl.textContent=(j.stdout||'')+(j.stderr||'')+(j.error||'');
   applyMarkers(editor,j.diagnostics);
+}
+
+async function runWasmInBrowser(){
+  stopDebugger();
+  clearMarkers(testEditor);
+  resultsEl.className='results';
+  resultsEl.replaceChildren();
+  const code=getCode();
+  if(window.AbuyaBrowserCompiler){
+    if(DOCS_DATA&&Array.isArray(DOCS_DATA.entries))window.AbuyaBrowserCompiler.setVocabulary(DOCS_DATA.entries);
+    const comp=window.AbuyaBrowserCompiler.compile(code,{target:'wasm'});
+    applyMarkers(editor,comp.diagnostics);
+    if(!comp.ok||!comp.bytes){
+      outEl.textContent=(comp.stderr||'')+(comp.error||'In-browser WASM compilation failed');
+      return;
+    }
+    try{
+      const res=await window.AbuyaBrowserCompiler.runWasmBytes(comp.bytes);
+      const warnText=(comp.warnings&&comp.warnings.length)?('[siem wasm] '+comp.warnings.join('; ')+'\\n'):'';
+      outEl.textContent='[In-Browser WebAssembly '+comp.bytes.length+' bytes | SSA: '+comp.ssa.stats.blocks+' blocks, '+comp.ssa.stats.phis+' phi]\\n'+warnText+(res.stdout||'');
+    }catch(ex){
+      outEl.textContent='WASM runtime error: '+(ex&&ex.message?ex.message:String(ex));
+    }
+    return;
+  }
+  const r=await fetch('/compile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,target:'wasm',lang:lang.value})});
+  const j=await r.json();
+  applyMarkers(editor,j.diagnostics);
+  if(!j.ok||!j.wasmBase64){
+    outEl.textContent=(j.stderr||'')+(j.error||'Compilation failed');
+    return;
+  }
+  const raw=atob(j.wasmBase64);
+  const bytes=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+  const lines=[];
+  let cur='';
+  let mem=null;
+  const dec=new TextDecoder('utf-8');
+  try{
+    const res=await WebAssembly.instantiate(bytes,{
+      env:{
+        print_i64:(v)=>{cur+=String(v);},
+        print_f64:(v)=>{cur+=Number.isInteger(v)?(v+'.0'):String(v);},
+        print_bool:(v)=>{cur+=v?'adier':'miriambo';},
+        print_str:(ptr,len)=>{if(mem)cur+=dec.decode(new Uint8Array(mem.buffer,ptr,len));},
+        print_space:()=>{cur+=' ';},
+        print_nl:()=>{lines.push(cur);cur='';}
+      }
+    });
+    mem=res.instance.exports.memory||null;
+    if(typeof res.instance.exports.main==='function')res.instance.exports.main();
+    if(cur.length>0)lines.push(cur);
+    const warnText=(j.warnings&&j.warnings.length)?('[siem wasm] '+j.warnings.join('; ')+'\\n'):'';
+    outEl.textContent='[WebAssembly '+bytes.length+' bytes]\\n'+warnText+lines.join('\\n')+(lines.length?'\\n':'');
+  }catch(ex){
+    outEl.textContent='WASM runtime error: '+(ex&&ex.message?ex.message:String(ex));
+  }
+}
+
+function runBrowserCompileInspect(){
+  stopDebugger();
+  clearMarkers(testEditor);
+  resultsEl.className='results';
+  resultsEl.replaceChildren();
+  const sel=document.getElementById('browser-target');
+  const mode=sel?sel.value:'ssa';
+  if(!window.AbuyaBrowserCompiler){
+    outEl.textContent='Browser compiler script not loaded.';
+    return;
+  }
+  if(DOCS_DATA&&Array.isArray(DOCS_DATA.entries))window.AbuyaBrowserCompiler.setVocabulary(DOCS_DATA.entries);
+  const target=mode==='wat'?'wasm':mode;
+  const comp=window.AbuyaBrowserCompiler.compile(getCode(),{target});
+  applyMarkers(editor,comp.diagnostics);
+  if(!comp.ok){
+    outEl.textContent=(comp.stderr||'')+(comp.error||'In-browser compilation failed');
+    return;
+  }
+  const warns=(comp.warnings&&comp.warnings.length)?('[siem] '+comp.warnings.join('; ')+'\\n\\n'):'';
+  const biCount=Array.isArray(comp.biTonal)?comp.biTonal.length:0;
+  const header='[In-Browser Compiler -> '+mode.toUpperCase()+' | Bi-tonal symbols: '+biCount+']\\n';
+  if(mode==='wat')outEl.textContent=header+warns+(comp.text||'');
+  else if(mode==='ssa')outEl.textContent=header+warns+(comp.ssaText||'');
+  else if(mode==='c')outEl.textContent=header+warns+(comp.code||'');
+  else if(mode==='llvm')outEl.textContent=header+warns+(comp.ir||'');
+}
+
+const ndikPanel=document.getElementById('ndik-panel');
+async function runNdik(){
+  const r=await fetch('/ndik',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:getCode()})});
+  const j=await r.json();
+  applyMarkers(editor,j.diagnostics);
+  ndikPanel.replaceChildren();
+  ndikPanel.className='ndik-panel visible';
+  const head=document.createElement('div');
+  const cls=j.errors>0?'fail':(j.warnings>0?'warn':'pass');
+  head.className='ndik-head '+cls;
+  const title=document.createElement('span');
+  title.textContent=j.findings.length===0
+    ?'NDIK: Ber! Onge ketho kata siem mar Dholuo.'
+    :('NDIK: Ketho '+j.errors+', Siem '+j.warnings);
+  const closeBtn=document.createElement('button');
+  closeBtn.type='button';
+  closeBtn.className='subtle';
+  closeBtn.textContent='Lor';
+  closeBtn.onclick=()=>{ndikPanel.className='ndik-panel';};
+  head.appendChild(title);
+  head.appendChild(closeBtn);
+  ndikPanel.appendChild(head);
+  if(Array.isArray(j.findings)&&j.findings.length>0){
+    const ul=document.createElement('ul');
+    ul.className='ndik-list';
+    for(const f of j.findings){
+      const li=document.createElement('li');
+      li.className='ndik-item';
+      li.onclick=()=>focusLocation('main',f.line,f.col||1);
+      const top=document.createElement('div');
+      const meta=document.createElement('span');
+      meta.className='ndik-meta';
+      meta.textContent='['+f.severity.toUpperCase()+' '+f.code+' · layn '+f.line+':'+f.col+']';
+      const msg=document.createElement('span');
+      msg.textContent=f.message;
+      top.appendChild(meta);
+      top.appendChild(msg);
+      const sug=document.createElement('div');
+      sug.className='ndik-sug';
+      sug.textContent='Paro: '+f.suggestion;
+      li.appendChild(top);
+      li.appendChild(sug);
+      ul.appendChild(li);
+    }
+    ndikPanel.appendChild(ul);
+  }
 }
 
 async function runTests(){
@@ -602,8 +1066,454 @@ async function runTests(){
   outEl.textContent=setupText+(j.stderr||'')+(j.error||'');
 }
 
-document.getElementById('run').onclick=runCode;
+async function runWebGpuBridge(){
+  stopDebugger();
+  clearMarkers(testEditor);
+  resultsEl.className='results';
+  resultsEl.replaceChildren();
+  const wgsl=[
+    '@group(0) @binding(0) var<storage, read> a: array<f32>;',
+    '@group(0) @binding(1) var<storage, read> b: array<f32>;',
+    '@group(0) @binding(2) var<storage, read_write> out: array<f32>;',
+    '@compute @workgroup_size(4)',
+    'fn main(@builtin(global_invocation_id) gid: vec3<u32>){',
+    '  let i: u32 = gid.x;',
+    '  if(i < arrayLength(&out)){ out[i] = a[i] * b[i] + 1.0; }',
+    '}'
+  ].join('\\n');
+  if(!navigator.gpu){
+    outEl.textContent='[GPU @gpu] WebGPU adapter not exposed in this browser context; @gpu programs run on the Abuya SIMD Float64Array compute backend.\\nClick Run or Run VM to execute @gpu / @linalg / @ml / @bio code.';
+    return;
+  }
+  try{
+    const adapter=await navigator.gpu.requestAdapter();
+    if(!adapter){
+      outEl.textContent='[GPU @gpu] No physical WebGPU adapter found; using Abuya SIMD Float64Array compute backend.';
+      return;
+    }
+    const device=await adapter.requestDevice();
+    const a=new Float32Array([2,4,6,8]);
+    const b=new Float32Array([3,5,7,9]);
+    const byteLen=a.byteLength;
+    const mkBuf=(data,usage)=>{
+      const buf=device.createBuffer({size:byteLen,usage,mappedAtCreation:true});
+      new Float32Array(buf.getMappedRange()).set(data);
+      buf.unmap();
+      return buf;
+    };
+    const bufA=mkBuf(a,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC);
+    const bufB=mkBuf(b,GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC);
+    const bufOut=device.createBuffer({size:byteLen,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_SRC});
+    const readBuf=device.createBuffer({size:byteLen,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+    const mod=device.createShaderModule({code:wgsl});
+    const pipe=device.createComputePipeline({layout:'auto',compute:{module:mod,entryPoint:'main'}});
+    const bg=device.createBindGroup({
+      layout:pipe.getBindGroupLayout(0),
+      entries:[
+        {binding:0,resource:{buffer:bufA}},
+        {binding:1,resource:{buffer:bufB}},
+        {binding:2,resource:{buffer:bufOut}}
+      ]
+    });
+    const enc=device.createCommandEncoder();
+    const pass=enc.beginComputePass();
+    pass.setPipeline(pipe);
+    pass.setBindGroup(0,bg);
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    enc.copyBufferToBuffer(bufOut,0,readBuf,0,byteLen);
+    device.queue.submit([enc.finish()]);
+    await readBuf.mapAsync(GPUMapMode.READ);
+    const res=Array.from(new Float32Array(readBuf.getMappedRange()));
+    readBuf.unmap();
+    const info=adapter.info||{};
+    outEl.textContent='[WebGPU Hardware Compute: '+(info.vendor||'GPU')+' '+(info.architecture||'WGSL')+']\\nWGSL kernel out[i] = a[i]*b[i]+1.0 => ['+res.join(', ')+']';
+  }catch(ex){
+    outEl.textContent='WebGPU error: '+(ex&&ex.message?ex.message:String(ex));
+  }
+}
+
+document.getElementById('run').onclick=()=>runCode('interp');
+document.getElementById('run-vm').onclick=()=>runCode('vm');
+document.getElementById('run-wasm').onclick=runWasmInBrowser;
+document.getElementById('compile-browser').onclick=runBrowserCompileInspect;
+document.getElementById('run-gpu').onclick=runWebGpuBridge;
+document.getElementById('ndik-btn').onclick=runNdik;
 document.getElementById('run-tests').onclick=runTests;
+
+// Nyis (D3.js) Variable State Visualization & Kuom Traditional Dholuo Color Palettes
+const nyisPanel=document.getElementById('nyis-panel');
+const nyisKuomEl=document.getElementById('nyis-kuom');
+const nyisSwatchesEl=document.getElementById('nyis-swatches');
+const nyisSummaryEl=document.getElementById('nyis-summary');
+const nyisVarsBarEl=document.getElementById('nyis-vars-bar');
+const nyisLineWrap=document.getElementById('nyis-line-wrap');
+const nyisMatrixWrap=document.getElementById('nyis-matrix-wrap');
+const nyisTooltip=document.getElementById('nyis-tooltip');
+
+const NYIS_KUOM_PALETTES={
+  lolwe:{
+    name:'Nam Lolwe',
+    bg:'#f8fbfd',
+    grid:'#dbeafe',
+    axis:'#1e3a5f',
+    heatBase:'#e0f2fe',
+    heatChanged:'#0d9488',
+    colors:['#0f4c81','#0d9488','#d97706','#e11d48','#0284c7','#7c3aed']
+  },
+  lowo:{
+    name:'Lowo gi Lwanda',
+    bg:'#fcfaf7',
+    grid:'#ede5d8',
+    axis:'#443627',
+    heatBase:'#fef3c7',
+    heatChanged:'#b45309',
+    colors:['#b45309','#334155','#c2410c','#ca8a04','#0f766e','#6d28d9']
+  },
+  chieng:{
+    name:"Chieng' gi Koth",
+    bg:'#fcfbff',
+    grid:'#e9e5ff',
+    axis:'#2e1065',
+    heatBase:'#ede9fe',
+    heatChanged:'#6d28d9',
+    colors:['#d97706','#6d28d9','#be123c','#1d4ed8','#0f766e','#b45309']
+  },
+  lum:{
+    name:'Lum gi Yath',
+    bg:'#f7fcf8',
+    grid:'#dcfce7',
+    axis:'#14532d',
+    heatBase:'#dcfce7',
+    heatChanged:'#15803d',
+    colors:['#15803d','#65a30d','#92400e','#db2777','#0d9488','#ea580c']
+  }
+};
+
+let nyisSteps=[];
+let nyisHiddenVars=new Set();
+
+function renderKuomSwatches(){
+  const pal=NYIS_KUOM_PALETTES[nyisKuomEl.value]||NYIS_KUOM_PALETTES.lolwe;
+  nyisSwatchesEl.replaceChildren();
+  for(const c of pal.colors){
+    const s=document.createElement('span');
+    s.className='nyis-swatch';
+    s.style.background=c;
+    nyisSwatchesEl.appendChild(s);
+  }
+}
+
+function parseNumericVal(str,type){
+  if(type==='bool'||type==='adier_miriambo'){
+    if(str==='adier')return 1;
+    if(str==='miriambo')return 0;
+  }
+  if(/^[+-]?\d+(?:\.\d+)?$/.test(str)){
+    const n=Number(str);
+    return Number.isFinite(n)?n:null;
+  }
+  return null;
+}
+
+function dholuoTypeName(t){
+  if(t==='int')return 'namba_lilo';
+  if(t==='float')return 'ratong';
+  if(t==='bool')return 'adier_miriambo';
+  if(t==='string')return 'wach';
+  if(t==='null')return 'onge';
+  if(t.startsWith('list'))return t.replace('list','jolist');
+  if(t.startsWith('map'))return t.replace('map','mep');
+  if(t.startsWith('set'))return t.replace('set','kanyakla');
+  return t;
+}
+
+function buildNyisSeries(steps){
+  const varMap=new Map();
+  let totalChanges=0;
+  for(let sIdx=0;sIdx<steps.length;sIdx++){
+    const st=steps[sIdx];
+    const seenThisStep=new Set();
+    for(const sc of (st.scopes||[])){
+      for(const v of (sc.vars||[])){
+        if(v.type&& (v.type.startsWith('tich ')||v.type.startsWith('class ')||v.type.startsWith('interface ')||v.type.startsWith('module ')))continue;
+        const key=sc.name==='Globals'?v.name:(sc.name+' :: '+v.name);
+        if(seenThisStep.has(key))continue;
+        seenThisStep.add(key);
+        if(!varMap.has(key))varMap.set(key,{key,name:v.name,scope:sc.name,points:[],isNumeric:true});
+        const rec=varMap.get(key);
+        const num=parseNumericVal(v.value,v.type);
+        if(num===null)rec.isNumeric=false;
+        if(v.changed)totalChanges++;
+        rec.points.push({
+          step:sIdx+1,
+          line:st.line||1,
+          valueStr:v.value,
+          type:dholuoTypeName(v.type||''),
+          num,
+          changed:Boolean(v.changed)
+        });
+      }
+    }
+  }
+  return {vars:Array.from(varMap.values()),totalChanges};
+}
+
+function showNyisTip(ev,htmlLines){
+  nyisTooltip.replaceChildren();
+  for(const ln of htmlLines){
+    const div=document.createElement('div');
+    div.textContent=ln;
+    nyisTooltip.appendChild(div);
+  }
+  nyisTooltip.style.display='block';
+  nyisTooltip.style.left=Math.min(ev.clientX+12,window.innerWidth-260)+'px';
+  nyisTooltip.style.top=Math.max(8,ev.clientY-16)+'px';
+}
+function hideNyisTip(){nyisTooltip.style.display='none';}
+
+function renderNyisCharts(){
+  renderKuomSwatches();
+  nyisSummaryEl.replaceChildren();
+  nyisVarsBarEl.replaceChildren();
+  nyisLineWrap.replaceChildren();
+  nyisMatrixWrap.replaceChildren();
+
+  if(!window.d3){
+    const e=document.createElement('div');
+    e.className='nyis-empty';
+    e.textContent='D3.js ok oyudore.';
+    nyisLineWrap.appendChild(e);
+    return;
+  }
+
+  const pal=NYIS_KUOM_PALETTES[nyisKuomEl.value]||NYIS_KUOM_PALETTES.lolwe;
+  const {vars,totalChanges}=buildNyisSeries(nyisSteps);
+  const stepCount=nyisSteps.length;
+
+  const summaryItems=[
+    ['Okang\' duto',String(stepCount)],
+    ['Gik ma ochan',String(vars.length)],
+    ['Lokruok duto',String(totalChanges)],
+    ['Kuom',pal.name]
+  ];
+  for(const [lbl,val] of summaryItems){
+    const sp=document.createElement('span');
+    const st=document.createElement('strong');
+    st.textContent=lbl+': ';
+    sp.appendChild(st);
+    sp.appendChild(document.createTextNode(val));
+    nyisSummaryEl.appendChild(sp);
+  }
+
+  if(vars.length===0||stepCount===0){
+    const emp=document.createElement('div');
+    emp.className='nyis-empty';
+    emp.textContent="Onge lokruok mar gik ma oyudore e tich ni. Ket gik (kaka 'ket x = 1') mondo ine picha.";
+    nyisLineWrap.appendChild(emp);
+    return;
+  }
+
+  const colorMap=new Map();
+  vars.forEach((v,i)=>colorMap.set(v.key,pal.colors[i%pal.colors.length]));
+
+  const lbl=document.createElement('span');
+  lbl.className='nyis-kuom-label';
+  lbl.textContent="Nying' Gi:";
+  nyisVarsBarEl.appendChild(lbl);
+  for(const v of vars){
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.className='nyis-var-btn'+(nyisHiddenVars.has(v.key)?' off':'');
+    const dot=document.createElement('span');
+    dot.className='nyis-var-dot';
+    dot.style.background=colorMap.get(v.key);
+    btn.appendChild(dot);
+    btn.appendChild(document.createTextNode(v.key+(v.isNumeric?'':' (wach)')));
+    btn.onclick=()=>{
+      if(nyisHiddenVars.has(v.key))nyisHiddenVars.delete(v.key);
+      else nyisHiddenVars.add(v.key);
+      renderNyisCharts();
+    };
+    nyisVarsBarEl.appendChild(btn);
+  }
+
+  const visibleVars=vars.filter(v=>!nyisHiddenVars.has(v.key));
+  const numericVars=visibleVars.filter(v=>v.isNumeric&&v.points.length>0);
+
+  // 1. D3 Line & Point Progression Chart (Numeric Variables)
+  if(numericVars.length===0){
+    const emp=document.createElement('div');
+    emp.className='nyis-empty';
+    emp.textContent="Onge namba ma oyudore e picha mar namba (ne ranyisi mar piny).";
+    nyisLineWrap.appendChild(emp);
+  }else{
+    const W=Math.max(660,nyisLineWrap.clientWidth||720);
+    const H=250;
+    const m={top:18,right:24,bottom:40,left:56};
+    const iw=W-m.left-m.right;
+    const ih=H-m.top-m.bottom;
+
+    const svg=d3.select(nyisLineWrap).append('svg')
+      .attr('width',W).attr('height',H)
+      .style('background',pal.bg)
+      .style('display','block');
+    const g=svg.append('g').attr('transform','translate('+m.left+','+m.top+')');
+
+    const allNums=numericVars.flatMap(v=>v.points.map(p=>p.num));
+    let yMin=d3.min(allNums);
+    let yMax=d3.max(allNums);
+    if(yMin===yMax){yMin-=1;yMax+=1;}
+    const x=d3.scaleLinear().domain([1,Math.max(2,stepCount)]).range([0,iw]);
+    const y=d3.scaleLinear().domain([yMin,yMax]).nice().range([ih,0]);
+
+    // Horizontal gridlines
+    g.append('g')
+      .call(d3.axisLeft(y).ticks(5).tickSize(-iw).tickFormat(''))
+      .call(ag=>ag.selectAll('line').attr('stroke',pal.grid).attr('stroke-dasharray','2,2'))
+      .call(ag=>ag.select('.domain').remove());
+
+    // Axes in Dholuo
+    const xAxisG=g.append('g').attr('transform','translate(0,'+ih+')')
+      .call(d3.axisBottom(x).ticks(Math.min(stepCount,10)).tickFormat(d=>String(Math.round(d))));
+    xAxisG.selectAll('text,path,line').attr('stroke',pal.axis).attr('fill',pal.axis);
+
+    const yAxisG=g.append('g').call(d3.axisLeft(y).ticks(5));
+    yAxisG.selectAll('text,path,line').attr('stroke',pal.axis).attr('fill',pal.axis);
+
+    svg.append('text')
+      .attr('x',m.left+iw/2).attr('y',H-6)
+      .attr('text-anchor','middle').attr('font-size','11px').attr('font-weight','600').attr('fill',pal.axis)
+      .text("Okang' mar Tich");
+
+    svg.append('text')
+      .attr('transform','rotate(-90)')
+      .attr('x',-(m.top+ih/2)).attr('y',14)
+      .attr('text-anchor','middle').attr('font-size','11px').attr('font-weight','600').attr('fill',pal.axis)
+      .text('Nengo');
+
+    const lineGen=d3.line().x(d=>x(d.step)).y(d=>y(d.num));
+
+    for(const v of numericVars){
+      const col=colorMap.get(v.key);
+      g.append('path')
+        .datum(v.points)
+        .attr('fill','none')
+        .attr('stroke',col)
+        .attr('stroke-width',2.2)
+        .attr('d',lineGen);
+
+      g.selectAll(null)
+        .data(v.points)
+        .enter()
+        .append('circle')
+        .attr('cx',d=>x(d.step))
+        .attr('cy',d=>y(d.num))
+        .attr('r',d=>d.changed?5:3.2)
+        .attr('fill',d=>d.changed?col:'#fff')
+        .attr('stroke',col)
+        .attr('stroke-width',2)
+        .style('cursor','pointer')
+        .on('mousemove',(ev,d)=>{
+          showNyisTip(ev,[
+            "Nying': "+v.key,
+            "Okang': "+d.step+" (Layn "+d.line+")",
+            'Nengo: '+d.valueStr,
+            'Kido: '+d.type+(d.changed?' · Olokore':'')
+          ]);
+        })
+        .on('mouseleave',hideNyisTip)
+        .on('click',(_ev,d)=>focusLocation('main',d.line,1));
+    }
+  }
+
+  // 2. D3 State Change Matrix (All Variable Types)
+  if(visibleVars.length>0){
+    const rowH=24;
+    const W=Math.max(660,nyisMatrixWrap.clientWidth||720);
+    const m={top:14,right:20,bottom:34,left:130};
+    const H=m.top+m.bottom+Math.max(1,visibleVars.length)*rowH;
+    const iw=W-m.left-m.right;
+
+    const svg=d3.select(nyisMatrixWrap).append('svg')
+      .attr('width',W).attr('height',H)
+      .style('background',pal.bg)
+      .style('display','block');
+    const g=svg.append('g').attr('transform','translate('+m.left+','+m.top+')');
+
+    const stepIndices=d3.range(1,stepCount+1);
+    const xBand=d3.scaleBand().domain(stepIndices).range([0,iw]).paddingInner(0.08);
+    const yBand=d3.scaleBand().domain(visibleVars.map(v=>v.key)).range([0,visibleVars.length*rowH]).paddingInner(0.18);
+
+    const cells=[];
+    visibleVars.forEach((v,vIdx)=>{
+      const col=colorMap.get(v.key);
+      for(const pt of v.points){
+        cells.push({vKey:v.key,col,pt,vIdx});
+      }
+    });
+
+    g.selectAll('rect')
+      .data(cells)
+      .enter()
+      .append('rect')
+      .attr('x',d=>xBand(d.pt.step))
+      .attr('y',d=>yBand(d.vKey))
+      .attr('width',Math.max(3,xBand.bandwidth()))
+      .attr('height',yBand.bandwidth())
+      .attr('rx',2)
+      .attr('fill',d=>d.pt.changed?d.col:pal.heatBase)
+      .attr('stroke',d=>d.col)
+      .attr('stroke-width',d=>d.pt.changed?1.2:0.5)
+      .attr('opacity',d=>d.pt.changed?0.95:0.75)
+      .style('cursor','pointer')
+      .on('mousemove',(ev,d)=>{
+        showNyisTip(ev,[
+          "Nying': "+d.vKey,
+          "Okang': "+d.pt.step+" (Layn "+d.pt.line+")",
+          'Nengo: '+d.pt.valueStr,
+          'Lokruok: '+(d.pt.changed?'Ee, olokore':'Oweyo mana kaka ne nitie')
+        ]);
+      })
+      .on('mouseleave',hideNyisTip)
+      .on('click',(_ev,d)=>focusLocation('main',d.pt.line,1));
+
+    const yAxisG=g.append('g').call(d3.axisLeft(yBand));
+    yAxisG.selectAll('text').attr('fill',pal.axis).attr('font-size','11px').attr('font-family','ui-monospace,monospace');
+    yAxisG.selectAll('path,line').attr('stroke',pal.grid);
+
+    const tickEvery=Math.max(1,Math.ceil(stepCount/12));
+    const xAxisG=g.append('g').attr('transform','translate(0,'+(visibleVars.length*rowH)+')')
+      .call(d3.axisBottom(xBand).tickValues(stepIndices.filter(s=>s===1||s===stepCount||s%tickEvery===0)));
+    xAxisG.selectAll('text,path,line').attr('stroke',pal.axis).attr('fill',pal.axis);
+
+    svg.append('text')
+      .attr('x',m.left+iw/2).attr('y',H-5)
+      .attr('text-anchor','middle').attr('font-size','11px').attr('font-weight','600').attr('fill',pal.axis)
+      .text("Okang' mar Tich (Mar Rangi Motegno = Olokore)");
+  }
+}
+
+async function openNyis(){
+  const r=await fetch('/debug',{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({code:getCode(),lang:lang.value||'luo'})
+  });
+  const j=await r.json();
+  applyMarkers(editor,j.diagnostics);
+  outEl.textContent=(j.stdout||'')+(j.stderr||'')+(j.error||'');
+  nyisSteps=Array.isArray(j.steps)?j.steps:[];
+  nyisHiddenVars.clear();
+  nyisPanel.className='nyis-panel visible';
+  renderNyisCharts();
+}
+
+document.getElementById('nyis-btn').onclick=openNyis;
+document.getElementById('nyis-refresh').onclick=openNyis;
+document.getElementById('nyis-close').onclick=()=>{nyisPanel.className='nyis-panel';hideNyisTip();};
+nyisKuomEl.onchange=()=>{if(nyisPanel.classList.contains('visible'))renderNyisCharts();};
+renderKuomSwatches();
 
 // Visual Debugger Logic
 const dbgPanel=document.getElementById('dbg-panel');
@@ -1109,7 +2019,7 @@ function renderTermTable(items,showArity){
     const tdStatus=document.createElement('td');
     const isImpl=(it.implementation_status||'implemented')==='implemented';
     tdStatus.className=isImpl?'term-status-impl':'term-status-prop';
-    tdStatus.textContent=isImpl?'Implemented':'Proposed gloss';
+    tdStatus.textContent=isImpl?'Implemented':'Planned';
 
     const tdEx=document.createElement('td');
     if(showArity&&it.arity!==undefined){
@@ -1150,12 +2060,43 @@ function renderTermTable(items,showArity){
 
 function renderDocs(){
   docsContentEl.replaceChildren();
+  docsControlsEl.style.display='flex';
 
   if(docsTab==='syntax'){
-    docsControlsEl.style.display='none';
+    const allSecs=DOCS_DATA.syntaxGuides||[];
+    renderFilterButtons([
+      ['all','All Sections ('+allSecs.length+')'],
+      ['core','Core & Grammar'],
+      ['types','Types & Collections'],
+      ['control','Control, OOP & Match'],
+      ['abuya','ABUYA (B·Y·U)'],
+      ['concurrency','Actors & Data-Race'],
+      ['science','Bio, ML & GPU'],
+      ['tooling','Arch & Testing']
+    ]);
+    const filtered=allSecs.filter(sec=>{
+      if(docsFilter!=='all'&&sec.category!==docsFilter)return false;
+      if(!docsQuery)return true;
+      const hay=[
+        sec.title,
+        sec.dholuoKeywords,
+        sec.grammar,
+        sec.summary,
+        ...(sec.rules||[]),
+        sec.code
+      ].filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(docsQuery);
+    });
+    if(filtered.length===0){
+      const empty=document.createElement('div');
+      empty.className='docs-empty';
+      empty.textContent='No matching syntax sections found.';
+      docsContentEl.appendChild(empty);
+      return;
+    }
     const grid=document.createElement('div');
     grid.className='syntax-grid';
-    for(const sec of DOCS_DATA.syntaxGuides||[]){
+    for(const sec of filtered){
       const card=document.createElement('article');
       card.className='syntax-card';
 
@@ -1183,20 +2124,37 @@ function renderDocs(){
       desc.className='syntax-desc';
       desc.textContent=sec.summary;
 
+      card.appendChild(head);
+      card.appendChild(desc);
+
+      if(sec.grammar){
+        const gr=document.createElement('div');
+        gr.className='syntax-grammar';
+        gr.textContent=sec.grammar;
+        card.appendChild(gr);
+      }
+
+      if(Array.isArray(sec.rules)&&sec.rules.length>0){
+        const ul=document.createElement('ul');
+        ul.className='syntax-rules';
+        for(const r of sec.rules){
+          const li=document.createElement('li');
+          li.textContent=r;
+          ul.appendChild(li);
+        }
+        card.appendChild(ul);
+      }
+
       const pre=document.createElement('pre');
       pre.className='syntax-code';
       pre.textContent=sec.code;
 
-      card.appendChild(head);
-      card.appendChild(desc);
       card.appendChild(pre);
       grid.appendChild(card);
     }
     docsContentEl.appendChild(grid);
     return;
   }
-
-  docsControlsEl.style.display='flex';
 
   if(docsTab==='vocab'){
     renderFilterButtons([
@@ -1232,10 +2190,12 @@ function renderDocs(){
       ['core','Core & Conversions'],
       ['concurrency','Concurrency & Interfaces']
     ]);
+    const concConcepts=new Set(['spawn','join','chan','send','recv','close','implements','mutex']);
     const filtered=DOCS_DATA.builtins.filter(it=>{
       if(!matchesQuery(it))return false;
-      if(docsFilter==='core')return !String(it.dholuo_term).startsWith('PENDING_');
-      if(docsFilter==='concurrency')return String(it.dholuo_term).startsWith('PENDING_');
+      const isConc=concConcepts.has(String(it.concept||''));
+      if(docsFilter==='core')return !isConc;
+      if(docsFilter==='concurrency')return isConc;
       return true;
     });
     renderTermTable(filtered,true);
@@ -1288,7 +2248,7 @@ require(['vs/editor/editor.main'],function(){
     }
   });
   testEditor.onDidChangeModelContent(()=>clearMarkers(testEditor));
-  editor.addCommand(monaco.KeyMod.CtrlCmd|monaco.KeyCode.Enter,runCode);
+  editor.addCommand(monaco.KeyMod.CtrlCmd|monaco.KeyCode.Enter,()=>runCode('interp'));
   testEditor.addCommand(monaco.KeyMod.CtrlCmd|monaco.KeyCode.Enter,runTests);
 });
 </script>`;
@@ -1297,6 +2257,7 @@ const app = express();
 
 app.use("/vendor/monaco", express.static(path.join(ROOT, "node_modules", "monaco-editor", "min")));
 app.use("/vendor/prism", express.static(path.join(ROOT, "node_modules", "prismjs")));
+app.use("/vendor/d3", express.static(path.join(ROOT, "node_modules", "d3", "dist")));
 app.use("/public", express.static(path.join(ROOT, "public")));
 
 app.use((req, res, next) => {
@@ -1341,13 +2302,115 @@ app.post("/run", async (req, res) => {
     res.status(400).json({ error: "bad request" });
     return;
   }
-  const result = await runSource(req.body.code, {
+  const opts = {
     timeoutSec: 5.0,
     maxOutputBytes: 65536,
     baseDir: EXAMPLES_DIR,
     lang: typeof req.body.lang === "string" ? req.body.lang : undefined,
-  });
+  };
+  const result = req.body.engine === "vm" ? await runBytecode(req.body.code, opts) : await runSource(req.body.code, opts);
   res.status(200).json(result);
+});
+
+app.post("/ndik", (req, res) => {
+  if (!req.body || typeof req.body.code !== "string") {
+    res.status(400).json({ error: "bad request" });
+    return;
+  }
+  const rep = lintDholuo(req.body.code);
+  const diagnostics = rep.findings.map((f) => ({
+    kind: "ndik",
+    severity: f.severity === "ketho" ? ("error" as const) : ("warning" as const),
+    message: `[${f.code}] ${f.message}`,
+    hint: f.suggestion,
+    line: f.line,
+    col: f.col,
+  }));
+  res.status(200).json({ ...rep, diagnostics });
+});
+
+app.post("/compile", (req, res) => {
+  if (!req.body || typeof req.body.code !== "string") {
+    res.status(400).json({ error: "bad request" });
+    return;
+  }
+  const target =
+    req.body.target === "c" || req.body.target === "llvm" || req.body.target === "ssa"
+      ? req.body.target
+      : "wasm";
+  const lang = typeof req.body.lang === "string" ? req.body.lang : "luo";
+  try {
+    const prog = parse(tokenize(req.body.code));
+    const an = new Analyzer();
+    an.analyze(prog);
+    const diagnostics = [
+      ...an.warnings.map((w) => w.toDiagnostic(lang, "warning")),
+      ...an.errors.map((e) => e.toDiagnostic(lang, "error")),
+    ];
+    if (an.errors.length > 0) {
+      res.status(200).json({
+        ok: false,
+        target,
+        diagnostics,
+        stderr: an.errors.map((e) => e.render(req.body.code, "main.abu", "error", lang)).join("\n"),
+      });
+      return;
+    }
+    if (target === "ssa") {
+      const out = compileToSSA(prog);
+      res.status(200).json({
+        ok: true,
+        target,
+        ssa: out.ssa,
+        ssaText: out.text,
+        warnings: an.warnings.map((w) => w.msg),
+        diagnostics,
+      });
+      return;
+    }
+    if (target === "wasm") {
+      const out = compileToWasm(prog);
+      res.status(200).json({
+        ok: true,
+        target,
+        wasmBase64: Buffer.from(out.bytes).toString("base64"),
+        text: out.text,
+        warnings: out.warnings,
+        diagnostics,
+      });
+      return;
+    }
+    if (target === "c") {
+      const out = compileToC(prog);
+      res.status(200).json({ ok: true, target, code: out.code, warnings: out.warnings, diagnostics });
+      return;
+    }
+    const out = compileToLLVM(prog);
+    const shouldVerify = req.body.verify !== false;
+    const validation = shouldVerify
+      ? validateLLVMIR(out.ir, {
+          execute: req.body.execute === true,
+          compileNative: req.body.compileNative === true,
+        })
+      : undefined;
+    res.status(200).json({ ok: true, target, ir: out.ir, warnings: out.warnings, diagnostics, validation });
+  } catch (ex) {
+    if (ex instanceof AbuyaError) {
+      res.status(200).json({
+        ok: false,
+        target,
+        diagnostics: [ex.toDiagnostic(lang, "error")],
+        stderr: ex.render(req.body.code, "main.abu", "error", lang),
+      });
+      return;
+    }
+    res.status(200).json({
+      ok: false,
+      target,
+      error: ex instanceof Error ? ex.message : String(ex),
+      diagnostics: [],
+    });
+  }
 });
 
 app.post("/debug", async (req, res) => {
