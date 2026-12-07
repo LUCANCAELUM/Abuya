@@ -1,6 +1,6 @@
 # ABUYA — Algorithmic BI-tonal Unified Yield Architecture
 
-> **Version:** `0.2.0-dholuo`  
+> **Version:** `0.2.0-dholuo`   
 > **Source extension:** `.abu`  
 > **Runtimes & Compilers:** TypeScript Tree-Walking Interpreter, Bytecode VM (full parity), Python Reference, Conforming Rust Lexer/Parser, Real LLVM-Validated Backend, C99, SSA CFG, and In-Browser Compiler (`WASM`, `WAT`, `SSA`, `C99`, `LLVM IR`)  
 > **Primary design goal:** unite authentic Dholuo linguistic morphology with a deterministic, high-throughput, capability-sandboxed language architecture.
