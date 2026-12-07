@@ -1,0 +1,9 @@
+[package]
+name = "abuya-sema"
+version = "0.2.0"
+edition = "2021"
+
+[dependencies]
+abuya-hir = { path = "../abuya-hir" }
+abuya-lexer = { path = "../abuya-lexer" }
+serde = { version = "1.0", features = ["derive"] }

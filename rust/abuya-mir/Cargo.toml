@@ -1,0 +1,8 @@
+[package]
+name = "abuya-mir"
+version = "0.2.0"
+edition = "2021"
+
+[dependencies]
+abuya-hir = { path = "../abuya-hir" }
+serde = { version = "1.0", features = ["derive"] }

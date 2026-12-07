@@ -1,0 +1,12 @@
+[package]
+name = "abuya-cli"
+version = "0.2.0"
+edition = "2021"
+
+[dependencies]
+abuya-lexer = { path = "../abuya-lexer" }
+abuya-parser = { path = "../abuya-parser" }
+abuya-hir = { path = "../abuya-hir" }
+abuya-mir = { path = "../abuya-mir" }
+abuya-vm = { path = "../abuya-vm" }
+abuya-llvm = { path = "../abuya-llvm" }

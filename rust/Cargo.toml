@@ -1,17 +1,15 @@
-[package]
-name = "abuya-core"
-version = "0.1.0"
-edition = "2021"
-description = "Rust port of the Abuya lexer and parser, verified against the Python implementation and golden AST fixtures."
-
-[lib]
-name = "abuya_core"
-path = "src/lib.rs"
-
-[[bin]]
-name = "abuya-rs"
-path = "src/main.rs"
-
-[dependencies]
-serde_json = "1"
-unicode-normalization = "0.1"
+[workspace]
+members = [
+    "abuya-lexer",
+    "abuya-parser",
+    "abuya-hir",
+    "abuya-sema",
+    "abuya-mir",
+    "abuya-vm",
+    "abuya-llvm",
+    "abuya-wasm",
+    "abuya-rt",
+    "abuya-lsp",
+    "abuya-cli"
+]
+resolver = "2"
