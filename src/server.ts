@@ -1292,7 +1292,7 @@ function renderNyisCharts(){
   const stepCount=nyisSteps.length;
 
   const summaryItems=[
-    ['Okang\' duto',String(stepCount)],
+    ["Okang' duto",String(stepCount)],
     ['Gik ma ochan',String(vars.length)],
     ['Lokruok duto',String(totalChanges)],
     ['Kuom',pal.name]

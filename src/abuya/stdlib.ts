@@ -1034,7 +1034,7 @@ ML.addFn("mlp_train", 3, 5, (a) => {
   const Y = matVals(a[2], "mlp_train").map((r) => r.map(toFloat));
   const epochs = a.length > 3 ? Math.max(1, Number(needNum(a[3], "mlp_train"))) : 200;
   const storedLr = model.map.get("lr");
-  const lr = a.length > 4 ? needNum(a[4], "mlp_train") : (isNum(storedLr) ? toFloat(storedLr) : 0.05);
+  const lr = a.length > 4 ? needNum(a[4], "mlp_train") : (storedLr !== undefined && isNum(storedLr) ? toFloat(storedLr) : 0.05);
   if (X.length !== Y.length) throw rt("mlp_train requires equal numbers of input and target rows");
   if (X[0].length !== model.layers[0] || Y[0].length !== model.layers[model.layers.length - 1]) {
     throw rt("mlp_train sample dimensions do not match model input/output layer sizes");

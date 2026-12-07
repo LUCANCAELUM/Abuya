@@ -125,6 +125,12 @@ interface TryFrame {
   env: Env;
 }
 
+type PendingAction =
+  | { kind: "none" }
+  | { kind: "return"; val: AbuyaVal }
+  | { kind: "throw"; thrown: unknown; value: AbuyaVal }
+  | { kind: "jump"; target: number; targetTryDepth: number; targetIterDepth: number };
+
 interface LoopContext {
   breakJumps: number[];
   continueTargets: number[];
@@ -1454,12 +1460,7 @@ export class BytecodeVM {
     const iterStack: IterState[] = [];
     let env = initEnv;
     let ip = 0;
-    type PendingAction =
-      | { kind: "none" }
-      | { kind: "return"; val: AbuyaVal }
-      | { kind: "throw"; thrown: unknown; value: AbuyaVal }
-      | { kind: "jump"; target: number; targetTryDepth: number; targetIterDepth: number };
-    let pending: PendingAction = { kind: "none" };
+    let pending: PendingAction = { kind: "none" } as PendingAction;
 
     const trimIters = (targetDepth: number): void => {
       while (iterStack.length > targetDepth) {
@@ -1938,7 +1939,7 @@ export class BytecodeVM {
               break;
             }
             case "END_FINALLY": {
-              const act = pending;
+              const act: PendingAction = pending;
               pending = { kind: "none" };
               if (act.kind === "return") {
                 const res = tryReturn(act.val);
