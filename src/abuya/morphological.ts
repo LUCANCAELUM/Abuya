@@ -52,6 +52,7 @@ export interface Phase1AnalysisResult {
 const VALID_EFFECTS = new Set<EffectKind>(["pure", "mut", "io", "net", "sys", "clock", "unsafe"]);
 
 const CANONICAL_KEYWORDS: Record<string, string> = {
+  // Phase 1 (.aby) independent constructs & ATR allomorphs
   chwech: "Chwech",
   "chwêch": "Chwech",
   "chwɛch": "Chwech",
@@ -67,6 +68,7 @@ const CANONICAL_KEYWORDS: Record<string, string> = {
   Yie: "Yie",
   Ketho: "Ketho",
   adiera: "Adiera",
+  miriambo: "Miriambo",
   import: "Import",
   as: "As",
   function: "Function",
@@ -82,6 +84,22 @@ const CANONICAL_KEYWORDS: Record<string, string> = {
   and: "And",
   or: "Or",
   not: "Not",
+  // Legacy / .abu compatibility constructs
+  ket: "Ket",
+  chik: "Chik",
+  tich: "Tich",
+  ka: "Ka",
+  to: "To",
+  kinde: "Kinde",
+  kendo: "Kendo",
+  kuom: "Kuom",
+  dok: "Dok",
+  nyis: "Nyis",
+  moloyo: "Moloyo",
+  adier: "Adier",
+  onge: "Onge",
+  kel: "Kel",
+  kaka: "Kaka",
 };
 
 const COPY_TYPES = new Set([
@@ -213,6 +231,7 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
     }
 
     const start16 = i;
+    const startLine = line;
     const startCol = col;
 
     // String literal (contents preserved without NFC alteration)
@@ -230,9 +249,61 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
           break;
         }
         if (c2 === "\\" && i + 1 < src.length) {
-          val += src[i + 1];
-          i += 2;
-          col += 2;
+          const esc = src[i + 1];
+          if (esc === "n") {
+            val += "\n";
+            i += 2;
+            col += 2;
+          } else if (esc === "t") {
+            val += "\t";
+            i += 2;
+            col += 2;
+          } else if (esc === "r") {
+            val += "\r";
+            i += 2;
+            col += 2;
+          } else if (esc === '"' || esc === "\\") {
+            val += esc;
+            i += 2;
+            col += 2;
+          } else if (esc === "u" && src[i + 2] === "{") {
+            const closeBrace = src.indexOf("}", i + 3);
+            if (closeBrace !== -1) {
+              const hex = src.slice(i + 3, closeBrace);
+              const cp = Number.parseInt(hex, 16);
+              if (!Number.isNaN(cp) && cp >= 0 && cp <= 0x10ffff) {
+                val += String.fromCodePoint(cp);
+              } else {
+                diagnostics.push({
+                  level: "error",
+                  code: "E_BAD_ESCAPE",
+                  message: `invalid unicode escape '\\u{${hex}}'`,
+                  span: makeSpan(i, closeBrace + 1, line, col),
+                });
+              }
+              col += closeBrace + 1 - i;
+              i = closeBrace + 1;
+            } else {
+              diagnostics.push({
+                level: "error",
+                code: "E_BAD_ESCAPE",
+                message: "unterminated '\\u{...}' escape in string literal",
+                span: makeSpan(i, i + 2, line, col),
+              });
+              i += 2;
+              col += 2;
+            }
+          } else {
+            diagnostics.push({
+              level: "error",
+              code: "E_BAD_ESCAPE",
+              message: `unknown escape sequence '\\${esc}'`,
+              span: makeSpan(i, i + 2, line, col),
+            });
+            val += esc;
+            i += 2;
+            col += 2;
+          }
           continue;
         }
         if (c2 === "\n") {
@@ -244,7 +315,7 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
         val += c2;
         i += 1;
       }
-      const sp = makeSpan(start16, i, line, startCol);
+      const sp = makeSpan(start16, i, startLine, startCol);
       if (!closed) {
         diagnostics.push({
           level: "error",
@@ -270,10 +341,10 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
       continue;
     }
 
-    // Numbers
+    // Numbers (supports underscores like 1_000)
     if (/[0-9]/.test(ch)) {
       let isFloat = false;
-      while (i < src.length && /[0-9]/.test(src[i])) {
+      while (i < src.length && /[0-9_]/.test(src[i])) {
         i += 1;
         col += 1;
       }
@@ -281,7 +352,7 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
         isFloat = true;
         i += 1;
         col += 1;
-        while (i < src.length && /[0-9]/.test(src[i])) {
+        while (i < src.length && /[0-9_]/.test(src[i])) {
           i += 1;
           col += 1;
         }
@@ -289,7 +360,7 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
       const lex = src.slice(start16, i);
       tokens.push({
         kind: isFloat ? "FLOAT" : "INT",
-        value: lex,
+        value: lex.replace(/_/g, ""),
         morph: {
           canonical_keyword: "Literal",
           atr_class: null,
@@ -297,8 +368,8 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
           ownership_marker: null,
           effect_marker: null,
           lexeme: lex,
-          normalized_lexeme: lex,
-          source_span: makeSpan(start16, i, line, startCol),
+          normalized_lexeme: lex.replace(/_/g, ""),
+          source_span: makeSpan(start16, i, startLine, startCol),
         },
       });
       continue;
@@ -319,7 +390,7 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
           effect_marker: null,
           lexeme: "^",
           normalized_lexeme: "^",
-          source_span: makeSpan(start16, i, line, startCol),
+          source_span: makeSpan(start16, i, startLine, startCol),
         },
       });
       continue;
@@ -341,7 +412,7 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
           effect_marker: null,
           lexeme: lex,
           normalized_lexeme: lex,
-          source_span: makeSpan(start16, i, line, startCol),
+          source_span: makeSpan(start16, i, startLine, startCol),
         },
       });
       continue;
@@ -361,10 +432,14 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
           closed = true;
           break;
         }
-        if (c2 === "\n") break;
+        if (c2 === "\n") {
+          line += 1;
+          col = 1;
+          break;
+        }
         body += c2;
       }
-      const sp = makeSpan(start16, i, line, startCol);
+      const sp = makeSpan(start16, i, startLine, startCol);
       if (!closed) {
         diagnostics.push({
           level: "error",
@@ -424,7 +499,7 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
             effect_marker: null,
             lexeme: "_",
             normalized_lexeme: "_",
-            source_span: makeSpan(start16, i, line, startCol),
+            source_span: makeSpan(start16, i, startLine, startCol),
           },
         });
         continue;
@@ -432,7 +507,6 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
 
       let fullRaw = raw;
       let nfc = raw.normalize("NFC");
-      // Provisional compound boolean "ma adiera"
       if (nfc === "ma" && /^ adiera(?![\p{L}\p{N}_])/u.test(src.slice(i))) {
         fullRaw += " adiera";
         nfc = fullRaw.normalize("NFC");
@@ -440,15 +514,15 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
         col += 7;
       }
 
-      const sp = makeSpan(start16, i, line, startCol);
+      const sp = makeSpan(start16, i, startLine, startCol);
       const atrClass = detectAtrClass(nfc);
       const toneMeta = detectToneMetadata(nfc);
       const canonicalKw = nfc === "ma adiera" ? "MaAdiera" : CANONICAL_KEYWORDS[nfc];
 
-      if (canonicalKw === "Adiera" || canonicalKw === "MaAdiera") {
+      if (canonicalKw === "Adiera" || canonicalKw === "MaAdiera" || canonicalKw === "Miriambo" || canonicalKw === "Adier") {
         tokens.push({
           kind: "BOOL",
-          value: nfc,
+          value: canonicalKw,
           morph: {
             canonical_keyword: canonicalKw,
             atr_class: atrClass,
@@ -511,13 +585,13 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
           effect_marker: null,
           lexeme: two,
           normalized_lexeme: two,
-          source_span: makeSpan(start16, i, line, startCol),
+          source_span: makeSpan(start16, i, startLine, startCol),
         },
       });
       continue;
     }
 
-    if ("=<>+-*/%:;,.|(){}[]".includes(ch)) {
+    if ("=<>+-*/%:;,.|(){}[]@".includes(ch)) {
       i += 1;
       col += 1;
       tokens.push({
@@ -531,7 +605,7 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
           effect_marker: null,
           lexeme: ch,
           normalized_lexeme: ch,
-          source_span: makeSpan(start16, i, line, startCol),
+          source_span: makeSpan(start16, i, startLine, startCol),
         },
       });
       continue;
@@ -543,7 +617,7 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
       level: "error",
       code: "E_LEX_CHAR",
       message: `unexpected character '${ch}'`,
-      span: makeSpan(start16, i, line, startCol),
+      span: makeSpan(start16, i, startLine, startCol),
     });
   }
 
@@ -576,9 +650,16 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
 
 interface BindingState {
   typeName: string;
+  immutable: boolean;
   ownership: "Owned" | "Moved" | "SharedBorrowed" | "ExclusiveBorrowed";
   movedLine?: number;
   sharedCount: number;
+  scopeDepth: number;
+}
+
+interface BorrowRecord {
+  targetName: string;
+  mode: "SharedBorrow" | "ExclusiveBorrow";
   scopeDepth: number;
 }
 
@@ -607,10 +688,11 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
     if (t.morph.tone_metadata) toneMetadataTokens += 1;
   }
 
-  // Lightweight structural & ownership/borrow/effect/exhaustiveness pass over tokens
   const scopes: Array<Map<string, BindingState>> = [new Map()];
+  const scopeKinds: Array<"module" | "fn" | "block"> = ["module"];
   const fnEffects = new Map<string, EffectKind[]>();
-  const activeEffectStack: EffectKind[][] = [["pure"]];
+  const activeEffectStack: EffectKind[][] = [["pure", "mut", "io"]];
+  const activeBorrows: BorrowRecord[] = [];
 
   const lookup = (name: string): BindingState | undefined => {
     for (let s = scopes.length - 1; s >= 0; s--) {
@@ -620,8 +702,43 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
     return undefined;
   };
 
+  const releaseBorrowsAtDepth = (depth: number) => {
+    for (let b = activeBorrows.length - 1; b >= 0; b--) {
+      if (activeBorrows[b].scopeDepth >= depth) {
+        const rec = activeBorrows.splice(b, 1)[0];
+        const info = lookup(rec.targetName);
+        if (info) {
+          if (rec.mode === "SharedBorrow") {
+            info.sharedCount = Math.max(0, info.sharedCount - 1);
+          }
+          const stillExclusive = activeBorrows.some(
+            (x) => x.targetName === rec.targetName && x.mode === "ExclusiveBorrow",
+          );
+          if (stillExclusive) {
+            info.ownership = "ExclusiveBorrowed";
+          } else if (info.sharedCount > 0) {
+            info.ownership = "SharedBorrowed";
+          } else if (info.ownership !== "Moved") {
+            info.ownership = "Owned";
+          }
+        }
+      }
+    }
+  };
+
   let idx = 0;
   const peek = (k = 0): InternalToken => tokens[Math.min(idx + k, tokens.length - 1)];
+
+  const skipGenericArgs = () => {
+    if (peek().value !== "<") return;
+    let depth = 1;
+    idx += 1;
+    while (depth > 0 && peek().kind !== "EOF") {
+      if (peek().value === "<") depth += 1;
+      else if (peek().value === ">") depth -= 1;
+      idx += 1;
+    }
+  };
 
   while (peek().kind !== "EOF") {
     const t = peek();
@@ -634,7 +751,7 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
         const typeName = typeNameTok.value;
         adtDeclarations.push(typeName);
         idx += 1;
-        while (peek().kind !== "EOF" && peek().value !== "=") idx += 1;
+        while (peek().kind !== "EOF" && peek().value !== "=" && peek().value !== ";") idx += 1;
         if (peek().value === "=") idx += 1;
         const variants: string[] = [];
         while (peek().kind !== "EOF" && peek().value !== ";" && peek().kind !== "KW") {
@@ -668,15 +785,26 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
       }
     }
 
-    // Track function declarations & effect annotations
-    if (t.kind === "KW" && (t.value === "Function" || t.value === "Miyo")) {
+    // Track function declarations & effect annotations (.aby function/miyo and .abu tich)
+    if (t.kind === "KW" && (t.value === "Function" || t.value === "Miyo" || t.value === "Tich")) {
+      const isAbuTich = t.value === "Tich";
       idx += 1;
       const fnName = peek().kind === "IDENT" ? peek().value : "";
       if (fnName) idx += 1;
-      let parenDepth = 0;
+      skipGenericArgs();
+      if (peek().value === "[") {
+        let b = 1;
+        idx += 1;
+        while (b > 0 && peek().kind !== "EOF") {
+          if (peek().value === "[") b += 1;
+          else if (peek().value === "]") b -= 1;
+          idx += 1;
+        }
+      }
+
       const fnParams: Array<{ name: string; ownership: OwnershipMarker | null; typeName: string }> = [];
       if (peek().value === "(") {
-        parenDepth = 1;
+        let parenDepth = 1;
         idx += 1;
         while (parenDepth > 0 && peek().kind !== "EOF") {
           if (peek().value === "(") parenDepth += 1;
@@ -699,6 +827,7 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
                 if (peek().kind === "IDENT") {
                   pType = peek().value;
                   idx += 1;
+                  skipGenericArgs();
                 }
               }
               fnParams.push({ name: pName, ownership: pOwn, typeName: pType });
@@ -708,22 +837,34 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
           idx += 1;
         }
       }
-      while (peek().kind !== "EOF" && peek().value !== "{" && peek().kind !== "EFFECT") {
+
+      // Advance only through signature return type (`-> Type<...>`) or `.abu` `:` header, never past `;` or `{`
+      while (
+        peek().kind !== "EOF" &&
+        peek().value !== "{" &&
+        peek().value !== ";" &&
+        peek().kind !== "EFFECT" &&
+        !(isAbuTich && peek().value === ":")
+      ) {
         idx += 1;
       }
-      let declaredEffects: EffectKind[] = ["pure"];
+
+      let declaredEffects: EffectKind[] = isAbuTich ? ["pure", "mut", "io"] : ["pure"];
       if (peek().kind === "EFFECT" && peek().morph.effect_marker) {
         declaredEffects = peek().morph.effect_marker!;
         idx += 1;
       }
       if (fnName) fnEffects.set(fnName, declaredEffects);
+
       if (peek().value === "{") {
         activeEffectStack.push(declaredEffects);
         scopes.push(new Map());
+        scopeKinds.push("fn");
         const top = scopes[scopes.length - 1];
         for (const p of fnParams) {
           top.set(p.name, {
             typeName: p.typeName,
+            immutable: false,
             ownership:
               p.ownership === "SharedBorrow"
                 ? "SharedBorrowed"
@@ -737,23 +878,49 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
         idx += 1;
         continue;
       }
+
+      if (isAbuTich && peek().value === ":") {
+        const top = scopes[scopes.length - 1];
+        for (const p of fnParams) {
+          if (!top.has(p.name)) {
+            top.set(p.name, {
+              typeName: p.typeName,
+              immutable: false,
+              ownership: "Owned",
+              sharedCount: 0,
+              scopeDepth: scopes.length - 1,
+            });
+          }
+        }
+        idx += 1;
+      }
+      continue;
     }
 
     if (t.value === "{") {
       scopes.push(new Map());
+      scopeKinds.push("block");
       idx += 1;
       continue;
     }
 
     if (t.value === "}") {
-      if (scopes.length > 1) scopes.pop();
-      if (activeEffectStack.length > 1) activeEffectStack.pop();
+      const closingDepth = scopes.length - 1;
+      releaseBorrowsAtDepth(closingDepth);
+      if (scopes.length > 1) {
+        scopes.pop();
+        const kind = scopeKinds.pop();
+        if (kind === "fn" && activeEffectStack.length > 1) {
+          activeEffectStack.pop();
+        }
+      }
       idx += 1;
       continue;
     }
 
-    // Binding: chwech [^|&|&!] ident [: Type] = expr;
-    if (t.kind === "KW" && t.value === "Chwech") {
+    // Binding: chwech [^|&|&!] ident [: Type<...>] = expr;  OR  .abu ket/chik ident [: Type] = expr
+    if (t.kind === "KW" && (t.value === "Chwech" || t.value === "Ket" || t.value === "Chik")) {
+      const isConst = t.value === "Chik";
       idx += 1;
       if (peek().kind === "OWN") idx += 1;
       const nameTok = peek();
@@ -766,6 +933,7 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
           if (peek().kind === "IDENT") {
             typeName = peek().value;
             idx += 1;
+            skipGenericArgs();
           }
         }
         if (peek().value === "=") {
@@ -775,7 +943,7 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
           }
         }
         const top = scopes[scopes.length - 1];
-        if (top.has(varName)) {
+        if (t.value === "Chwech" && top.has(varName)) {
           diagnostics.push({
             level: "error",
             code: "E_REDECL",
@@ -785,6 +953,7 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
         } else {
           top.set(varName, {
             typeName,
+            immutable: isConst,
             ownership: "Owned",
             sharedCount: 0,
             scopeDepth: scopes.length - 1,
@@ -820,9 +989,8 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
       const subjTok = peek();
       const subjName = subjTok.kind === "IDENT" ? subjTok.value : "";
       const subjType = subjName ? lookup(subjName)?.typeName : undefined;
-      while (peek().kind !== "EOF" && peek().value !== "{") idx += 1;
+      while (peek().kind !== "EOF" && peek().value !== "{" && peek().value !== ":") idx += 1;
       if (peek().value === "{") {
-        // Check if this is a match block (contains '=>' at depth 1)
         let j = idx + 1;
         let depth = 1;
         let isMatch = false;
@@ -884,6 +1052,7 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
       const marker = t.morph.ownership_marker!;
       const target = peek(1);
       const info = lookup(target.value);
+      const curDepth = scopes.length - 1;
       if (info) {
         if (marker === "Owned") {
           if (info.ownership === "Moved") {
@@ -922,6 +1091,7 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
           } else {
             info.ownership = "SharedBorrowed";
             info.sharedCount += 1;
+            activeBorrows.push({ targetName: target.value, mode: "SharedBorrow", scopeDepth: curDepth });
           }
         } else if (marker === "ExclusiveBorrow") {
           if (info.ownership === "Moved") {
@@ -947,6 +1117,7 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
             });
           } else {
             info.ownership = "ExclusiveBorrowed";
+            activeBorrows.push({ targetName: target.value, mode: "ExclusiveBorrow", scopeDepth: curDepth });
           }
         }
       }
@@ -957,7 +1128,15 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
     // Mutation & effect checks on assignment or calls
     if (t.kind === "IDENT" && ["=", "+=", "-=", "*=", "/="].includes(peek(1).value)) {
       const info = lookup(t.value);
-      const curEff = activeEffectStack[activeEffectStack.length - 1] ?? ["pure"];
+      const curEff = activeEffectStack[activeEffectStack.length - 1] ?? ["pure", "mut", "io"];
+      if (info?.immutable) {
+        diagnostics.push({
+          level: "error",
+          code: "E_MUT_CONST",
+          message: `cannot reassign immutable constant '${t.value}'`,
+          span: t.morph.source_span,
+        });
+      }
       if (curEff.includes("pure") && !curEff.includes("mut")) {
         diagnostics.push({
           level: "error",
@@ -987,7 +1166,7 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
 
     if (t.kind === "IDENT" && peek(1).value === "(") {
       const calleeEff = fnEffects.get(t.value);
-      const curEff = activeEffectStack[activeEffectStack.length - 1] ?? ["pure"];
+      const curEff = activeEffectStack[activeEffectStack.length - 1] ?? ["pure", "mut", "io"];
       if (calleeEff && curEff.includes("pure")) {
         for (const e of calleeEff) {
           if (e !== "pure" && !curEff.includes(e)) {

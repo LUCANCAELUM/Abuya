@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { terminologyRegistry, TokenStatus } from "../src/TerminologyRegistry.js";
 import { TerminologyRegistry } from "../src/abuya/TerminologyRegistry.js";
+import { analyzePhase1Source } from "../src/abuya/morphological.js";
 import { deserializeAbyc, disassembleBytecode } from "../src/abuya/lang/codegen.js";
 import { AbuyaDebuggerProfiler } from "../src/abuya/lang/debugger.js";
 import { formatAbuya } from "../src/abuya/lang/formatter.js";
@@ -19,7 +23,12 @@ import {
 } from "../src/abuya/lang/pkg.js";
 import { CapabilitySet, CapabilityViolationError, formatRuntimeValue, RegionMemoryManager } from "../src/abuya/lang/runtime.js";
 import { AbuyaSemanticAnalyzer } from "../src/abuya/lang/sema.js";
-import { ABUYA_LANGUAGE_IDENTITY, FORMAL_EBNF_GRAMMAR, PRATT_PRECEDENCE_TABLE } from "../src/abuya/lang/spec.js";
+import {
+  ABUYA_LANGUAGE_IDENTITY,
+  ABUYA_PHASE_SPECS,
+  FORMAL_EBNF_GRAMMAR,
+  PRATT_PRECEDENCE_TABLE,
+} from "../src/abuya/lang/spec.js";
 import { FfiRegistry } from "../src/abuya/lang/stdlib_ffi.js";
 
 test("0. TerminologyRegistry tracks validation statuses, allomorphs, and updates", () => {
@@ -305,4 +314,45 @@ print(x);
   profiler.addBreakpoint("add", 0);
   const paused = profiler.runWithTrace(res.bytecode!);
   assert.equal(paused.execution.pausedAtBreakpoint, true);
+});
+
+test("12. All 8 Phase specifications and src/TerminologyRegistry TokenStatus registry are complete", () => {
+  assert.equal(ABUYA_PHASE_SPECS.length, 8);
+  for (const spec of ABUYA_PHASE_SPECS) {
+    const abs = path.resolve(process.cwd(), spec.docPath);
+    assert.equal(fs.existsSync(abs), true, `Missing ${spec.docPath}`);
+    assert.ok(fs.readFileSync(abs, "utf8").includes(`Phase ${spec.phase}`));
+  }
+  assert.equal(fs.existsSync(path.resolve(process.cwd(), "docs/ABUYA_SPEC_ROADMAP.md")), true);
+
+  for (const kw of ["chwech", "nyiso", "dwoko", "miyo", "Yie", "Ketho"]) {
+    const tok = terminologyRegistry.get(kw);
+    assert.ok(tok, `Missing ${kw} in src/TerminologyRegistry.ts`);
+    assert.equal(tok.status, TokenStatus.Pending);
+  }
+});
+
+test("13. Phase 1 Check accepts abuya_architecture.abu and acceptance.abu cleanly while catching real Phase 1 errors", () => {
+  for (const rel of ["examples/abuya_architecture.abu", "examples/acceptance.abu"]) {
+    const code = fs.readFileSync(path.resolve(process.cwd(), rel), "utf8");
+    const res = analyzePhase1Source(code);
+    assert.equal(res.ok, true, `${rel} should pass Phase 1 Check: ${JSON.stringify(res.diagnostics)}`);
+    assert.equal(res.diagnostics.length, 0);
+  }
+
+  // Nested block inside !{pure} function must preserve !{pure} enforcement after inner '}'
+  const pureAfterInnerBlock = `
+function strict_fn(r: Result<I64, String>) -> I64 !{pure} {
+    chwech x: I64 = 1;
+    chwech out = nyiso r {
+        Yie(v) => v,
+        Ketho(e) => 0,
+    };
+    x = 2;
+    dwoko out;
+}
+`;
+  const bad = analyzePhase1Source(pureAfterInnerBlock);
+  assert.equal(bad.ok, false);
+  assert.ok(bad.diagnostics.some((d) => d.code === "E_EFFECT_PURE"));
 });

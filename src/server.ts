@@ -17,7 +17,7 @@ import { AbuyaDebuggerProfiler } from "./abuya/lang/debugger.js";
 import { formatAbuya } from "./abuya/lang/formatter.js";
 import { AbuyaLspServer } from "./abuya/lang/lsp.js";
 import { buildAbuyaProject, compileAndRunAbuya, createDefaultManifest, serializeAbuyaToml } from "./abuya/lang/pkg.js";
-import { ABUYA_LANGUAGE_IDENTITY, FORMAL_EBNF_GRAMMAR, PRATT_PRECEDENCE_TABLE, type EffectKind } from "./abuya/lang/spec.js";
+import { ABUYA_LANGUAGE_IDENTITY, ABUYA_PHASE_SPECS, FORMAL_EBNF_GRAMMAR, PRATT_PRECEDENCE_TABLE, type EffectKind } from "./abuya/lang/spec.js";
 
 const ROOT = process.cwd();
 const EXAMPLES_DIR = path.join(ROOT, "examples");
@@ -1067,13 +1067,14 @@ const PHASE1_SAMPLE=[
   'type Result<T, E> = Yie(T) | Ketho(E);',
   '',
   'function process(&input: String) -> Result<I64, String> !{pure} {',
-  '    chwech ^res = Yie(42);',
-  '    dwoko res;',
+  '    chwech ^res: Result<I64, String> = Yie(42);',
+  '    dwoko ^res;',
   '}',
   '',
   'chwech ^data: List<I64> = [10, 20, 30];',
   'chwech view = &data;',
-  'nyiso data {',
+  'chwech ^outcome: Result<I64, String> = Yie(100);',
+  'nyiso outcome {',
   '    Yie(v) => v,',
   '    Ketho(e) => 0,',
   '}'
@@ -2523,6 +2524,15 @@ app.get("/api/abuya/spec", (_req, res) => {
     identity: ABUYA_LANGUAGE_IDENTITY,
     precedence: PRATT_PRECEDENCE_TABLE,
     ebnf: FORMAL_EBNF_GRAMMAR,
+    phases: ABUYA_PHASE_SPECS,
+  });
+});
+
+app.get("/api/abuya/phases", (_req, res) => {
+  res.status(200).json({
+    specVersion: ABUYA_LANGUAGE_IDENTITY.specVersion,
+    totalPhases: ABUYA_PHASE_SPECS.length,
+    phases: ABUYA_PHASE_SPECS,
   });
 });
 

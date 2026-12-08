@@ -88,3 +88,86 @@ export const ARCHITECTURAL_INVARIANTS = [
   "Runtime capability enforcement at sandbox boundaries",
   "Deterministic semantics where promised by specification",
 ] as const;
+
+export interface PhaseSpec {
+  phase: number;
+  title: string;
+  status: "active" | "complete";
+  docPath: string;
+  modules: string[];
+  summary: string;
+}
+
+export const ABUYA_PHASE_SPECS: PhaseSpec[] = [
+  {
+    phase: 1,
+    title: "Formal Language Specification & Morphological Semantics",
+    status: "complete",
+    docPath: "docs/ABUYA_PHASE1_SPEC.md",
+    modules: ["src/abuya/lang/spec.ts", "src/TerminologyRegistry.ts", "src/abuya/TerminologyRegistry.ts"],
+    summary: "Defines language identity, computational morphology (^, &, &!, !{...}), and linguistic validation separation.",
+  },
+  {
+    phase: 2,
+    title: "Lexical Analysis, UTF-8 / NFC Normalization & Source Mapping",
+    status: "complete",
+    docPath: "docs/ABUYA_PHASE2_SPEC.md",
+    modules: ["src/abuya/lang/lexer.ts"],
+    summary: "Strict UTF-8 validation, NFC identifier normalization, string byte preservation, ATR allomorphs, and triple-unit spans.",
+  },
+  {
+    phase: 3,
+    title: "Parser, Abstract Syntax Tree & Pratt Precedence",
+    status: "complete",
+    docPath: "docs/ABUYA_PHASE3_SPEC.md",
+    modules: ["src/abuya/lang/ast.ts", "src/abuya/lang/parser.ts"],
+    summary: "10-level Pratt expression parser, panic-mode recovery, ADTs, nyiso matching, coroutines, and pipelines.",
+  },
+  {
+    phase: 4,
+    title: "Semantic Analysis, Ownership / Borrowing & Effect Verification",
+    status: "complete",
+    docPath: "docs/ABUYA_PHASE4_SPEC.md",
+    modules: ["src/abuya/lang/sema.ts"],
+    summary: "Type checking, move/borrow exclusivity, dangling borrow prevention, !{pure} effect enforcement, and exhaustive match checks.",
+  },
+  {
+    phase: 5,
+    title: "Intermediate Representation (ABUYA MIR), SSA Lowering & Optimization",
+    status: "complete",
+    docPath: "docs/ABUYA_PHASE5_SPEC.md",
+    modules: ["src/abuya/lang/mir.ts"],
+    summary: "Single-source-of-truth SSA MIR lowering with LIFO scope-exit Drop insertion, constant folding, DCE, and block pruning.",
+  },
+  {
+    phase: 6,
+    title: "Multi-Target Code Generation (.abyc, WebAssembly & LLVM IR)",
+    status: "complete",
+    docPath: "docs/ABUYA_PHASE6_SPEC.md",
+    modules: ["src/abuya/lang/codegen.ts", "src/abuya/lang/vm.ts"],
+    summary: "Emits .abyc register bytecode, WebAssembly binary/WAT, and LLVM IR from validated MIR, executed by RegisterVm.",
+  },
+  {
+    phase: 7,
+    title: "Runtime System, Deterministic Memory, Capabilities, Actors & FFI",
+    status: "complete",
+    docPath: "docs/ABUYA_PHASE7_SPEC.md",
+    modules: ["src/abuya/lang/runtime.ts", "src/abuya/lang/stdlib_ffi.ts"],
+    summary: "Deterministic RegionMemoryManager, CapabilitySet sandboxing, ActorScheduler coroutines, and core stdlib/FFI registry.",
+  },
+  {
+    phase: 8,
+    title: "Developer Ecosystem, Build System, LSP, Formatter, Debugger & Governance",
+    status: "complete",
+    docPath: "docs/ABUYA_PHASE8_SPEC.md",
+    modules: [
+      "src/abuya/lang/pkg.ts",
+      "src/abuya/lang/formatter.ts",
+      "src/abuya/lang/lsp.ts",
+      "src/abuya/lang/debugger.ts",
+      "tests/abuya_lang.test.ts",
+    ],
+    summary: "Abuya.toml/Abuya.lock builds, deterministic formatter, LSP diagnostics/hover/completion, time-travel debugger/profiler, and tests.",
+  },
+];
+
