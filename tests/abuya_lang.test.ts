@@ -1,7 +1,13 @@
+import test from "node:test";
+import assert from "node:assert";
+import { tokenizeAbuya } from "../src/abuya/lang/lexer.js";
+import { AbuyaParser } from "../src/abuya/lang/parser.js";
+import { lowerAstToSsa, optimizeAbuyaSsa } from "../src/abuya/lang/ssa.js";
+import { renderSsaGraphDot } from "../src/abuya/lang/visualizer.js";
+
 test("21. Copy Propagation eliminates redundant register-to-register moves and DOT export serializes CFG with phi nodes", () => {
   const source = `
-function test_copy_prop(cond: Bool) -> I64 !{pure} {
-    chwech x: I64 = 42;
+tich test_copy_prop(x: I64, cond: Bool) -> I64 !{pure} {
     chwech y: I64 = x; // redundant copy
     chwech z: I64 = y; // redundant chained copy
     chwech w: I64 = z + 1;
@@ -28,3 +34,229 @@ function test_copy_prop(cond: Bool) -> I64 !{pure} {
   assert.ok(dotOutput.includes("test_copy_prop"));
   assert.ok(dotOutput.includes("phi"));
 });
+
+test("22. Pure Dholuo vocabulary program execution and compilation", () => {
+  const source = `
+tich dholuo_test(n: I64) -> I64 !{pure} {
+    ket res: I64 = n;
+    ka n moloyo 10 {
+        res = res + 100;
+    } to {
+        res = res + 50;
+    }
+    nyis "Dholuo test result:", res;
+    dok res;
+}
+`;
+  const { tokens, errors: lexErrors } = tokenizeAbuya(source);
+  assert.strictEqual(lexErrors.length, 0);
+  const { program, errors: parseErrors } = new AbuyaParser(tokens).parseProgram();
+  if (parseErrors.length > 0) console.log("PARSE ERRORS:", parseErrors);
+  assert.strictEqual(parseErrors.length, 0);
+  const ssa = lowerAstToSsa(program);
+  const opt = optimizeAbuyaSsa(ssa);
+  assert.ok(opt.functions.length > 0);
+});
+
+test("23. Vocabulary expansion: >= 1000 implemented keywords and operators with authentic status", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const vocabPath = path.resolve("terminology/vocabulary.json");
+  const data = JSON.parse(fs.readFileSync(vocabPath, "utf-8"));
+
+  const kwOps = data.entries.filter(
+    (e: any) =>
+      (e.category === "keyword" || e.category === "operator") &&
+      e.implementation_status === "implemented",
+  );
+
+  assert.ok(
+    kwOps.length >= 1000,
+    `Expected >= 1000 implemented keywords/operators, found ${kwOps.length}`,
+  );
+
+  const nonAuthentic = kwOps.filter((e: any) => e.validation_status !== "authentic");
+  assert.strictEqual(
+    nonAuthentic.length,
+    0,
+    `All keywords and operators must have 'authentic' validation status`,
+  );
+
+  // Verify native constructs in phase1_spec_registry are approved/verified
+  const constructs = data.phase1_spec_registry?.constructs ?? [];
+  assert.ok(constructs.length > 0, "phase1_spec_registry must contain constructs");
+  for (const c of constructs) {
+    assert.strictEqual(
+      c.validation_status,
+      "verified",
+      `Construct '${c.construct}' must be verified/approved`,
+    );
+  }
+});
+
+test("24. Stdlib methods and C standard library parity: >= 200 methods registered", async () => {
+  const { FfiRegistry } = await import("../src/abuya/lang/stdlib_ffi.js");
+  const registry = new FfiRegistry(true);
+  const allMethods = registry.list();
+
+  assert.ok(
+    allMethods.length >= 200,
+    `Expected >= 200 stdlib methods registered, found ${allMethods.length}`,
+  );
+
+  const modules = new Set(allMethods.map((m) => m.module));
+  assert.ok(modules.size >= 15, `Expected >= 15 modules, found ${modules.size}`);
+
+  // Parity checks for standard C library functions
+  const requiredCFuncs = [
+    "printf",
+    "scanf",
+    "putchar",
+    "getchar",
+    "puts",
+    "fopen",
+    "fclose",
+    "fread",
+    "fwrite",
+    "fseek",
+    "ftell",
+    "rewind",
+    "fflush",
+    "feof",
+    "ferror",
+    "clearerr",
+    "remove",
+    "rename",
+    "sprintf",
+    "malloc",
+    "calloc",
+    "realloc",
+    "free",
+    "abort",
+    "exit",
+    "getenv",
+    "system",
+    "rand",
+    "srand",
+    "bsearch",
+    "qsort",
+    "abs",
+    "labs",
+    "div",
+    "atoi",
+    "atof",
+    "memcpy",
+    "memset",
+    "memcmp",
+    "strlen",
+    "strcpy",
+    "strcat",
+    "strcmp",
+    "strncmp",
+    "strchr",
+    "strrchr",
+    "strstr",
+    "sin",
+    "cos",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "atan2",
+    "exp",
+    "log",
+    "log10",
+    "pow",
+    "sqrt",
+    "ceil",
+    "floor",
+    "round",
+    "trunc",
+    "clock",
+    "time",
+    "isalnum",
+    "isalpha",
+    "isdigit",
+    "isspace",
+    "isupper",
+    "islower",
+    "tolower",
+    "toupper",
+    "assert",
+  ];
+
+  for (const fn of requiredCFuncs) {
+    assert.ok(registry.has(fn), `Missing required C standard library function '${fn}'`);
+  }
+});
+
+test("25. Pure Dholuo program calling C builtins and stdlib compiles and runs on Register VM", async () => {
+  const { compileAndRunAbuya } = await import("../src/abuya/lang/pkg.js");
+
+  const source = `
+tich __main__() -> I64 !{io, pure} {
+    nyis_luor("Dholuo formatted: %d\\n", 100);
+    ket ptr: I64 = lany_piny(128);
+    ket len: I64 = kar_wach("Luo language");
+    nyis "Luo length:", len;
+    gol_piny(ptr);
+    dok len;
+}
+`;
+
+  const res = compileAndRunAbuya(source, {
+    capabilities: ["io", "pure", "mut", "sys", "clock"],
+  });
+
+  assert.strictEqual(res.ok, true, `Pipeline execution failed: ${JSON.stringify(res.semanticDiagnostics)}`);
+  assert.ok(res.execution?.stdout.some((line) => line.includes("Dholuo formatted: 100")));
+  assert.ok(res.execution?.stdout.some((line) => line.includes("Luo length: 12")));
+});
+
+test("26. Pure Dholuo enforcement: English keywords are strictly rejected with E_PURE_DHOLUO", async () => {
+  const { tokenizeAbuya } = await import("../src/abuya/lang/lexer.js");
+
+  const englishSources = [
+    "function add(a: I64, b: I64) -> I64 { return a + b; }",
+    "let x: I64 = 10;",
+    "if x > 0 { print(x); } else { print(0); }",
+    "while true { break; }",
+    "import core.io as io;",
+  ];
+
+  for (const src of englishSources) {
+    const { errors } = tokenizeAbuya(src);
+    assert.ok(
+      errors.length > 0,
+      `Source '${src}' should fail pure Dholuo lexical check`,
+    );
+    assert.ok(
+      errors.some((e) => e.code === "E_PURE_DHOLUO"),
+      `Expected E_PURE_DHOLUO error for '${src}', got: ${JSON.stringify(errors)}`,
+    );
+  }
+});
+
+test("27. Pure Dholuo native type annotations and effects compile cleanly", async () => {
+  const { compileAndRunAbuya } = await import("../src/abuya/lang/pkg.js");
+
+  const source = `
+tich __main__() -> namba_lilo !{ler, nyis} {
+    ket num: namba_lilo = 42;
+    ket msg: wach = "Dholuo is authentic";
+    ket is_valid: adier_miriambo = adier;
+    nyis msg, num, is_valid;
+    dok num;
+}
+`;
+
+  const res = compileAndRunAbuya(source, {
+    capabilities: ["pure", "io", "mut", "sys", "clock"],
+  });
+
+  assert.strictEqual(res.ok, true, `Pure Dholuo compilation failed: ${JSON.stringify(res.semanticDiagnostics)}`);
+  assert.ok(res.execution?.stdout.some((line) => line.includes("Dholuo is authentic 42 adiera")));
+});
+
+
+

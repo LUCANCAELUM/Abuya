@@ -1,4 +1,5 @@
 import type { Phase1AtrClass, Phase1TonePattern } from "./bitonal.js";
+import { FORBIDDEN_ENGLISH_KEYWORDS } from "./lang/lexer.js";
 
 export type OwnershipMarker = "Owned" | "SharedBorrow" | "ExclusiveBorrow";
 export type EffectKind = "pure" | "mut" | "io" | "net" | "sys" | "clock" | "unsafe";
@@ -70,22 +71,7 @@ const CANONICAL_KEYWORDS: Record<string, string> = {
   Ketho: "Ketho",
   adiera: "Adiera",
   miriambo: "Miriambo",
-  import: "Import",
-  as: "As",
-  function: "Function",
-  type: "Type",
-  else: "Else",
-  while: "While",
-  for: "For",
-  in: "In",
-  repeat: "Repeat",
-  times: "Times",
-  yield: "Yield",
-  if: "If",
-  and: "And",
-  or: "Or",
-  not: "Not",
-  // Legacy / .abu compatibility constructs
+  // Authentic Dholuo constructs
   ket: "Ket",
   chik: "Chik",
   tich: "Tich",
@@ -518,6 +504,17 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
       const sp = makeSpan(start16, i, startLine, startCol);
       const atrClass = detectAtrClass(nfc);
       const toneMeta = detectToneMetadata(nfc);
+
+      if (FORBIDDEN_ENGLISH_KEYWORDS[nfc]) {
+        diagnostics.push({
+          level: "error",
+          code: "E_PURE_DHOLUO",
+          message: `English vocabulary '${fullRaw}' is strictly forbidden in Abuya. Use authentic Dholuo vocabulary '${FORBIDDEN_ENGLISH_KEYWORDS[nfc]}' instead.`,
+          span: sp,
+        });
+        continue;
+      }
+
       const canonicalKw = nfc === "ma adiera" ? "MaAdiera" : CANONICAL_KEYWORDS[nfc];
 
       if (canonicalKw === "Adiera" || canonicalKw === "MaAdiera" || canonicalKw === "Miriambo" || canonicalKw === "Adier") {

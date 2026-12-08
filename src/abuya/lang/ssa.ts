@@ -258,7 +258,7 @@ class SsaFnBuilder {
       case "Call": {
         const args = expr.args.map((a) => this.lowerExpr(a));
         if (expr.callee.kind === "Ident") {
-          if (expr.callee.name === "print") {
+          if (expr.callee.name === "print" || expr.callee.name === "nyis") {
             this.emit({ op: "Print", args, line: this.currentLine });
             const u = this.newTemp();
             this.emit({ op: "ConstUnit", dest: u, line: this.currentLine });
@@ -791,6 +791,7 @@ export function optimizeAbuyaSsa(ssa: AbuyaSsaModule): AbuyaSsaModule {
   let prunedUnreachableBlocks = 0;
 
   const optimizedFunctions = ssa.functions.map((fn) => {
+    let copyPropagations = 0;
     // Phase 1: Iterative Constant Folding on Instructions, Phis, and Branches
     const constInts = new Map<string, bigint>();
     const constFloats = new Map<string, number>();
@@ -883,7 +884,8 @@ export function optimizeAbuyaSsa(ssa: AbuyaSsaModule): AbuyaSsaModule {
               else if (constBools.has(src)) constBools.set(inst.dest, constBools.get(src)!);
               else if (constStrs.has(src)) constStrs.set(inst.dest, constStrs.get(src)!);
               valAliases.set(inst.dest, src);
-              newInsts.push({ ...inst, src });
+              copyPropagations += 1;
+              changed = true;
               break;
             }
             case "BinOp": {
@@ -1166,10 +1168,7 @@ export function optimizeAbuyaSsa(ssa: AbuyaSsaModule): AbuyaSsaModule {
           case "UnaryOp":
             exprSig = `UnaryOp:${inst.unaryOp}:${resolveVal(inst.src)}`;
             break;
-          case "Copy":
-          case "Move":
-            exprSig = `Copy:${resolveVal(inst.src)}`;
-            break;
+
           case "ExtractAdt":
             exprSig = `ExtractAdt:${resolveVal(inst.src)}:${inst.index}`;
             break;
@@ -1200,7 +1199,6 @@ export function optimizeAbuyaSsa(ssa: AbuyaSsaModule): AbuyaSsaModule {
     foldedConstants += gvnRedundancies;
 
     // Phase 5: Copy Propagation for eliminating redundant register-to-register moves
-    let copyPropagations = 0;
     for (const b of blocks) {
       const keptInsts: AbuyaSsaInstruction[] = [];
       for (const inst of b.instructions) {

@@ -40,7 +40,20 @@ export type Keyword =
   | "If"
   | "And"
   | "Or"
-  | "Not";
+  | "Not"
+  | "Print"
+  | "Break"
+  | "Continue"
+  | "Try"
+  | "Catch"
+  | "Throw"
+  | "Finally"
+  | "Match"
+  | "Case"
+  | "Class"
+  | "Interface"
+  | "Async"
+  | "Await";
 
 export interface MorphologicalToken {
   canonicalKeyword: Keyword | "Identifier" | "Literal" | "Operator" | "Punctuation" | "Eof";
@@ -83,39 +96,137 @@ export interface LexError {
   span: SourceSpan;
 }
 
+export const FORBIDDEN_ENGLISH_KEYWORDS: Record<string, string> = {
+  function: "tich",
+  def: "tich",
+  fn: "tich",
+  func: "tich",
+  let: "ket",
+  var: "ket",
+  const: "chik",
+  if: "ka (kata nyiso)",
+  else: "to",
+  elif: "ka_kendo",
+  while: "kinde",
+  for: "kuom",
+  in: "e",
+  repeat: "kendo",
+  times: "sa",
+  loop: "kendo",
+  return: "dok (kata dwoko)",
+  yield: "chiw (kata miyo)",
+  print: "nyis",
+  println: "nyis",
+  echo: "nyis",
+  break: "wuok",
+  continue: "dhi_nyime",
+  true: "adier (kata adiera)",
+  false: "miriambo",
+  null: "onge",
+  nil: "onge",
+  none: "onge",
+  undefined: "onge",
+  and: "kod",
+  or: "kata",
+  not: "ok",
+  import: "kel",
+  export: "chiw_oko",
+  type: "kido",
+  class: "kido_gik",
+  struct: "kido_kit",
+  interface: "chik_tich",
+  trait: "kido_chwech",
+  impl: "kido_tim",
+  enum: "kido_nyisi",
+  match: "pimo",
+  switch: "pimo",
+  case: "kaka_ni",
+  default: "moromore",
+  try: "tem",
+  catch: "kawo",
+  throw: "chiw",
+  finally: "gikone",
+  async: "tich_machiegni",
+  await: "rit_nyaka",
+};
+
 const KEYWORD_MAP: Record<string, Keyword> = {
+  // Binding & Declaration
+  ket: "Chwech",
   chwech: "Chwech",
   "chwêch": "Chwech",
   "chwɛch": "Chwech",
+  chik: "Chwech",
+
+  // Output / Print
+  nyis: "Print",
   nyiso: "Nyiso",
   "nyîso": "Nyiso",
   "nyïso": "Nyiso",
+
+  // Conditional Branching
+  ka: "Nyiso",
+  to: "Else",
+
+  // Functions & Return
+  tich: "Function",
+  dok: "Dwoko",
   dwoko: "Dwoko",
   "dwôko": "Dwoko",
   "dwɔkɔ": "Dwoko",
+
+  // Coroutines, Actors & Generators
   miyo: "Miyo",
   "mîyo": "Miyo",
   "mïyo": "Miyo",
+  chiw: "Throw",
+  chiw_achiel: "Yield",
+
+  // Result ADT Constructors
   Yie: "Yie",
+  yie: "Yie",
   Ketho: "Ketho",
+  ketho: "Ketho",
+
+  // Boolean Literals
   adiera: "Adiera",
+  adier: "Adiera",
   miriambo: "Miriambo",
-  import: "Import",
+
+  // Types & Modules
+  kido: "Type",
+  kel: "Import",
   as: "As",
-  function: "Function",
-  type: "Type",
-  else: "Else",
-  to: "Else",
-  while: "While",
-  for: "For",
-  in: "In",
-  repeat: "Repeat",
-  times: "Times",
-  yield: "Yield",
-  if: "If",
-  and: "And",
-  or: "Or",
-  not: "Not",
+  kaka: "As",
+
+  // Loops & Iteration
+  kinde: "While",
+  kuom: "For",
+  e: "In",
+  kendo: "Repeat",
+  sa: "Times",
+  wuok: "Break",
+  dhi_nyime: "Continue",
+
+  // Word Logical Operators
+  kod: "And",
+  kata: "Or",
+  ok: "Not",
+
+  // Error Handling
+  tem: "Try",
+  kawo: "Catch",
+  gikone: "Finally",
+
+  // Pattern Matching & Objects
+  pimo: "Match",
+  kaka_ni: "Case",
+  kido_gik: "Class",
+  chik_tich: "Interface",
+
+  // Concurrency
+  tich_machiegni: "Async",
+  rit_nyaka: "Await",
 };
 
 const VALID_EFFECTS = new Set<EffectKind>(["pure", "mut", "io", "net", "sys", "clock", "unsafe"]);
@@ -393,10 +504,27 @@ export function tokenizeAbuya(
       if (!closed) {
         errors.push({ code: "E_LEX_EFFECT", message: "unterminated effect annotation '!{...}'", span: sp });
       }
+      const EFFECT_ALIAS_MAP: Record<string, EffectKind> = {
+        pure: "pure",
+        ler: "pure",
+        mut: "mut",
+        lok: "mut",
+        io: "io",
+        nyis: "io",
+        net: "net",
+        mbui: "net",
+        sys: "sys",
+        piny: "sys",
+        clock: "clock",
+        sawa: "clock",
+        unsafe: "unsafe",
+        keth: "unsafe",
+      };
       const effects: EffectKind[] = [];
       for (const part of body.split(",").map((s) => s.trim()).filter(Boolean)) {
-        if (VALID_EFFECTS.has(part as EffectKind)) {
-          effects.push(part as EffectKind);
+        const canonicalEffect = EFFECT_ALIAS_MAP[part];
+        if (canonicalEffect) {
+          effects.push(canonicalEffect);
         } else {
           errors.push({ code: "E_UNKNOWN_EFFECT", message: `unknown effect '${part}'`, span: sp });
         }
@@ -456,6 +584,34 @@ export function tokenizeAbuya(
       const sp = makeSpan(start16, i, line, startCol);
       const atrClass = detectAtrClass(nfc);
       const toneMetadata = detectToneMetadata(nfc);
+
+      if (nfc === "moloyo") {
+        tokens.push({
+          kind: "OP",
+          value: ">",
+          morph: {
+            canonicalKeyword: "Operator",
+            atrClass,
+            toneMetadata,
+            ownershipMarker: null,
+            effectMarker: null,
+            lexeme: fullRaw,
+            normalizedLexeme: nfc,
+            sourceSpan: sp,
+          },
+        });
+        continue;
+      }
+
+      if (FORBIDDEN_ENGLISH_KEYWORDS[nfc]) {
+        errors.push({
+          code: "E_PURE_DHOLUO",
+          message: `English vocabulary '${fullRaw}' is strictly forbidden in Abuya. Use the authentic Dholuo vocabulary '${FORBIDDEN_ENGLISH_KEYWORDS[nfc]}' instead.`,
+          span: sp,
+        });
+        continue;
+      }
+
       const kw = nfc === "ma adiera" ? "MaAdiera" : KEYWORD_MAP[nfc];
       const regRec = registry.lookupBySurface(nfc);
 

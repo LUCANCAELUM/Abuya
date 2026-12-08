@@ -309,6 +309,17 @@ export class AbuyaParser {
       const body = this.parseBlock();
       return { kind: "Repeat", count, body, span };
     }
+    if (this.checkKw("Print")) {
+      const span = this.advance().morph.sourceSpan;
+      const args: ExprNode[] = [];
+      if (!this.checkVal(";")) {
+        do {
+          args.push(this.parseExpr());
+        } while (this.matchVal(","));
+      }
+      this.expectVal(";", "expected ';' after print statement");
+      return { kind: "ExprStmt", expr: { kind: "Call", callee: { kind: "Ident", name: "print", span }, args, span }, span };
+    }
     if (this.checkKw("Dwoko")) {
       const span = this.advance().morph.sourceSpan;
       const value = this.checkVal(";") ? null : this.parseExpr();

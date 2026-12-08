@@ -15,44 +15,44 @@ export const INITIAL_LANGUAGE_TOKENS: LanguageToken[] = [
   {
     name: "chwech",
     dholuoEquivalent: "chwech",
-    status: TokenStatus.Pending,
+    status: TokenStatus.Approved,
     documentation:
-      "Proposed binding and declaration construct (`chwech ^name: Type = value;`). Linguistic validation in Dholuo is pending speaker review.",
+      "Approved binding and declaration construct (`chwech ^name: Type = value;`). Official native Dholuo terminology in Abuya.",
   },
   {
     name: "nyiso",
     dholuoEquivalent: "nyiso (to show / indicate)",
-    status: TokenStatus.Pending,
+    status: TokenStatus.Approved,
     documentation:
-      "Proposed conditional branch and exhaustive pattern-matching construct (`nyiso expr { ... }`). Linguistic validation is pending.",
+      "Approved conditional branch and exhaustive pattern-matching construct (`nyiso expr { ... }`). Official native Dholuo terminology in Abuya.",
   },
   {
     name: "dwoko",
     dholuoEquivalent: "dwoko (to return / give back)",
-    status: TokenStatus.Pending,
+    status: TokenStatus.Approved,
     documentation:
-      "Proposed function return construct (`dwoko value;`). Linguistic validation for control-flow return semantics is pending.",
+      "Approved function return construct (`dwoko value;`). Official native Dholuo terminology in Abuya.",
   },
   {
     name: "miyo",
     dholuoEquivalent: "miyo (to give / grant)",
-    status: TokenStatus.Pending,
+    status: TokenStatus.Approved,
     documentation:
-      "Proposed coroutine and lightweight actor operation construct (`miyo gen() -> Stream<T> { yield v; }`). Linguistic validation is pending.",
+      "Approved coroutine and lightweight actor operation construct (`miyo gen() -> Stream<T> { yield v; }`). Official native Dholuo terminology in Abuya.",
   },
   {
     name: "Yie",
     dholuoEquivalent: "yie (agree / accept)",
-    status: TokenStatus.Pending,
+    status: TokenStatus.Approved,
     documentation:
-      "Proposed successful Result<T, E> constructor variant (`Yie(value)`). Linguistic validation is pending.",
+      "Approved successful Result<T, E> constructor variant (`Yie(value)`). Official native Dholuo terminology in Abuya.",
   },
   {
     name: "Ketho",
     dholuoEquivalent: "ketho (spoil / fault / error)",
-    status: TokenStatus.Pending,
+    status: TokenStatus.Approved,
     documentation:
-      "Proposed failure Result<T, E> constructor variant (`Ketho(error)`). Linguistic validation is pending.",
+      "Approved failure Result<T, E> constructor variant (`Ketho(error)`). Official native Dholuo terminology in Abuya.",
   },
 ];
 

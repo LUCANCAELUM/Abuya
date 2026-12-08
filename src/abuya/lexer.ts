@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { AbuyaError } from "./errors.js";
+import { FORBIDDEN_ENGLISH_KEYWORDS } from "./lang/lexer.js";
 
 export const VOCAB_PATH = path.resolve(process.cwd(), "terminology", "vocabulary.json");
 export const I64_MAX = (1n << 63n) - 1n;
@@ -202,6 +203,16 @@ export function tokenize(src: string, vocab?: Map<string, string>): Tok[] {
         toks.push({ type: "STR", value: unescapeStr(text.slice(1, -1), ln, col), line: ln, col });
       } else if (groups.id !== undefined) {
         const text = groups.id;
+        const forbiddenDholuo = FORBIDDEN_ENGLISH_KEYWORDS[text.toLowerCase()];
+        if (forbiddenDholuo) {
+          throw new AbuyaError(
+            "lexical",
+            `English vocabulary '${text}' is strictly forbidden in Abuya. Use authentic Dholuo vocabulary '${forbiddenDholuo}' instead.`,
+            ln,
+            col,
+            `Replace '${text}' with Dholuo '${forbiddenDholuo}'.`,
+          );
+        }
         const concept = v.get(text);
         if (concept === "gt") {
           toks.push({ type: "OP", value: ">", line: ln, col, surface: text });

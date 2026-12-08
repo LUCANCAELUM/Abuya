@@ -1,6 +1,7 @@
 import type { ExprNode, ModuleItem, PatternNode, ProgramAst, StmtNode, TypeExpr } from "./ast.js";
 import type { OwnershipMarker, SourceSpan } from "./lexer.js";
 import type { EffectKind } from "./spec.js";
+import { FfiRegistry } from "./stdlib_ffi.js";
 
 export type AbuyaType =
   | { kind: "Prim"; name: string }
@@ -64,17 +65,27 @@ export function isCopyType(t: AbuyaType): boolean {
 
 export function resolveTypeExpr(te: TypeExpr): AbuyaType {
   const args = te.genericArgs.map(resolveTypeExpr);
+  let name = te.name;
+  if (name === "namba_lilo") name = "I64";
+  else if (name === "ratong") name = "F64";
+  else if (name === "wach") name = "String";
+  else if (name === "adier_miriambo") name = "Bool";
+  else if (name === "onge") name = "Unit";
+  else if (name === "jolist") name = "List";
+  else if (name === "mep") name = "Map";
+  else if (name === "kanyakla") name = "Set";
+
   if (
     ["I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "F32", "F64", "Bool", "Char", "String", "Unit", "Never"].includes(
-      te.name,
+      name,
     )
   ) {
-    return { kind: "Prim", name: te.name };
+    return { kind: "Prim", name };
   }
-  if (["Array", "Slice", "List", "Map", "Set", "Tuple", "Option", "Result", "Stream", "Actor"].includes(te.name)) {
-    return { kind: "Compound", name: te.name, args };
+  if (["Array", "Slice", "List", "Map", "Set", "Tuple", "Option", "Result", "Stream", "Actor"].includes(name)) {
+    return { kind: "Compound", name, args };
   }
-  return { kind: "Adt", name: te.name, args };
+  return { kind: "Adt", name, args };
 }
 
 function typesCompatible(expected: AbuyaType, actual: AbuyaType): boolean {
@@ -175,12 +186,25 @@ export class AbuyaSemanticAnalyzer {
       });
     };
     seed("print", [{ kind: "Unknown" }], { kind: "Prim", name: "Unit" }, ["io"]);
+    seed("println", [{ kind: "Unknown" }], { kind: "Prim", name: "Unit" }, ["io"]);
+    seed("nyis", [{ kind: "Unknown" }], { kind: "Prim", name: "Unit" }, ["io"]);
     seed("len", [{ kind: "Unknown" }], { kind: "Prim", name: "I64" }, ["pure"]);
     seed("abs", [{ kind: "Prim", name: "I64" }], { kind: "Prim", name: "I64" }, ["pure"]);
     seed("sqrt", [{ kind: "Prim", name: "F64" }], { kind: "Prim", name: "F64" }, ["pure"]);
     seed("range", [{ kind: "Prim", name: "I64" }], { kind: "Compound", name: "List", args: [{ kind: "Prim", name: "I64" }] }, ["pure"]);
     seed("Some", [{ kind: "Unknown" }], { kind: "Compound", name: "Option", args: [{ kind: "Unknown" }] }, ["pure"]);
     seed("None", [], { kind: "Compound", name: "Option", args: [{ kind: "Unknown" }] }, ["pure"]);
+
+    // Automatically seed all functions from FfiRegistry
+    const ffiRegistry = new FfiRegistry(true);
+    for (const spec of ffiRegistry.list()) {
+      if (!builtins.has(spec.name)) {
+        const arityNum = typeof spec.arity === "number" ? spec.arity : 1;
+        const params: AbuyaType[] = Array(arityNum).fill({ kind: "Unknown" });
+        seed(spec.name, params, { kind: "Unknown" }, spec.effects);
+      }
+    }
+
     if (extraBuiltins) {
       for (const [k, v] of Object.entries(extraBuiltins)) {
         seed(k, v.params, v.ret, v.effects);
