@@ -14,9 +14,26 @@ type InspectorTab = "tokens" | "ast" | "ir";
 type IrView = "ssa" | "mir" | "bytecode" | "wat" | "llvm" | "svg";
 
 function extractSpan(node: unknown): SourceSpan | null {
-  if (node && typeof node === "object" && "span" in node) {
-    const sp = (node as { span?: SourceSpan }).span;
-    if (sp && typeof sp.line === "number" && typeof sp.col === "number") return sp;
+  if (node && typeof node === "object") {
+    if ("span" in node) {
+      const sp = (node as { span?: SourceSpan }).span;
+      if (sp && typeof sp.line === "number" && typeof sp.col === "number") return sp;
+    }
+    if ("line" in node && "col" in node) {
+      const n = node as { line?: unknown; col?: unknown };
+      if (typeof n.line === "number" && typeof n.col === "number") {
+        return {
+          byteStart: 0,
+          byteEnd: 0,
+          scalarStart: 0,
+          scalarEnd: 1,
+          graphemeStart: 0,
+          graphemeEnd: 0,
+          line: n.line,
+          col: n.col,
+        };
+      }
+    }
   }
   return null;
 }
@@ -221,7 +238,7 @@ export const PipelineInspector: React.FC<PipelineInspectorProps> = ({
       <div className="flex-1 overflow-auto min-h-0">
         {!result ? (
           <div className="p-4 text-xs text-[var(--text-muted)]">
-            Open an <code>.aby</code> file to inspect its live Token Stream, AST, SSA, AbuyaMIR, .abyc, WAT, and LLVM IR.
+            Open an <code>.aby</code> or <code>.abu</code> file to inspect its live Token Stream, AST, SSA, AbuyaMIR, .abyc, WAT, and LLVM IR.
           </div>
         ) : tab === "tokens" ? (
           <div className="divide-y" style={{ borderColor: "var(--border-hairline)" }}>

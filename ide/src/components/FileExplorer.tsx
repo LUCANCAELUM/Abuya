@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ChevronRight,
   ChevronDown,
@@ -23,6 +23,7 @@ interface FileExplorerProps {
   onRenameEntry: (oldPath: string, newName: string) => Promise<void>;
   onDeleteEntry: (path: string) => Promise<void>;
   onRefresh: () => void;
+  revealFolderRequest?: { path: string; seq: number } | null;
 }
 
 function filterTree(nodes: FileTreeNode[], query: string): FileTreeNode[] {
@@ -62,6 +63,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   onRenameEntry,
   onDeleteEntry,
   onRefresh,
+  revealFolderRequest,
 }) => {
   const [filter, setFilter] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(["examples", "src", "src/abuya", "src/abuya/lang", "docs"]));
@@ -69,6 +71,22 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const [createValue, setCreateValue] = useState("");
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+
+  useEffect(() => {
+    if (!revealFolderRequest) return;
+    const folder = revealFolderRequest.path.replace(/^[/\\]+/, "");
+    if (!folder) return;
+    const parts = folder.split("/").filter(Boolean);
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      let acc = "";
+      for (const p of parts) {
+        acc = acc ? `${acc}/${p}` : p;
+        next.add(acc);
+      }
+      return next;
+    });
+  }, [revealFolderRequest]);
 
   const visibleTree = useMemo(() => filterTree(tree, filter), [tree, filter]);
 

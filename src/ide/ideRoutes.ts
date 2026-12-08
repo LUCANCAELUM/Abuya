@@ -25,6 +25,13 @@ import type { EffectKind } from "../abuya/lang/spec.js";
 import { formatSsaText, lowerAstToSsa, optimizeAbuyaSsa } from "../abuya/lang/ssa.js";
 import { renderSsaGraphDot, renderSsaGraphSvg } from "../abuya/lang/visualizer.js";
 import { RegisterVm } from "../abuya/lang/vm.js";
+import { AbuyaError } from "../abuya/errors.js";
+import { formatSource } from "../abuya/formatter.js";
+import { tokenize as tokenizeAbu } from "../abuya/lexer.js";
+import { parse as parseAbu } from "../abuya/parser.js";
+import { Analyzer as AbuAnalyzer } from "../abuya/semantic.js";
+import { compileToLLVM as compileAbuToLLVM, compileToSSA as compileAbuToSSA, compileToWasm as compileAbuToWasm } from "../abuya/compiler.js";
+import { compileToBytecode as compileAbuToBytecode, disassemble as disassembleAbu, runBytecode as runAbuBytecode } from "../abuya/vm.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -627,7 +634,7 @@ export function createIdeRouter(rootDir: string): Router {
     res.json({ added: [], modified: [], deleted: [] });
   });
 
-  router.post("/inspect", (req, res) => {
+  router.post("/inspect", async (req, res) => {
     const { code, filePath, target, capabilities, execute } = req.body ?? {};
     if (typeof code !== "string") {
       res.status(400).json({ error: "Missing code string" });
@@ -639,7 +646,172 @@ export function createIdeRouter(rootDir: string): Router {
       : ["pure", "mut", "io"];
     const startMs = performance.now();
 
-    const { tokens, errors: lexErrors } = tokenizeAbuya(code);
+    // Handle .abu Dholuo scripting pipeline cleanly as well
+    if (fileLabel.endsWith(".abu")) {
+      const diagnostics: Array<{
+        file: string;
+        line: number;
+        col: number;
+        code: string;
+        severity: "error" | "warning";
+        message: string;
+        hint?: string;
+      }> = [];
+      let tokensOut: unknown[] = [];
+      let astOut: unknown = { items: [] };
+      let ssaText = "";
+      let disassembly = "";
+      let wasmWat = "";
+      let llvmIr = "";
+      let executionResult: Record<string, unknown> | undefined;
+      const codeLenses: FunctionLensMetric[] = [];
+      let ok = false;
+
+      try {
+        const rawToks = tokenizeAbu(code);
+        tokensOut = rawToks
+          .filter((t) => t.type !== "EOF" && t.type !== "NL")
+          .map((t) => ({
+            kind: t.type,
+            value: String(t.value ?? ""),
+            morph: {
+              canonicalKeyword: t.type === "KW" ? String(t.value ?? "KW") : t.type,
+              atrClass: null,
+              toneMetadata: null,
+              ownershipMarker: null,
+              effectMarker: null,
+              lexeme: t.surface ?? String(t.value ?? t.type),
+              normalizedLexeme: String(t.value ?? ""),
+              sourceSpan: {
+                byteStart: 0,
+                byteEnd: 0,
+                scalarStart: 0,
+                scalarEnd: 0,
+                graphemeStart: 0,
+                graphemeEnd: 0,
+                line: t.line,
+                col: t.col,
+              },
+            },
+          }));
+        const prog = parseAbu(rawToks);
+        astOut = { items: prog.body };
+        const an = new AbuAnalyzer();
+        an.analyze(prog);
+        for (const w of an.warnings) {
+          diagnostics.push({
+            file: fileLabel,
+            line: w.line,
+            col: w.col,
+            code: w.kind,
+            severity: "warning",
+            message: w.message,
+            hint: w.hint,
+          });
+        }
+        for (const e of an.errors) {
+          diagnostics.push({
+            file: fileLabel,
+            line: e.line,
+            col: e.col,
+            code: e.kind,
+            severity: "error",
+            message: e.message,
+            hint: e.hint,
+          });
+        }
+        if (an.errors.length === 0) {
+          ok = true;
+          const ssaOut = compileAbuToSSA(prog);
+          ssaText = ssaOut.text;
+          const chunk = compileAbuToBytecode(prog, fileLabel);
+          disassembly = disassembleAbu(chunk);
+          wasmWat = compileAbuToWasm(prog).text;
+          llvmIr = compileAbuToLLVM(prog).ir;
+
+          const totalMs = Number((performance.now() - startMs).toFixed(2));
+          const fnDefs = prog.body.filter((s) => s.kind === "FuncDef");
+          for (const fn of fnDefs) {
+            if (fn.kind !== "FuncDef") continue;
+            codeLenses.push({
+              name: fn.name,
+              line: fn.line,
+              col: fn.col,
+              isCoroutine: false,
+              effects: fn.effectAnnotation?.effects ?? ["pure"],
+              astNodes: 1 + fn.body.length,
+              mirInstrs: fn.body.length,
+              bytecodeOps: chunk.code.length,
+              registers: 0,
+              dropCount: 0,
+              borrowCount: 0,
+              compileTimeMs: Number((totalMs / Math.max(1, fnDefs.length)).toFixed(2)),
+              memoryHint: ".abu VM bytecode",
+            });
+          }
+          if (execute === true) {
+            const vmRes = await runAbuBytecode(code, {
+              timeoutSec: 3.0,
+              baseDir: rootDir,
+              filename: fileLabel,
+              permissions: [],
+            });
+            executionResult = {
+              ok: vmRes.code === 0,
+              stdout: vmRes.stdout ? vmRes.stdout.trimEnd().split("\n") : [],
+              steps: chunk.code.length,
+              error: vmRes.error || (vmRes.code !== 0 ? vmRes.stderr.trim() : undefined),
+              returnValue: vmRes.code === 0 ? "0" : "err",
+              abycBytes: chunk.code.length * 4,
+            };
+          }
+        }
+      } catch (err) {
+        if (err instanceof AbuyaError) {
+          diagnostics.push({
+            file: fileLabel,
+            line: err.line,
+            col: err.col,
+            code: err.kind,
+            severity: "error",
+            message: err.message,
+            hint: err.hint,
+          });
+        } else {
+          diagnostics.push({
+            file: fileLabel,
+            line: 1,
+            col: 1,
+            code: "AbuyaError",
+            severity: "error",
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+
+      const elapsedMs = Number((performance.now() - startMs).toFixed(2));
+      res.json(
+        toJsonSafe({
+          ok,
+          elapsedMs,
+          tokens: tokensOut,
+          ast: astOut,
+          diagnostics,
+          ssaText,
+          ssaSvg: "",
+          ssaDot: "",
+          mirText: ssaText,
+          optimizationStats: {},
+          disassembly,
+          wasmWat,
+          llvmIr,
+          codeLenses,
+          execution: executionResult,
+        }),
+      );
+      return;
+    }
+
     const diagnostics: Array<{
       file: string;
       line: number;
@@ -650,30 +822,8 @@ export function createIdeRouter(rootDir: string): Router {
       hint?: string;
     }> = [];
 
-    for (const le of lexErrors) {
-      diagnostics.push({
-        file: fileLabel,
-        line: le.span.line,
-        col: le.span.col,
-        code: le.code,
-        severity: "error",
-        message: le.message,
-      });
-    }
-
-    const parser = new AbuyaParser(tokens);
-    const { program, errors: parseErrors } = parser.parseProgram();
-    for (const pe of parseErrors) {
-      diagnostics.push({
-        file: fileLabel,
-        line: pe.span.line,
-        col: pe.span.col,
-        code: pe.code,
-        severity: "error",
-        message: pe.message,
-      });
-    }
-
+    let tokensOut: unknown[] = [];
+    let astOut: unknown = { items: [] };
     let semaOk = false;
     let ssaText = "";
     let ssaSvg = "";
@@ -686,99 +836,138 @@ export function createIdeRouter(rootDir: string): Router {
     let executionResult: Record<string, unknown> | undefined;
     const codeLenses: FunctionLensMetric[] = [];
 
-    if (lexErrors.length === 0 && parseErrors.length === 0) {
-      const analyzer = new AbuyaSemanticAnalyzer(undefined, caps);
-      const sema = analyzer.analyze(program);
-      semaOk = sema.ok;
-      for (const sd of sema.diagnostics) {
+    try {
+      const { tokens, errors: lexErrors } = tokenizeAbuya(code);
+      tokensOut = tokens.filter((t) => t.kind !== "EOF");
+
+      for (const le of lexErrors) {
         diagnostics.push({
           file: fileLabel,
-          line: sd.span.line,
-          col: sd.span.col,
-          code: sd.code,
-          severity: sd.level,
-          message: sd.message,
-          hint: sd.hint,
+          line: le.span.line,
+          col: le.span.col,
+          code: le.code,
+          severity: "error",
+          message: le.message,
         });
       }
 
-      if (sema.ok) {
-        const ssa = optimizeAbuyaSsa(lowerAstToSsa(program));
-        ssaText = formatSsaText(ssa);
-        const primaryFn = ssa.functions.find((f) => f.name !== "__main__") ?? ssa.functions[0];
-        if (primaryFn) ssaSvg = renderSsaGraphSvg(primaryFn);
-        ssaDot = renderSsaGraphDot(ssa);
+      const parser = new AbuyaParser(tokens);
+      const { program, errors: parseErrors } = parser.parseProgram();
+      astOut = program;
+      for (const pe of parseErrors) {
+        diagnostics.push({
+          file: fileLabel,
+          line: pe.span.line,
+          col: pe.span.col,
+          code: pe.code,
+          severity: "error",
+          message: pe.message,
+        });
+      }
 
-        const mir = optimizeMir(lowerAstToMir(program));
-        mirText = formatMirText(mir);
-        optimizationStats = { ...mir.optimizationStats, ssa: ssa.stats };
-
-        const bytecode = compileMirToBytecode(mir);
-        const abycBytes = serializeAbyc(bytecode);
-        disassembly = disassembleBytecode(bytecode);
-
-        if (target === "wasm" || target === "all" || !target) {
-          wasmWat = emitWasmFromMir(mir).wat;
-        }
-        if (target === "llvm" || target === "all" || !target) {
-          llvmIr = emitLlvmFromMir(mir).ir;
-        }
-
-        const totalMs = Number((performance.now() - startMs).toFixed(2));
-        const mirByName = new Map<string, MirFunction>(mir.functions.map((f) => [f.name, f]));
-        const bcByName = new Map<string, BytecodeFunction>(bytecode.functions.map((f) => [f.name, f]));
-
-        const fnDecls = program.items.filter((it): it is FuncDeclNode => it.kind === "FuncDecl");
-        for (const fn of fnDecls) {
-          const astNodes = 1 + countStmtNodes(fn.body);
-          const mirFn = mirByName.get(fn.name);
-          const bcFn = bcByName.get(fn.name);
-          const mirInstrs = mirFn ? mirFn.blocks.reduce((a, b) => a + b.instructions.length, 0) : 0;
-          const dropCount = mirFn
-            ? mirFn.blocks.reduce((a, b) => a + b.instructions.filter((i) => i.op === "Drop").length, 0)
-            : 0;
-          const borrowCount = mirFn
-            ? mirFn.blocks.reduce((a, b) => a + b.instructions.filter((i) => i.op === "Borrow").length, 0)
-            : 0;
-          const bytecodeOps = bcFn ? bcFn.code.length : 0;
-          const registers = bcFn ? bcFn.registerCount : 0;
-
-          let memoryHint = `Stack regs:${registers}`;
-          if (fn.isCoroutine) memoryHint = `Stream region · ${registers} regs`;
-          else if (dropCount > 0) memoryHint = `${dropCount} deterministic Drop(s) · zero GC`;
-          else if (borrowCount > 0) memoryHint = `Zero-copy borrow (${borrowCount})`;
-          else if (fn.effects.includes("pure")) memoryHint = `Pure stack frame · ${registers} regs`;
-
-          codeLenses.push({
-            name: fn.name,
-            line: fn.span.line,
-            col: fn.span.col,
-            isCoroutine: fn.isCoroutine,
-            effects: fn.effects,
-            astNodes,
-            mirInstrs,
-            bytecodeOps,
-            registers,
-            dropCount,
-            borrowCount,
-            compileTimeMs: Number((totalMs / Math.max(1, fnDecls.length)).toFixed(2)),
-            memoryHint,
+      if (lexErrors.length === 0 && parseErrors.length === 0) {
+        const analyzer = new AbuyaSemanticAnalyzer(undefined, caps);
+        const sema = analyzer.analyze(program);
+        semaOk = sema.ok;
+        for (const sd of sema.diagnostics) {
+          diagnostics.push({
+            file: fileLabel,
+            line: sd.span.line,
+            col: sd.span.col,
+            code: sd.code,
+            severity: sd.level,
+            message: sd.message,
+            hint: sd.hint,
           });
         }
 
-        if (execute === true) {
-          const vm = new RegisterVm(bytecode, { capabilities: caps });
-          const vmRes = vm.run({ capabilities: caps, maxSteps: 50_000 });
-          executionResult = {
-            ok: vmRes.ok,
-            stdout: vmRes.stdout,
-            steps: vmRes.stepsExecuted,
-            error: vmRes.error,
-            returnValue: formatRuntimeValue(vmRes.returnValue),
-            abycBytes: abycBytes.length,
-          };
+        if (sema.ok) {
+          const ssa = optimizeAbuyaSsa(lowerAstToSsa(program));
+          ssaText = formatSsaText(ssa);
+          const primaryFn = ssa.functions.find((f) => f.name !== "__main__") ?? ssa.functions[0];
+          if (primaryFn) ssaSvg = renderSsaGraphSvg(primaryFn);
+          ssaDot = renderSsaGraphDot(ssa);
+
+          const mir = optimizeMir(lowerAstToMir(program));
+          mirText = formatMirText(mir);
+          optimizationStats = { ...mir.optimizationStats, ssa: ssa.stats };
+
+          const bytecode = compileMirToBytecode(mir);
+          const abycBytes = serializeAbyc(bytecode);
+          disassembly = disassembleBytecode(bytecode);
+
+          if (target === "wasm" || target === "all" || !target) {
+            wasmWat = emitWasmFromMir(mir).wat;
+          }
+          if (target === "llvm" || target === "all" || !target) {
+            llvmIr = emitLlvmFromMir(mir).ir;
+          }
+
+          const totalMs = Number((performance.now() - startMs).toFixed(2));
+          const mirByName = new Map<string, MirFunction>(mir.functions.map((f) => [f.name, f]));
+          const bcByName = new Map<string, BytecodeFunction>(bytecode.functions.map((f) => [f.name, f]));
+
+          const fnDecls = program.items.filter((it): it is FuncDeclNode => it.kind === "FuncDecl");
+          for (const fn of fnDecls) {
+            const astNodes = 1 + countStmtNodes(fn.body);
+            const mirFn = mirByName.get(fn.name);
+            const bcFn = bcByName.get(fn.name);
+            const mirInstrs = mirFn ? mirFn.blocks.reduce((a, b) => a + b.instructions.length, 0) : 0;
+            const dropCount = mirFn
+              ? mirFn.blocks.reduce((a, b) => a + b.instructions.filter((i) => i.op === "Drop").length, 0)
+              : 0;
+            const borrowCount = mirFn
+              ? mirFn.blocks.reduce((a, b) => a + b.instructions.filter((i) => i.op === "Borrow").length, 0)
+              : 0;
+            const bytecodeOps = bcFn ? bcFn.code.length : 0;
+            const registers = bcFn ? bcFn.registerCount : 0;
+
+            let memoryHint = `Stack regs:${registers}`;
+            if (fn.isCoroutine) memoryHint = `Stream region · ${registers} regs`;
+            else if (dropCount > 0) memoryHint = `${dropCount} deterministic Drop(s) · zero GC`;
+            else if (borrowCount > 0) memoryHint = `Zero-copy borrow (${borrowCount})`;
+            else if (fn.effects.includes("pure")) memoryHint = `Pure stack frame · ${registers} regs`;
+
+            codeLenses.push({
+              name: fn.name,
+              line: fn.span.line,
+              col: fn.span.col,
+              isCoroutine: fn.isCoroutine,
+              effects: fn.effects,
+              astNodes,
+              mirInstrs,
+              bytecodeOps,
+              registers,
+              dropCount,
+              borrowCount,
+              compileTimeMs: Number((totalMs / Math.max(1, fnDecls.length)).toFixed(2)),
+              memoryHint,
+            });
+          }
+
+          if (execute === true) {
+            const vm = new RegisterVm(bytecode, { capabilities: caps });
+            const vmRes = vm.run({ capabilities: caps, maxSteps: 50_000 });
+            executionResult = {
+              ok: vmRes.ok,
+              stdout: vmRes.stdout,
+              steps: vmRes.stepsExecuted,
+              error: vmRes.error,
+              returnValue: formatRuntimeValue(vmRes.returnValue),
+              abycBytes: abycBytes.length,
+            };
+          }
         }
       }
+    } catch (err) {
+      diagnostics.push({
+        file: fileLabel,
+        line: 1,
+        col: 1,
+        code: "E_INTERNAL",
+        severity: "error",
+        message: err instanceof Error ? err.message : String(err),
+      });
     }
 
     const elapsedMs = Number((performance.now() - startMs).toFixed(2));
@@ -786,8 +975,8 @@ export function createIdeRouter(rootDir: string): Router {
       toJsonSafe({
         ok: diagnostics.filter((d) => d.severity === "error").length === 0 && semaOk,
         elapsedMs,
-        tokens: tokens.filter((t) => t.kind !== "EOF"),
-        ast: program,
+        tokens: tokensOut,
+        ast: astOut,
         diagnostics,
         ssaText,
         ssaSvg,
@@ -804,12 +993,19 @@ export function createIdeRouter(rootDir: string): Router {
   });
 
   router.post("/format", (req, res) => {
-    const { code } = req.body ?? {};
+    const { code, filePath } = req.body ?? {};
     if (typeof code !== "string") {
       res.status(400).json({ error: "Missing code" });
       return;
     }
-    res.json({ formatted: formatAbuya(code) });
+    try {
+      const formatted = typeof filePath === "string" && filePath.endsWith(".abu")
+        ? formatSource(code)
+        : formatAbuya(code);
+      res.json({ formatted });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   router.post("/cli", (req, res) => {

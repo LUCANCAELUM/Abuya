@@ -35,6 +35,9 @@ export function loadVocabulary(vocabPath?: string): Map<string, string> {
   const data = readVocabFile(vocabPath);
   const table = new Map<string, string>();
   for (const e of data.entries) {
+    if (e.concept.startsWith("kw_") || e.concept.startsWith("op_")) {
+      continue;
+    }
     for (const rawForm of [e.dholuo_term, ...(e.aliases ?? [])]) {
       const form = rawForm.normalize("NFC");
       const existing = table.get(form);

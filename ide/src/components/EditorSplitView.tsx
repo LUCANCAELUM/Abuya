@@ -1,8 +1,9 @@
 import React, { useState } from "react";
-import { X, Map as MapIcon, ChevronRight, FileCode2, Columns2 } from "lucide-react";
+import { X, Map as MapIcon, FileCode2, Columns2, FlaskConical } from "lucide-react";
 import type { ParsedDiagnostic } from "../language/errorParser";
-import type { EditorGroupState, FunctionLensMetric, GutterDiffHunk, OpenBuffer } from "../types";
+import type { EditorGroupState, FileTreeNode, FunctionLensMetric, GutterDiffHunk, OpenBuffer } from "../types";
 import { AbuyaEditor } from "./AbuyaEditor";
+import { BreadcrumbBar } from "./BreadcrumbBar";
 
 interface EditorSplitViewProps {
   groups: EditorGroupState[];
@@ -27,6 +28,11 @@ interface EditorSplitViewProps {
   jumpTo: { path: string; line: number; col: number; seq: number } | null;
   onInspectFunction: (fnName: string) => void;
   activeSymbol?: string | null;
+  onOpenPlayground?: () => void;
+  tree: FileTreeNode[];
+  rootName: string;
+  onOpenFileInGroup: (groupId: string, relPath: string, line?: number, col?: number) => void;
+  onRevealFolder?: (folderPath: string) => void;
 }
 
 export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
@@ -52,6 +58,11 @@ export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
   jumpTo,
   onInspectFunction,
   activeSymbol,
+  onOpenPlayground,
+  tree,
+  rootName,
+  onOpenFileInGroup,
+  onRevealFolder,
 }) => {
   const [dragState, setDragState] = useState<{ groupId: string; index: number; path: string } | null>(null);
 
@@ -61,7 +72,6 @@ export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
         const activePath = group.activeTab;
         const activeBuf = activePath ? buffers[activePath] : undefined;
         const isGroupActive = group.id === activeGroupId;
-        const breadcrumbs = activePath ? activePath.split("/") : [];
 
         return (
           <div
@@ -93,9 +103,12 @@ export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
                   const buf = buffers[tabPath];
                   const fileName = tabPath.split("/").pop() || tabPath;
                   const isActive = tabPath === activePath;
-                  const hasError = diagnostics.some(
-                    (d) => d.severity === "error" && (d.file === tabPath || tabPath.endsWith(d.file)),
-                  );
+                  const hasError = diagnostics.some((d) => {
+                    if (d.severity !== "error") return false;
+                    const df = d.file.replace(/^\.\//, "");
+                    const tp = tabPath.replace(/^\.\//, "");
+                    return df === tp || df.endsWith(`/${tp}`);
+                  });
 
                   return (
                     <div
@@ -183,39 +196,18 @@ export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
               </div>
             </div>
 
-            {/* Breadcrumbs */}
+            {/* Dynamic Breadcrumb Navigation */}
             {activePath && (
-              <div
-                className="h-[24px] px-3 flex items-center gap-1 border-b text-[11.5px] shrink-0 overflow-x-auto select-none"
-                style={{
-                  backgroundColor: "var(--bg-canvas)",
-                  borderColor: "var(--border-hairline)",
-                  color: "var(--text-muted)",
-                }}
-              >
-                {breadcrumbs.map((seg, i) => (
-                  <React.Fragment key={`${seg}-${i}`}>
-                    {i > 0 && <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />}
-                    <span
-                      className={
-                        i === breadcrumbs.length - 1
-                          ? "text-[var(--text-secondary)] font-medium whitespace-nowrap"
-                          : "whitespace-nowrap"
-                      }
-                    >
-                      {seg}
-                    </span>
-                  </React.Fragment>
-                ))}
-                {isGroupActive && activeSymbol && (
-                  <>
-                    <ChevronRight className="w-3 h-3 shrink-0 opacity-60" />
-                    <span className="font-mono-code text-[var(--accent-primary)] whitespace-nowrap">
-                      {activeSymbol}
-                    </span>
-                  </>
-                )}
-              </div>
+              <BreadcrumbBar
+                rootName={rootName}
+                activePath={activePath}
+                tree={tree}
+                isGroupActive={isGroupActive}
+                activeSymbol={activeSymbol}
+                codeLenses={codeLensesByPath[activePath] ?? []}
+                onOpenFile={(relPath, line, col) => onOpenFileInGroup(group.id, relPath, line, col)}
+                onRevealFolder={onRevealFolder}
+              />
             )}
 
             {/* Editor Surface */}
@@ -242,9 +234,23 @@ export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
                   onInspectFunction={onInspectFunction}
                 />
               ) : (
-                <div className="h-full flex flex-col items-center justify-center gap-2 text-[var(--text-muted)]">
+                <div className="h-full flex flex-col items-center justify-center gap-3 text-[var(--text-muted)]">
                   <Columns2 className="w-8 h-8 opacity-30" />
                   <p className="text-xs">Select a file from the Explorer or press Ctrl+P to jump to a file.</p>
+                  {onOpenPlayground && (
+                    <button
+                      type="button"
+                      onClick={onOpenPlayground}
+                      className="px-3 py-1 rounded border text-[11px] font-mono-code flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-surface-2)]"
+                      style={{
+                        borderColor: "var(--border-strong)",
+                        color: "var(--accent-primary)",
+                      }}
+                    >
+                      <FlaskConical className="w-3.5 h-3.5" />
+                      <span>Open Interactive Playground</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

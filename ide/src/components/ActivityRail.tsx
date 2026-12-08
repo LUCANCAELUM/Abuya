@@ -1,7 +1,7 @@
 import React from "react";
-import { Files, Search, GitBranch, Puzzle, Cpu } from "lucide-react";
+import { Files, Search, GitBranch, Puzzle, Cpu, FlaskConical, Settings } from "lucide-react";
 
-export type SidebarTab = "explorer" | "search" | "git" | "plugins" | string;
+export type SidebarTab = "explorer" | "search" | "git" | "plugins" | "settings" | string;
 
 interface ActivityRailProps {
   activeSidebar: SidebarTab | null;
@@ -10,6 +10,8 @@ interface ActivityRailProps {
   gitChangeCount: number;
   inspectorOpen: boolean;
   onToggleInspector: () => void;
+  playgroundOpen: boolean;
+  onTogglePlayground: () => void;
 }
 
 export const ActivityRail: React.FC<ActivityRailProps> = ({
@@ -19,6 +21,8 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
   gitChangeCount,
   inspectorOpen,
   onToggleInspector,
+  playgroundOpen,
+  onTogglePlayground,
 }) => {
   const baseItems: Array<{ id: SidebarTab; label: string; icon: React.ReactNode; badge?: number }> = [
     { id: "explorer", label: "Explorer", icon: <Files className="w-[18px] h-[18px]" /> },
@@ -101,19 +105,55 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
         })}
       </div>
 
-      <button
-        type="button"
-        onClick={onToggleInspector}
-        className="w-[34px] h-[34px] rounded flex items-center justify-center transition-colors cursor-pointer"
-        style={{
-          backgroundColor: inspectorOpen ? "var(--accent-subtle)" : "transparent",
-          color: inspectorOpen ? "var(--accent-primary)" : "var(--text-muted)",
-        }}
-        title="Live Compiler Pipeline Inspector"
-        aria-label="Live Compiler Pipeline Inspector"
-      >
-        <Cpu className="w-[18px] h-[18px]" />
-      </button>
+      <div className="flex flex-col items-center gap-1">
+        <button
+          type="button"
+          onClick={onTogglePlayground}
+          className="w-[34px] h-[34px] rounded flex items-center justify-center transition-colors cursor-pointer"
+          style={{
+            backgroundColor: playgroundOpen ? "var(--accent-subtle)" : "transparent",
+            color: playgroundOpen ? "var(--accent-primary)" : "var(--text-muted)",
+          }}
+          title="Interactive Playground (Ctrl+Shift+Y)"
+          aria-label="Interactive Playground"
+        >
+          <FlaskConical className="w-[18px] h-[18px]" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleInspector}
+          className="w-[34px] h-[34px] rounded flex items-center justify-center transition-colors cursor-pointer"
+          style={{
+            backgroundColor: inspectorOpen ? "var(--accent-subtle)" : "transparent",
+            color: inspectorOpen ? "var(--accent-primary)" : "var(--text-muted)",
+          }}
+          title="Live Compiler Pipeline Inspector"
+          aria-label="Live Compiler Pipeline Inspector"
+        >
+          <Cpu className="w-[18px] h-[18px]" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectSidebar("settings")}
+          className="relative w-[34px] h-[34px] rounded flex items-center justify-center transition-colors cursor-pointer"
+          style={{
+            backgroundColor: activeSidebar === "settings" ? "var(--bg-surface-3)" : "transparent",
+            color: activeSidebar === "settings" ? "var(--accent-primary)" : "var(--text-muted)",
+          }}
+          title="Settings & Keyboard Shortcuts"
+          aria-label="Settings & Keyboard Shortcuts"
+        >
+          {activeSidebar === "settings" && (
+            <span
+              className="absolute left-0 top-1.5 bottom-1.5 w-[2px] rounded-r"
+              style={{ backgroundColor: "var(--accent-primary)" }}
+            />
+          )}
+          <Settings className="w-[18px] h-[18px]" />
+        </button>
+      </div>
     </aside>
   );
 };

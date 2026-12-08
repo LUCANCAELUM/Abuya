@@ -66,6 +66,8 @@ export class SandboxedPluginManager {
   private listeners = new Set<() => void>();
   private openPanelCallback?: (panelId: string) => void;
   private notifyCallback?: (message: string) => void;
+  private loadSeq = 0;
+  private inflightLoad: Promise<void> | null = null;
 
   setCallbacks(opts: { openPanel: (panelId: string) => void; notify: (msg: string) => void }) {
     this.openPanelCallback = opts.openPanel;
@@ -92,108 +94,153 @@ export class SandboxedPluginManager {
     };
   }
 
-  async loadFromServer(): Promise<void> {
-    this.plugins = [];
-    this.commands = [];
-    this.themes = [];
-    this.panels = [];
-    this.beforeCompileHooks = [];
-    this.didSaveHooks = [];
-
-    const res = await fetch("/api/ide/plugins");
-    if (!res.ok) return;
-    const payload = (await res.json()) as {
-      pluginDir: string;
-      plugins: Array<{
-        manifest: {
-          id?: string;
-          name?: string;
-          version?: string;
-          description?: string;
-        };
-        code: string;
-        sourcePath: string;
-      }>;
-    };
-
-    this.pluginDir = payload.pluginDir || "~/.abuya-ide/plugins";
-
-    for (const item of payload.plugins) {
-      const id = item.manifest.id ?? "unknown.plugin";
-      const record: LoadedPluginRecord = {
-        id,
-        name: item.manifest.name ?? id,
-        version: item.manifest.version ?? "1.0.0",
-        description: item.manifest.description ?? "",
-        sourcePath: item.sourcePath,
-        active: false,
-      };
-
-      try {
-        const blob = new Blob([item.code], { type: "text/javascript" });
-        const blobUrl = URL.createObjectURL(blob);
-        try {
-          const mod = (await import(/* @vite-ignore */ blobUrl)) as {
-            activate?: (api: unknown) => void;
-          };
-          if (typeof mod.activate === "function") {
-            const api = this.createScopedApi(id);
-            mod.activate(api);
-            record.active = true;
-            this.logs.unshift(`[${id}] Activated from ${item.sourcePath}`);
-          } else {
-            record.error = "Missing exported activate(api) function";
-          }
-        } finally {
-          URL.revokeObjectURL(blobUrl);
-        }
-      } catch (err) {
-        record.error = err instanceof Error ? err.message : String(err);
-      }
-      this.plugins.push(record);
+  async loadFromServer(force = false): Promise<void> {
+    if (this.inflightLoad && !force) {
+      return this.inflightLoad;
     }
 
-    this.emit();
-  }
+    const seq = ++this.loadSeq;
+    const run = (async () => {
+      const res = await fetch("/api/ide/plugins");
+      if (!res.ok || seq !== this.loadSeq) return;
 
-  private createScopedApi(pluginId: string) {
-    return {
-      registerCommand: (cmd: Omit<PluginCommandContribution, "pluginId">) => {
-        this.commands.push({ ...cmd, pluginId });
-        this.emit();
-      },
-      registerTheme: (theme: Omit<PluginThemeContribution, "pluginId">) => {
-        this.themes.push({ ...theme, pluginId });
-        this.emit();
-      },
-      registerSidebarPanel: (panel: Omit<PluginPanelContribution, "pluginId">) => {
-        this.panels.push({ ...panel, pluginId });
-        this.emit();
-      },
-      updatePanel: (panelId: string, data: PluginPanelData) => {
-        this.panels = this.panels.map((p) => (p.id === panelId ? { ...p, data } : p));
-        this.emit();
-      },
-      openSidebarPanel: (panelId: string) => {
-        this.openPanelCallback?.(panelId);
-      },
-      onBeforeCompile: (hook: BeforeCompileHook) => {
-        this.beforeCompileHooks.push(hook);
-      },
-      onDidSave: (hook: DidSaveHook) => {
-        this.didSaveHooks.push(hook);
-      },
-      notify: (msg: string) => {
-        this.logs.unshift(`[${pluginId}] ${msg}`);
-        this.notifyCallback?.(msg);
-        this.emit();
-      },
-      log: (msg: string) => {
-        this.logs.unshift(`[${pluginId}] ${msg}`);
-        if (this.logs.length > 50) this.logs.length = 50;
-        this.emit();
-      },
-    };
+      const payload = (await res.json()) as {
+        pluginDir: string;
+        plugins: Array<{
+          manifest: {
+            id?: string;
+            name?: string;
+            version?: string;
+            description?: string;
+          };
+          code: string;
+          sourcePath: string;
+        }>;
+      };
+      if (seq !== this.loadSeq) return;
+
+      const nextPlugins: LoadedPluginRecord[] = [];
+      const nextCommands: PluginCommandContribution[] = [];
+      const nextThemes: PluginThemeContribution[] = [];
+      const nextPanels: PluginPanelContribution[] = [];
+      const nextBeforeCompile: BeforeCompileHook[] = [];
+      const nextDidSave: DidSaveHook[] = [];
+      const activationLogs: string[] = [];
+
+      const upsertById = <T extends { id: string }>(arr: T[], entry: T) => {
+        const idx = arr.findIndex((x) => x.id === entry.id);
+        if (idx >= 0) arr[idx] = entry;
+        else arr.push(entry);
+      };
+
+      for (const item of payload.plugins) {
+        if (seq !== this.loadSeq) return;
+        const id = item.manifest.id ?? "unknown.plugin";
+        const record: LoadedPluginRecord = {
+          id,
+          name: item.manifest.name ?? id,
+          version: item.manifest.version ?? "1.0.0",
+          description: item.manifest.description ?? "",
+          sourcePath: item.sourcePath,
+          active: false,
+        };
+
+        try {
+          const blob = new Blob([item.code], { type: "text/javascript" });
+          const blobUrl = URL.createObjectURL(blob);
+          try {
+            const mod = (await import(/* @vite-ignore */ blobUrl)) as {
+              activate?: (api: unknown) => void;
+            };
+            if (seq !== this.loadSeq) return;
+
+            if (typeof mod.activate === "function") {
+              const api = {
+                registerCommand: (cmd: Omit<PluginCommandContribution, "pluginId">) => {
+                  upsertById(nextCommands, { ...cmd, pluginId: id });
+                  if (seq === this.loadSeq && nextPlugins.length === payload.plugins.length) {
+                    upsertById(this.commands, { ...cmd, pluginId: id });
+                    this.emit();
+                  }
+                },
+                registerTheme: (theme: Omit<PluginThemeContribution, "pluginId">) => {
+                  upsertById(nextThemes, { ...theme, pluginId: id });
+                  if (seq === this.loadSeq && nextPlugins.length === payload.plugins.length) {
+                    upsertById(this.themes, { ...theme, pluginId: id });
+                    this.emit();
+                  }
+                },
+                registerSidebarPanel: (panel: Omit<PluginPanelContribution, "pluginId">) => {
+                  upsertById(nextPanels, { ...panel, pluginId: id });
+                  if (seq === this.loadSeq && nextPlugins.length === payload.plugins.length) {
+                    upsertById(this.panels, { ...panel, pluginId: id });
+                    this.emit();
+                  }
+                },
+                updatePanel: (panelId: string, data: PluginPanelData) => {
+                  for (let i = 0; i < nextPanels.length; i++) {
+                    if (nextPanels[i].id === panelId) nextPanels[i] = { ...nextPanels[i], data };
+                  }
+                  if (seq === this.loadSeq) {
+                    this.panels = this.panels.map((p) => (p.id === panelId ? { ...p, data } : p));
+                    this.emit();
+                  }
+                },
+                openSidebarPanel: (panelId: string) => {
+                  this.openPanelCallback?.(panelId);
+                },
+                onBeforeCompile: (hook: BeforeCompileHook) => {
+                  nextBeforeCompile.push(hook);
+                },
+                onDidSave: (hook: DidSaveHook) => {
+                  nextDidSave.push(hook);
+                },
+                notify: (msg: string) => {
+                  this.logs.unshift(`[${id}] ${msg}`);
+                  if (this.logs.length > 50) this.logs.length = 50;
+                  this.notifyCallback?.(msg);
+                  this.emit();
+                },
+                log: (msg: string) => {
+                  this.logs.unshift(`[${id}] ${msg}`);
+                  if (this.logs.length > 50) this.logs.length = 50;
+                  this.emit();
+                },
+              };
+              mod.activate(api);
+              record.active = true;
+              activationLogs.unshift(`[${id}] Activated from ${item.sourcePath}`);
+            } else {
+              record.error = "Missing exported activate(api) function";
+            }
+          } finally {
+            URL.revokeObjectURL(blobUrl);
+          }
+        } catch (err) {
+          record.error = err instanceof Error ? err.message : String(err);
+        }
+        upsertById(nextPlugins, record);
+      }
+
+      if (seq !== this.loadSeq) return;
+
+      this.pluginDir = payload.pluginDir || "~/.abuya-ide/plugins";
+      this.plugins = nextPlugins;
+      this.commands = nextCommands;
+      this.themes = nextThemes;
+      this.panels = nextPanels;
+      this.beforeCompileHooks = nextBeforeCompile;
+      this.didSaveHooks = nextDidSave;
+      this.logs = [...activationLogs, ...this.logs].slice(0, 50);
+      this.emit();
+    })().finally(() => {
+      if (this.inflightLoad === run) {
+        this.inflightLoad = null;
+      }
+    });
+
+    this.inflightLoad = run;
+    return run;
   }
 
   runBeforeCompile(filePath: string, code: string): ParsedDiagnostic[] {

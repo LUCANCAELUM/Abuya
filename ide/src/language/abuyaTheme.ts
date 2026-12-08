@@ -23,6 +23,7 @@ export function registerAbuyaThemes(m: typeof monaco): void {
       { token: "delimiter", foreground: "949EAE" },
       { token: "comment", foreground: "5E6778", fontStyle: "italic" },
       { token: "identifier", foreground: "E6EAF0" },
+      { token: "invalid", foreground: "EF4444", fontStyle: "underline" },
     ],
     colors: {
       "editor.background": "#0B0D10",
@@ -66,6 +67,7 @@ export function registerAbuyaThemes(m: typeof monaco): void {
       { token: "number", foreground: "FDBA74" },
       { token: "comment", foreground: "657790", fontStyle: "italic" },
       { token: "identifier", foreground: "E8EEF6" },
+      { token: "invalid", foreground: "F87171", fontStyle: "underline" },
     ],
     colors: {
       "editor.background": "#0C1118",
@@ -96,6 +98,7 @@ export function registerAbuyaThemes(m: typeof monaco): void {
       { token: "number", foreground: "C2410C" },
       { token: "comment", foreground: "6B7280", fontStyle: "italic" },
       { token: "identifier", foreground: "111827" },
+      { token: "invalid", foreground: "DC2626", fontStyle: "underline" },
     ],
     colors: {
       "editor.background": "#FAFAFA",

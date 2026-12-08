@@ -10,8 +10,19 @@ import { PipelineInspector } from "./components/PipelineInspector";
 import { BottomConsole, type BottomTab } from "./components/BottomConsole";
 import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
 import { StatusBar } from "./components/StatusBar";
+import { SettingsPanel } from "./components/SettingsPanel";
+import { PlaygroundView } from "./components/PlaygroundView";
+import { AbuyaLogoShowcaseModal } from "./components/AbuyaLogoShowcaseModal";
+import type { AbuyaLogoFinish, AbuyaTelemetryStatus } from "./components/three/abuyaLogoGeometry";
 import { parseCompilerStderr, type ParsedDiagnostic } from "./language/errorParser";
 import { pluginManager, type PluginHostSnapshot } from "./state/pluginManager";
+import {
+  DEFAULT_COMMAND_SHORTCUTS,
+  loadKeybindingOverrides,
+  matchesShortcut,
+  resolveCommandShortcut,
+  saveKeybindingOverrides,
+} from "./state/keybindings";
 import type {
   AbuyaTomlInfo,
   CompileTargetOption,
@@ -89,6 +100,18 @@ export const App: React.FC = () => {
   } | null>(null);
   const [jumpTo, setJumpTo] = useState<{ path: string; line: number; col: number; seq: number } | null>(null);
   const [focusedFunction, setFocusedFunction] = useState<string | null>(null);
+  const [playgroundOpen, setPlaygroundOpen] = useState(false);
+  const [playgroundInspect, setPlaygroundInspect] = useState<{
+    result: InspectResult | null;
+    path: string;
+    loading: boolean;
+  }>({ result: null, path: "playground.aby", loading: false });
+  const [showcaseOpen, setShowcaseOpen] = useState(false);
+  const [logoFinish, setLogoFinish] = useState<AbuyaLogoFinish>("obsidian-teal");
+  const [keybindingOverrides, setKeybindingOverrides] = useState<Record<string, string>>(() =>
+    loadKeybindingOverrides(),
+  );
+  const [revealFolderRequest, setRevealFolderRequest] = useState<{ path: string; seq: number } | null>(null);
 
   const [buildLogs, setBuildLogs] = useState<
     Array<{ id: string; text: string; kind: "stdout" | "stderr" | "cmd" | "info" }>
@@ -96,6 +119,8 @@ export const App: React.FC = () => {
   const [pluginSnapshot, setPluginSnapshot] = useState<PluginHostSnapshot>(() => pluginManager.getSnapshot());
 
   const seqRef = useRef(1);
+  const revealSeqRef = useRef(1);
+  const isRecordingShortcutRef = useRef(false);
   const activeGroup = groups.find((g) => g.id === activeGroupId) ?? groups[0];
   const activeFilePath = activeGroup?.activeTab ?? null;
   const activeBuffer = activeFilePath ? buffers[activeFilePath] : undefined;
@@ -158,6 +183,7 @@ export const App: React.FC = () => {
 
   const openFile = useCallback(
     async (relPath: string, targetGroupId?: string, line?: number, col?: number) => {
+      setPlaygroundOpen(false);
       const grpId = targetGroupId ?? activeGroupId;
       let existing = buffers[relPath];
       if (!existing) {
@@ -219,7 +245,13 @@ export const App: React.FC = () => {
 
   // Debounced live compiler inspection & plugin onBeforeCompile hook
   useEffect(() => {
-    if (!activeBuffer || !activeBuffer.path.endsWith(".aby")) {
+    const isAbuyaFile =
+      Boolean(activeBuffer) &&
+      (activeBuffer!.path.endsWith(".aby") || activeBuffer!.path.endsWith(".abu"));
+    if (!activeBuffer || !isAbuyaFile) {
+      setInspectResult(null);
+      setPluginDiagnostics([]);
+      setInspectLoading(false);
       return;
     }
     const timer = setTimeout(async () => {
@@ -329,7 +361,7 @@ export const App: React.FC = () => {
     const res = await fetch("/api/ide/format", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: activeBuffer.content }),
+      body: JSON.stringify({ code: activeBuffer.content, filePath: activeBuffer.path }),
     });
     if (res.ok) {
       const data = (await res.json()) as { formatted: string };
@@ -342,6 +374,9 @@ export const App: React.FC = () => {
         },
       }));
       showNotice(`Formatted ${activeBuffer.path}`);
+    } else {
+      const err = (await res.json().catch(() => ({ error: "Format failed" }))) as { error?: string };
+      showNotice(err.error || "Format failed");
     }
   }, [activeBuffer, showNotice]);
 
@@ -377,62 +412,135 @@ export const App: React.FC = () => {
     return [...liveDiags, ...cliDiagnostics, ...pluginDiagnostics];
   }, [inspectResult, cliDiagnostics, pluginDiagnostics]);
 
+  const updateShortcutOverride = useCallback((commandId: string, shortcut: string) => {
+    setKeybindingOverrides((prev) => {
+      const next = { ...prev, [commandId]: shortcut };
+      const def = DEFAULT_COMMAND_SHORTCUTS[commandId];
+      if (def !== undefined && shortcut === def) {
+        delete next[commandId];
+      } else if (def === undefined && shortcut === "") {
+        delete next[commandId];
+      }
+      saveKeybindingOverrides(next);
+      return next;
+    });
+  }, []);
+
+  const resetShortcutOverride = useCallback((commandId: string) => {
+    setKeybindingOverrides((prev) => {
+      const next = { ...prev };
+      delete next[commandId];
+      saveKeybindingOverrides(next);
+      return next;
+    });
+  }, []);
+
+  const resetAllShortcutOverrides = useCallback(() => {
+    setKeybindingOverrides({});
+    saveKeybindingOverrides({});
+    showNotice("Reset all keyboard shortcuts to defaults");
+  }, [showNotice]);
+
   const paletteCommands = useMemo<PaletteCommand[]>(() => {
-    const base: PaletteCommand[] = [
-      { id: "abuya.run", title: "Run Active File on Register VM", category: "Abuya", shortcut: "Ctrl+Enter", run: () => void runCliAction("ring") },
+    const rawBase: Array<Omit<PaletteCommand, "shortcut">> = [
+      { id: "abuya.playground", title: "Toggle Interactive Playground", category: "Abuya", run: () => setPlaygroundOpen((v) => !v) },
+      { id: "abuya.emblem", title: "Open Hyper-3D Emblem Studio", category: "Abuya", run: () => setShowcaseOpen(true) },
+      { id: "abuya.run", title: "Run Active File on Register VM", category: "Abuya", run: () => void runCliAction("ring") },
       { id: "abuya.build", title: "Build Target Artifact", category: "Abuya", run: () => void runCliAction("ger") },
       { id: "abuya.check", title: "Type, Ownership & Effect Check", category: "Abuya", run: () => void runCliAction("rang") },
-      { id: "abuya.format", title: "Format Active .aby Document", category: "Abuya", run: () => void formatActiveFile() },
-      { id: "file.save", title: "Save Active File", category: "File", shortcut: "Ctrl+S", run: () => activeFilePath && void saveBuffer(activeFilePath) },
-      { id: "view.split", title: "Toggle Split Editor Group", category: "View", shortcut: "Ctrl+\\", run: toggleSplitEditor },
+      { id: "abuya.format", title: "Format Active Abuya Document", category: "Abuya", run: () => void formatActiveFile() },
+      { id: "file.save", title: "Save Active File", category: "File", run: () => activeFilePath && void saveBuffer(activeFilePath) },
+      {
+        id: "view.palette",
+        title: "Open Command Palette",
+        category: "View",
+        run: () => {
+          setPaletteMode("commands");
+          setPaletteOpen(true);
+        },
+      },
+      {
+        id: "view.quickOpen",
+        title: "Quick Open Workspace File",
+        category: "View",
+        run: () => {
+          setPaletteMode("files");
+          setPaletteOpen(true);
+        },
+      },
+      { id: "view.split", title: "Toggle Split Editor Group", category: "View", run: toggleSplitEditor },
       { id: "view.inspector", title: "Toggle Live Compiler Pipeline Inspector", category: "View", run: () => setInspectorOpen((v) => !v) },
       { id: "view.minimap", title: "Toggle Editor Minimap", category: "View", run: () => setMinimapEnabled((v) => !v) },
-      { id: "view.sidebar", title: "Toggle Primary Sidebar", category: "View", shortcut: "Ctrl+B", run: () => setSidebarTab((s) => (s ? null : "explorer")) },
-      { id: "view.console", title: "Toggle Bottom Terminal & Console", category: "View", shortcut: "Ctrl+J", run: () => setBottomOpen((v) => !v) },
+      { id: "view.sidebar", title: "Toggle Primary Sidebar", category: "View", run: () => setSidebarTab((s) => (s ? null : "explorer")) },
+      { id: "view.console", title: "Toggle Bottom Terminal & Console", category: "View", run: () => setBottomOpen((v) => !v) },
+      {
+        id: "view.settings",
+        title: "Open Settings & Keyboard Shortcuts",
+        category: "Preferences",
+        run: () => setSidebarTab((s) => (s === "settings" ? null : "settings")),
+      },
       { id: "theme.obsidian", title: "Theme: Obsidian (Default)", category: "Preferences", run: () => setThemeId("obsidian") },
+      { id: "theme.lolwe", title: "Theme: Lolwe Dusk", category: "Preferences", run: () => setThemeId("lolwe-dusk") },
       { id: "theme.daylight", title: "Theme: Daylight", category: "Preferences", run: () => setThemeId("daylight") },
     ];
 
-    const fromPlugins: PaletteCommand[] = pluginSnapshot.commands.map((c) => ({
-      id: c.id,
-      title: c.title,
-      category: c.category || "Plugin",
-      run: () =>
-        c.run({
-          activeFilePath,
-          activeContent: activeBuffer?.content ?? "",
-        }),
-    }));
+    const base: PaletteCommand[] = rawBase.map((c) => {
+      const sc = resolveCommandShortcut(c.id, keybindingOverrides);
+      return { ...c, shortcut: sc || undefined };
+    });
+
+    const fromPlugins: PaletteCommand[] = pluginSnapshot.commands.map((c) => {
+      const sc = resolveCommandShortcut(c.id, keybindingOverrides);
+      return {
+        id: c.id,
+        title: c.title,
+        category: c.category || "Plugin",
+        shortcut: sc || undefined,
+        run: () =>
+          c.run({
+            activeFilePath,
+            activeContent: activeBuffer?.content ?? "",
+          }),
+      };
+    });
 
     return [...base, ...fromPlugins];
-  }, [activeBuffer, activeFilePath, formatActiveFile, pluginSnapshot.commands, runCliAction, saveBuffer, toggleSplitEditor]);
+  }, [
+    activeBuffer,
+    activeFilePath,
+    formatActiveFile,
+    keybindingOverrides,
+    pluginSnapshot.commands,
+    runCliAction,
+    saveBuffer,
+    toggleSplitEditor,
+  ]);
 
-  // Global keyboard shortcuts
+  // Dynamic Global Keyboard Shortcut Dispatcher (reads CommandPalette bindings + localStorage overrides)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const mod = e.metaKey || e.ctrlKey;
-      if (mod && e.shiftKey && e.key.toLowerCase() === "p") {
-        e.preventDefault();
-        setPaletteMode("commands");
-        setPaletteOpen(true);
-      } else if (mod && !e.shiftKey && e.key.toLowerCase() === "p") {
-        e.preventDefault();
-        setPaletteMode("files");
-        setPaletteOpen(true);
-      } else if (mod && e.key.toLowerCase() === "b") {
-        e.preventDefault();
-        setSidebarTab((s) => (s ? null : "explorer"));
-      } else if (mod && e.key.toLowerCase() === "j") {
-        e.preventDefault();
-        setBottomOpen((v) => !v);
-      } else if (mod && e.key === "\\") {
-        e.preventDefault();
-        toggleSplitEditor();
+      if (isRecordingShortcutRef.current) return;
+      if (paletteOpen) return;
+
+      for (const cmd of paletteCommands) {
+        if (cmd.shortcut && matchesShortcut(e, cmd.shortcut)) {
+          // Inside Playground, let Playground's own Ctrl+Enter/Ctrl+S handler take precedence if user kept default Ctrl+Enter
+          if (playgroundOpen && (cmd.id === "abuya.run" || cmd.id === "file.save")) {
+            const isDefaultBind =
+              !Object.prototype.hasOwnProperty.call(keybindingOverrides, cmd.id) &&
+              (cmd.shortcut === "Ctrl+Enter" || cmd.shortcut === "Ctrl+S");
+            if (isDefaultBind) return;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          cmd.run();
+          return;
+        }
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleSplitEditor]);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [keybindingOverrides, paletteCommands, paletteOpen, playgroundOpen]);
 
   const dirtyPaths = useMemo(
     () => new Set(Object.values(buffers).filter((b) => b.isDirty).map((b) => b.path)),
@@ -455,6 +563,31 @@ export const App: React.FC = () => {
     }
     return best ? `${best.isCoroutine ? "miyo" : "tich"} ${best.name}()` : null;
   }, [activeFilePath, codeLensesByPath, cursor.line]);
+
+  const displayedInspectResult = playgroundOpen ? playgroundInspect.result : inspectResult;
+  const displayedInspectLoading = playgroundOpen ? playgroundInspect.loading : inspectLoading;
+
+  const logoTelemetryStatus: AbuyaTelemetryStatus = useMemo(() => {
+    if (isBusy || displayedInspectLoading) return "compiling";
+    if (!displayedInspectResult) return "idle";
+    const hasErr = displayedInspectResult.diagnostics.some((d) => d.severity === "error");
+    return hasErr ? "error" : "ok";
+  }, [displayedInspectLoading, displayedInspectResult, isBusy]);
+
+  const logoComplexity = useMemo(
+    () =>
+      displayedInspectResult
+        ? Math.max(12, displayedInspectResult.tokens.length + (displayedInspectResult.ast?.items?.length ?? 0) * 3)
+        : 18,
+    [displayedInspectResult],
+  );
+
+  const handlePlaygroundInspectSync = useCallback(
+    (res: InspectResult | null, pgPath: string, loadingState: boolean) => {
+      setPlaygroundInspect({ result: res, path: pgPath, loading: loadingState });
+    },
+    [],
+  );
 
   return (
     <div
@@ -480,6 +613,13 @@ export const App: React.FC = () => {
           setPaletteMode("commands");
           setPaletteOpen(true);
         }}
+        onOpenLogoShowcase={() => setShowcaseOpen(true)}
+        logoFinish={logoFinish}
+        telemetryStatus={logoTelemetryStatus}
+        complexity={logoComplexity}
+        showcaseOpen={showcaseOpen}
+        playgroundOpen={playgroundOpen}
+        onTogglePlayground={() => setPlaygroundOpen((v) => !v)}
         isBusy={isBusy}
       />
 
@@ -492,6 +632,8 @@ export const App: React.FC = () => {
           gitChangeCount={gitStatus.changes.length}
           inspectorOpen={inspectorOpen}
           onToggleInspector={() => setInspectorOpen((v) => !v)}
+          playgroundOpen={playgroundOpen}
+          onTogglePlayground={() => setPlaygroundOpen((v) => !v)}
         />
 
         {sidebarTab && (
@@ -513,7 +655,7 @@ export const App: React.FC = () => {
                   const newPath = parentDir ? `${parentDir}/${name}` : name;
                   const defaultText =
                     type === "file" && name.endsWith(".aby")
-                      ? `// ${name}\ntich main() -> I64 !{io} {\n    nyis("Ber, Abuya!");\n    dwoko 0;\n}\n`
+                      ? `// ${name}\ntich main() -> I64 !{io} {\n    nyis "Ber, Abuya!";\n    dwoko 0;\n}\n\nmain();\n`
                       : "";
                   const res = await fetch("/api/ide/file", {
                     method: "POST",
@@ -558,6 +700,7 @@ export const App: React.FC = () => {
                   }
                 }}
                 onRefresh={() => void loadWorkspace(false)}
+                revealFolderRequest={revealFolderRequest}
               />
             )}
 
@@ -585,12 +728,29 @@ export const App: React.FC = () => {
                 snapshot={pluginSnapshot}
                 activeTheme={themeId}
                 onSelectTheme={setThemeId}
-                onReloadPlugins={() => void pluginManager.loadFromServer()}
+                onReloadPlugins={() => void pluginManager.loadFromServer(true)}
                 onRunPluginCommand={(cmdId) => {
                   const cmd = pluginSnapshot.commands.find((c) => c.id === cmdId);
                   cmd?.run({ activeFilePath, activeContent: activeBuffer?.content ?? "" });
                 }}
                 focusedPluginPanelId={sidebarTab.startsWith("plugin:") ? sidebarTab.slice(7) : null}
+              />
+            )}
+
+            {sidebarTab === "settings" && (
+              <SettingsPanel
+                commands={paletteCommands}
+                overrides={keybindingOverrides}
+                onSetShortcut={updateShortcutOverride}
+                onResetShortcut={resetShortcutOverride}
+                onResetAllShortcuts={resetAllShortcutOverrides}
+                onRecordingChange={(rec) => {
+                  isRecordingShortcutRef.current = rec;
+                }}
+                themeId={themeId}
+                onSelectTheme={setThemeId}
+                minimapEnabled={minimapEnabled}
+                onToggleMinimap={() => setMinimapEnabled((v) => !v)}
               />
             )}
           </aside>
@@ -599,85 +759,126 @@ export const App: React.FC = () => {
         {/* Center Editor + Bottom Console Column */}
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
           <div className="flex-1 flex min-h-0 min-w-0">
-            <EditorSplitView
-              groups={groups}
-              activeGroupId={activeGroupId}
-              buffers={buffers}
-              themeId={themeId}
-              minimapEnabled={minimapEnabled}
-              onToggleMinimap={() => setMinimapEnabled((v) => !v)}
-              onSelectGroup={setActiveGroupId}
-              onSelectTab={(groupId, tabPath) =>
-                setGroups((prev) => prev.map((g) => (g.id === groupId ? { ...g, activeTab: tabPath } : g)))
-              }
-              onCloseTab={(groupId, tabPath) =>
-                setGroups((prev) =>
-                  prev.map((g) => {
-                    if (g.id !== groupId) return g;
-                    const tabs = g.tabs.filter((t) => t !== tabPath);
-                    return {
-                      ...g,
-                      tabs,
-                      activeTab: g.activeTab === tabPath ? tabs[tabs.length - 1] ?? null : g.activeTab,
-                    };
-                  }),
-                )
-              }
-              onReorderTab={(groupId, fromIdx, toIdx) =>
-                setGroups((prev) =>
-                  prev.map((g) => {
-                    if (g.id !== groupId) return g;
-                    const tabs = [...g.tabs];
-                    const [moved] = tabs.splice(fromIdx, 1);
-                    tabs.splice(toIdx, 0, moved);
-                    return { ...g, tabs };
-                  }),
-                )
-              }
-              onMoveTabToOtherGroup={(fromId, toId, tabPath) =>
-                setGroups((prev) =>
-                  prev.map((g) => {
-                    if (g.id === fromId) {
+            {playgroundOpen ? (
+              <PlaygroundView
+                themeId={themeId}
+                minimapEnabled={minimapEnabled}
+                capabilities={abuyaToml?.capabilities ?? ["pure", "mut", "io"]}
+                inspectorOpen={inspectorOpen}
+                onToggleInspector={() => setInspectorOpen((v) => !v)}
+                onInspectSync={handlePlaygroundInspectSync}
+                onSaveAsFile={async (suggestedName, pgCode) => {
+                  const res = await fetch("/api/ide/file", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ path: suggestedName, type: "file", content: pgCode }),
+                  });
+                  if (res.ok) {
+                    const data = (await res.json()) as { tree: FileTreeNode[] };
+                    setTree(data.tree);
+                    await openFile(suggestedName);
+                    showNotice(`Saved playground snippet to ${suggestedName}`);
+                  }
+                }}
+                onClosePlayground={() => setPlaygroundOpen(false)}
+              />
+            ) : (
+              <EditorSplitView
+                groups={groups}
+                activeGroupId={activeGroupId}
+                buffers={buffers}
+                themeId={themeId}
+                minimapEnabled={minimapEnabled}
+                onToggleMinimap={() => setMinimapEnabled((v) => !v)}
+                onSelectGroup={setActiveGroupId}
+                onSelectTab={(groupId, tabPath) =>
+                  setGroups((prev) => prev.map((g) => (g.id === groupId ? { ...g, activeTab: tabPath } : g)))
+                }
+                onCloseTab={(groupId, tabPath) =>
+                  setGroups((prev) =>
+                    prev.map((g) => {
+                      if (g.id !== groupId) return g;
                       const tabs = g.tabs.filter((t) => t !== tabPath);
-                      return { ...g, tabs, activeTab: g.activeTab === tabPath ? tabs[0] ?? null : g.activeTab };
-                    }
-                    if (g.id === toId) {
-                      const tabs = g.tabs.includes(tabPath) ? g.tabs : [...g.tabs, tabPath];
-                      return { ...g, tabs, activeTab: tabPath };
-                    }
-                    return g;
-                  }),
-                )
-              }
-              onChangeBuffer={(relPath, content) =>
-                setBuffers((prev) => ({
-                  ...prev,
-                  [relPath]: {
-                    ...prev[relPath],
-                    content,
-                    isDirty: content !== prev[relPath].savedContent,
-                  },
-                }))
-              }
-              onSaveBuffer={(relPath) => void saveBuffer(relPath)}
-              onRunActive={() => void runCliAction("ring")}
-              onCursorChange={(line, col) => setCursor({ line, col })}
-              diagnostics={mergedDiagnostics}
-              gitDiffs={gitDiffs}
-              codeLensesByPath={codeLensesByPath}
-              highlightSpan={highlightSpan}
-              jumpTo={jumpTo}
-              onInspectFunction={(fnName) => {
-                setFocusedFunction(fnName);
-                setInspectorOpen(true);
-              }}
-              activeSymbol={activeSymbol}
-            />
+                      return {
+                        ...g,
+                        tabs,
+                        activeTab: g.activeTab === tabPath ? tabs[tabs.length - 1] ?? null : g.activeTab,
+                      };
+                    }),
+                  )
+                }
+                onReorderTab={(groupId, fromIdx, toIdx) =>
+                  setGroups((prev) =>
+                    prev.map((g) => {
+                      if (g.id !== groupId) return g;
+                      const tabs = [...g.tabs];
+                      const [moved] = tabs.splice(fromIdx, 1);
+                      tabs.splice(toIdx, 0, moved);
+                      return { ...g, tabs };
+                    }),
+                  )
+                }
+                onMoveTabToOtherGroup={(fromId, toId, tabPath) =>
+                  setGroups((prev) =>
+                    prev.map((g) => {
+                      if (g.id === fromId) {
+                        const tabs = g.tabs.filter((t) => t !== tabPath);
+                        return { ...g, tabs, activeTab: g.activeTab === tabPath ? tabs[0] ?? null : g.activeTab };
+                      }
+                      if (g.id === toId) {
+                        const tabs = g.tabs.includes(tabPath) ? g.tabs : [...g.tabs, tabPath];
+                        return { ...g, tabs, activeTab: tabPath };
+                      }
+                      return g;
+                    }),
+                  )
+                }
+                onChangeBuffer={(relPath, content) => {
+                  setCliDiagnostics((prev) =>
+                    prev.filter((d) => {
+                      const df = d.file.replace(/^\.\//, "");
+                      const rp = relPath.replace(/^\.\//, "");
+                      return df !== rp && !df.endsWith(`/${rp}`);
+                    }),
+                  );
+                  setBuffers((prev) => ({
+                    ...prev,
+                    [relPath]: {
+                      ...prev[relPath],
+                      content,
+                      isDirty: content !== prev[relPath].savedContent,
+                    },
+                  }));
+                }}
+                onSaveBuffer={(relPath) => void saveBuffer(relPath)}
+                onRunActive={() => void runCliAction("ring")}
+                onCursorChange={(line, col) => setCursor({ line, col })}
+                diagnostics={mergedDiagnostics}
+                gitDiffs={gitDiffs}
+                codeLensesByPath={codeLensesByPath}
+                highlightSpan={highlightSpan}
+                jumpTo={jumpTo}
+                onInspectFunction={(fnName) => {
+                  setFocusedFunction(fnName);
+                  setInspectorOpen(true);
+                }}
+                activeSymbol={activeSymbol}
+                onOpenPlayground={() => setPlaygroundOpen(true)}
+                tree={tree}
+                rootName={rootName}
+                onOpenFileInGroup={(groupId, relPath, line, col) => void openFile(relPath, groupId, line, col)}
+                onRevealFolder={(folderPath) => {
+                  setSidebarTab("explorer");
+                  revealSeqRef.current += 1;
+                  setRevealFolderRequest({ path: folderPath, seq: revealSeqRef.current });
+                }}
+              />
+            )}
 
             {inspectorOpen && (
               <PipelineInspector
-                result={inspectResult}
-                loading={inspectLoading}
+                result={displayedInspectResult}
+                loading={displayedInspectLoading}
                 focusedFunction={focusedFunction}
                 onHighlightSpan={(sp) => {
                   if (!activeFilePath) return;
@@ -728,6 +929,15 @@ export const App: React.FC = () => {
         files={allWorkspaceFiles}
         onSelectFile={(f) => void openFile(f)}
         onClose={() => setPaletteOpen(false)}
+      />
+
+      <AbuyaLogoShowcaseModal
+        open={showcaseOpen}
+        onClose={() => setShowcaseOpen(false)}
+        telemetryStatus={logoTelemetryStatus}
+        complexity={logoComplexity}
+        finish={logoFinish}
+        onChangeFinish={setLogoFinish}
       />
     </div>
   );

@@ -221,7 +221,11 @@ export const AbuyaEditor: React.FC<AbuyaEditorProps> = ({
   useEffect(() => {
     const model = editorRef.current?.getModel();
     if (!model) return;
-    const fileDiags = diagnostics.filter((d) => d.file === filePath || d.file.endsWith(`/${filePath}`) || filePath.endsWith(d.file));
+    const fileDiags = diagnostics.filter((d) => {
+      const df = d.file.replace(/^\.\//, "");
+      const fp = filePath.replace(/^\.\//, "");
+      return df === fp || df.endsWith(`/${fp}`);
+    });
     const markers: monaco.editor.IMarkerData[] = fileDiags.map((d) => ({
       startLineNumber: Math.max(1, d.line),
       startColumn: Math.max(1, d.col),

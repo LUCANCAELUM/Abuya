@@ -8,8 +8,11 @@ import {
   Command,
   Sparkles,
   PanelBottom,
+  FlaskConical,
 } from "lucide-react";
 import type { AbuyaTomlInfo, CompileTargetOption } from "../types";
+import { AbuyaHyper3DLogo } from "./three/AbuyaHyper3DLogo";
+import type { AbuyaLogoFinish, AbuyaTelemetryStatus } from "./three/abuyaLogoGeometry";
 
 interface TitleBarProps {
   rootName: string;
@@ -27,6 +30,13 @@ interface TitleBarProps {
   bottomOpen: boolean;
   onToggleBottom: () => void;
   onOpenCommandPalette: () => void;
+  onOpenLogoShowcase: () => void;
+  logoFinish: AbuyaLogoFinish;
+  telemetryStatus: AbuyaTelemetryStatus;
+  complexity: number;
+  showcaseOpen: boolean;
+  playgroundOpen: boolean;
+  onTogglePlayground: () => void;
   isBusy: boolean;
 }
 
@@ -46,6 +56,13 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   bottomOpen,
   onToggleBottom,
   onOpenCommandPalette,
+  onOpenLogoShowcase,
+  logoFinish,
+  telemetryStatus,
+  complexity,
+  showcaseOpen,
+  playgroundOpen,
+  onTogglePlayground,
   isBusy,
 }) => {
   return (
@@ -56,37 +73,30 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         borderColor: "var(--border-hairline)",
       }}
     >
-      {/* Left: Brand mark + workspace identity */}
-      <div className="flex items-center gap-2.5 min-w-0">
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          aria-hidden="true"
-          className="shrink-0"
+      {/* Left: Brand identity + live rotating Hyper-3D logo */}
+      <div className="flex items-center gap-2 min-w-0">
+        <button
+          type="button"
+          onClick={onOpenLogoShowcase}
+          className="group flex items-center gap-2 px-1.5 py-0.5 -ml-1.5 rounded border border-transparent hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-2)] transition-colors cursor-pointer"
+          title="Open Hyper-3D Abuya Emblem Studio (Ctrl+Shift+L)"
         >
-          <rect
-            x="2"
-            y="2"
-            width="20"
-            height="20"
-            rx="4"
-            stroke="#14B8A6"
-            strokeWidth="1.75"
-            fill="#0D3B38"
-          />
-          <path
-            d="M7.5 16.5L12 6.5L16.5 16.5M9.2 13.2H14.8"
-            stroke="#E6EAF0"
-            strokeWidth="1.75"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-        <span className="font-display font-semibold text-[13px] tracking-tight whitespace-nowrap text-[var(--text-primary)]">
-          Abuya Studio
-        </span>
+          <span className="font-display font-semibold text-[13px] tracking-tight whitespace-nowrap text-[var(--text-primary)]">
+            Abuya Studio
+          </span>
+          <div className="w-[30px] h-[30px] shrink-0 pointer-events-none">
+            <AbuyaHyper3DLogo
+              finish={logoFinish}
+              telemetryStatus={telemetryStatus}
+              complexity={complexity}
+              autoRotate
+              showPlinth={false}
+              interactive={false}
+              badge
+              paused={showcaseOpen}
+            />
+          </div>
+        </button>
         <span className="text-[var(--text-muted)] text-xs" aria-hidden="true">
           /
         </span>
@@ -201,6 +211,21 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         </button>
 
         <div className="w-px h-4 mx-1" style={{ backgroundColor: "var(--border-hairline)" }} />
+
+        <button
+          type="button"
+          onClick={onTogglePlayground}
+          className="h-[26px] px-2 rounded border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          style={{
+            backgroundColor: playgroundOpen ? "var(--accent-subtle)" : "var(--bg-surface-2)",
+            borderColor: playgroundOpen ? "var(--accent-primary)" : "var(--border-hairline)",
+            color: playgroundOpen ? "var(--accent-primary)" : "var(--text-secondary)",
+          }}
+          title="Toggle Interactive Abuya Playground (Ctrl+Shift+Y)"
+        >
+          <FlaskConical className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Playground</span>
+        </button>
 
         <button
           type="button"

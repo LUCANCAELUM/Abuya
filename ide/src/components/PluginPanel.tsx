@@ -83,7 +83,9 @@ export const PluginPanel: React.FC<PluginPanelProps> = ({
             {[
               { id: "obsidian" as ThemeId, label: "Obsidian (Core)" },
               { id: "daylight" as ThemeId, label: "Daylight (Core)" },
-              ...snapshot.themes.map((t) => ({ id: t.id as ThemeId, label: t.label })),
+              ...snapshot.themes
+                .filter((t) => t.id !== "obsidian" && t.id !== "daylight")
+                .map((t) => ({ id: t.id as ThemeId, label: t.label })),
             ].map((t) => (
               <button
                 key={t.id}
