@@ -1,0 +1,935 @@
+import { execFile, spawn } from "node:child_process";
+import fs from "node:fs";
+import type { IncomingMessage, Server as HttpServer } from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import express, { type Router } from "express";
+import { WebSocketServer, type WebSocket } from "ws";
+import {
+  compileMirToBytecode,
+  disassembleBytecode,
+  emitLlvmFromMir,
+  emitWasmFromMir,
+  serializeAbyc,
+  type BytecodeFunction,
+} from "../abuya/lang/codegen.js";
+import type { ExprNode, FuncDeclNode, ModuleItem, ProgramAst, StmtNode } from "../abuya/lang/ast.js";
+import { formatAbuya } from "../abuya/lang/formatter.js";
+import { tokenizeAbuya } from "../abuya/lang/lexer.js";
+import { formatMirText, lowerAstToMir, optimizeMir, type MirFunction } from "../abuya/lang/mir.js";
+import { AbuyaParser } from "../abuya/lang/parser.js";
+import { formatRuntimeValue } from "../abuya/lang/runtime.js";
+import { AbuyaSemanticAnalyzer } from "../abuya/lang/sema.js";
+import type { EffectKind } from "../abuya/lang/spec.js";
+import { formatSsaText, lowerAstToSsa, optimizeAbuyaSsa } from "../abuya/lang/ssa.js";
+import { renderSsaGraphDot, renderSsaGraphSvg } from "../abuya/lang/visualizer.js";
+import { RegisterVm } from "../abuya/lang/vm.js";
+
+const execFileAsync = promisify(execFile);
+
+export interface FileTreeNode {
+  name: string;
+  path: string;
+  type: "file" | "folder";
+  children?: FileTreeNode[];
+}
+
+export interface FunctionLensMetric {
+  name: string;
+  line: number;
+  col: number;
+  isCoroutine: boolean;
+  effects: EffectKind[];
+  astNodes: number;
+  mirInstrs: number;
+  bytecodeOps: number;
+  registers: number;
+  dropCount: number;
+  borrowCount: number;
+  compileTimeMs: number;
+  memoryHint: string;
+}
+
+export interface GutterDiffHunk {
+  added: number[];
+  modified: number[];
+  deleted: number[];
+}
+
+const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", "dist-electron", "target", ".aistudio", "release"]);
+
+function toJsonSafe<T>(val: T): unknown {
+  return JSON.parse(
+    JSON.stringify(val, (_k, v) => {
+      if (typeof v === "bigint") return v.toString();
+      if (v instanceof Map) return Object.fromEntries(v.entries());
+      return v;
+    }),
+  );
+}
+
+function resolveSafePath(rootDir: string, relPath: string): string | null {
+  const cleaned = relPath.replace(/^[/\\]+/, "");
+  const resolved = path.resolve(rootDir, cleaned);
+  if (resolved === rootDir || resolved.startsWith(rootDir + path.sep)) {
+    return resolved;
+  }
+  return null;
+}
+
+function buildFileTree(rootDir: string, currentDir = rootDir): FileTreeNode[] {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(currentDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  const dirs: FileTreeNode[] = [];
+  const files: FileTreeNode[] = [];
+
+  for (const entry of entries) {
+    if (IGNORED_DIRS.has(entry.name)) continue;
+    if (entry.name.startsWith(".DS_Store")) continue;
+    const full = path.join(currentDir, entry.name);
+    const rel = path.relative(rootDir, full).replace(/\\/g, "/");
+    if (entry.isDirectory()) {
+      dirs.push({
+        name: entry.name,
+        path: rel,
+        type: "folder",
+        children: buildFileTree(rootDir, full),
+      });
+    } else if (entry.isFile()) {
+      files.push({
+        name: entry.name,
+        path: rel,
+        type: "file",
+      });
+    }
+  }
+
+  dirs.sort((a, b) => a.name.localeCompare(b.name));
+  files.sort((a, b) => a.name.localeCompare(b.name));
+  return [...dirs, ...files];
+}
+
+function walkFiles(rootDir: string, currentDir = rootDir, out: string[] = []): string[] {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(currentDir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (IGNORED_DIRS.has(entry.name)) continue;
+    const full = path.join(currentDir, entry.name);
+    if (entry.isDirectory()) {
+      walkFiles(rootDir, full, out);
+    } else if (entry.isFile()) {
+      out.push(path.relative(rootDir, full).replace(/\\/g, "/"));
+    }
+  }
+  return out;
+}
+
+function isLikelyTextFile(relPath: string): boolean {
+  const ext = path.extname(relPath).toLowerCase();
+  const textExts = new Set([
+    ".aby",
+    ".abu",
+    ".toml",
+    ".json",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".md",
+    ".txt",
+    ".rs",
+    ".py",
+    ".css",
+    ".html",
+    ".yaml",
+    ".yml",
+    "",
+  ]);
+  return textExts.has(ext) && !relPath.endsWith(".zip") && !relPath.endsWith(".abyc") && !relPath.endsWith(".wasm");
+}
+
+function parseAbuyaToml(rootDir: string): {
+  raw: string;
+  name: string;
+  version: string;
+  entry: string;
+  targets: string[];
+  capabilities: string[];
+} {
+  const tomlPath = path.join(rootDir, "Abuya.toml");
+  const fallback = {
+    raw: "",
+    name: "abuya",
+    version: "0.1.0",
+    entry: "examples/abuya_independent.aby",
+    targets: ["bytecode", "wasm", "llvm"],
+    capabilities: ["pure", "mut", "io"],
+  };
+  if (!fs.existsSync(tomlPath)) return fallback;
+  const raw = fs.readFileSync(tomlPath, "utf-8");
+  const getStr = (key: string, def: string) => {
+    const m = new RegExp(`^\\s*${key}\\s*=\\s*"([^"]*)"`, "m").exec(raw);
+    return m ? m[1] : def;
+  };
+  const getArr = (key: string, def: string[]) => {
+    const m = new RegExp(`^\\s*${key}\\s*=\\s*\\[([^\\]]*)\\]`, "m").exec(raw);
+    if (!m) return def;
+    return m[1]
+      .split(",")
+      .map((s) => s.trim().replace(/^["']|["']$/g, ""))
+      .filter(Boolean);
+  };
+  return {
+    raw,
+    name: getStr("name", fallback.name),
+    version: getStr("version", fallback.version),
+    entry: getStr("entry", fallback.entry),
+    targets: getArr("targets", fallback.targets),
+    capabilities: getArr("allowed", fallback.capabilities),
+  };
+}
+
+function countExprNodes(expr: ExprNode | null | undefined): number {
+  if (!expr) return 0;
+  switch (expr.kind) {
+    case "Array":
+      return 1 + expr.items.reduce((acc, it) => acc + countExprNodes(it), 0);
+    case "Unary":
+    case "Morph":
+    case "ResultOk":
+    case "ResultErr":
+      return 1 + countExprNodes(expr.kind === "Unary" || expr.kind === "Morph" ? expr.expr : expr.value);
+    case "Binary":
+    case "Pipe":
+      return 1 + countExprNodes(expr.left) + countExprNodes(expr.right);
+    case "Assign":
+      return 1 + countExprNodes(expr.target) + countExprNodes(expr.value);
+    case "Call":
+      return 1 + countExprNodes(expr.callee) + expr.args.reduce((a, x) => a + countExprNodes(x), 0);
+    case "Field":
+      return 1 + countExprNodes(expr.target);
+    case "Index":
+      return 1 + countExprNodes(expr.target) + countExprNodes(expr.index);
+    case "Match":
+      return (
+        1 +
+        countExprNodes(expr.subject) +
+        expr.arms.reduce((a, arm) => a + 1 + countExprNodes(arm.guard) + countExprNodes(arm.body), 0)
+      );
+    default:
+      return 1;
+  }
+}
+
+function countStmtNodes(stmts: StmtNode[]): number {
+  let count = 0;
+  for (const s of stmts) {
+    count += 1;
+    switch (s.kind) {
+      case "Binding":
+        count += countExprNodes(s.value);
+        break;
+      case "AssignStmt":
+        count += countExprNodes(s.target) + countExprNodes(s.value);
+        break;
+      case "Conditional":
+        count += countExprNodes(s.cond) + countStmtNodes(s.thenBlock) + (s.elseBlock ? countStmtNodes(s.elseBlock) : 0);
+        break;
+      case "While":
+        count += countExprNodes(s.cond) + countStmtNodes(s.body);
+        break;
+      case "For":
+        count += countExprNodes(s.iterable) + countStmtNodes(s.body);
+        break;
+      case "Repeat":
+        count += countExprNodes(s.count) + countStmtNodes(s.body);
+        break;
+      case "Return":
+        count += countExprNodes(s.value);
+        break;
+      case "Yield":
+        count += countExprNodes(s.value);
+        break;
+      case "ExprStmt":
+        count += countExprNodes(s.expr);
+        break;
+      case "Block":
+        count += countStmtNodes(s.stmts);
+        break;
+    }
+  }
+  return count;
+}
+
+function computeLineDiff(baselineText: string, currentText: string): GutterDiffHunk {
+  const oldLines = baselineText.split(/\r?\n/);
+  const newLines = currentText.split(/\r?\n/);
+  const added: number[] = [];
+  const modified: number[] = [];
+  const deleted: number[] = [];
+
+  const maxLen = Math.max(oldLines.length, newLines.length);
+  for (let i = 0; i < maxLen; i++) {
+    const lineNum = i + 1;
+    if (i >= oldLines.length) {
+      added.push(lineNum);
+    } else if (i >= newLines.length) {
+      if (newLines.length > 0) deleted.push(newLines.length);
+    } else if (oldLines[i] !== newLines[i]) {
+      modified.push(lineNum);
+    }
+  }
+  return { added, modified, deleted };
+}
+
+function parseUnifiedDiff(diffOutput: string): GutterDiffHunk {
+  const added: number[] = [];
+  const modified: number[] = [];
+  const deleted: number[] = [];
+
+  const hunkHeader = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+  for (const line of diffOutput.split(/\r?\n/)) {
+    const m = hunkHeader.exec(line);
+    if (!m) continue;
+    const oldCount = m[2] === undefined ? 1 : Number(m[2]);
+    const newStart = Number(m[3]);
+    const newCount = m[4] === undefined ? 1 : Number(m[4]);
+
+    if (oldCount === 0 && newCount > 0) {
+      for (let k = 0; k < newCount; k++) added.push(newStart + k);
+    } else if (newCount === 0 && oldCount > 0) {
+      deleted.push(Math.max(1, newStart));
+    } else {
+      const common = Math.min(oldCount, newCount);
+      for (let k = 0; k < common; k++) modified.push(newStart + k);
+      for (let k = common; k < newCount; k++) added.push(newStart + k);
+    }
+  }
+  return { added, modified, deleted };
+}
+
+function ensureAndLoadPlugins(rootDir: string): {
+  pluginDir: string;
+  plugins: Array<{
+    manifest: Record<string, unknown>;
+    code: string;
+    sourcePath: string;
+  }>;
+} {
+  const pluginDir = path.join(os.homedir(), ".abuya-ide", "plugins");
+  try {
+    fs.mkdirSync(pluginDir, { recursive: true });
+    const entries = fs.readdirSync(pluginDir, { withFileTypes: true });
+    const bundledSampleDir = path.join(rootDir, "ide", "plugins", "sample-complexity-lens");
+    if (entries.length === 0 && fs.existsSync(bundledSampleDir)) {
+      const targetSample = path.join(pluginDir, "sample-complexity-lens");
+      fs.mkdirSync(targetSample, { recursive: true });
+      for (const f of ["manifest.json", "index.js"]) {
+        const srcFile = path.join(bundledSampleDir, f);
+        if (fs.existsSync(srcFile)) {
+          fs.copyFileSync(srcFile, path.join(targetSample, f));
+        }
+      }
+    }
+  } catch {
+    // Fallback if homedir is read-only
+  }
+
+  const plugins: Array<{ manifest: Record<string, unknown>; code: string; sourcePath: string }> = [];
+  const seenIds = new Set<string>();
+
+  const scanDir = (dirPath: string) => {
+    if (!fs.existsSync(dirPath)) return;
+    for (const ent of fs.readdirSync(dirPath, { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue;
+      const manifestPath = path.join(dirPath, ent.name, "manifest.json");
+      if (!fs.existsSync(manifestPath)) continue;
+      try {
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8")) as Record<string, unknown>;
+        const id = typeof manifest.id === "string" ? manifest.id : ent.name;
+        if (seenIds.has(id)) continue;
+        const mainRel = typeof manifest.main === "string" ? manifest.main : "index.js";
+        const mainPath = path.join(dirPath, ent.name, mainRel);
+        if (!fs.existsSync(mainPath)) continue;
+        const code = fs.readFileSync(mainPath, "utf-8");
+        seenIds.add(id);
+        plugins.push({
+          manifest,
+          code,
+          sourcePath: mainPath,
+        });
+      } catch {
+        // Ignore malformed plugin manifest
+      }
+    }
+  };
+
+  scanDir(pluginDir);
+  scanDir(path.join(rootDir, "ide", "plugins"));
+  return { pluginDir, plugins };
+}
+
+export function createIdeRouter(rootDir: string): Router {
+  const router = express.Router();
+  const baselineSnapshots = new Map<string, string>();
+
+  router.get("/workspace", async (_req, res) => {
+    const abuyaToml = parseAbuyaToml(rootDir);
+    let gitAvailable = false;
+    try {
+      await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: rootDir });
+      gitAvailable = true;
+    } catch {
+      gitAvailable = false;
+    }
+    res.json({
+      rootName: path.basename(rootDir),
+      workspaceRoot: rootDir,
+      abuyaToml,
+      gitAvailable,
+      tree: buildFileTree(rootDir),
+    });
+  });
+
+  router.get("/file", (req, res) => {
+    const relPath = typeof req.query.path === "string" ? req.query.path : "";
+    const abs = resolveSafePath(rootDir, relPath);
+    if (!abs || !fs.existsSync(abs) || fs.statSync(abs).isDirectory()) {
+      res.status(404).json({ error: "File not found" });
+      return;
+    }
+    const content = fs.readFileSync(abs, "utf-8");
+    if (!baselineSnapshots.has(relPath)) {
+      baselineSnapshots.set(relPath, content);
+    }
+    res.json({ path: relPath, content });
+  });
+
+  router.put("/file", (req, res) => {
+    const { path: relPath, content } = req.body ?? {};
+    if (typeof relPath !== "string" || typeof content !== "string") {
+      res.status(400).json({ error: "Invalid path or content" });
+      return;
+    }
+    const abs = resolveSafePath(rootDir, relPath);
+    if (!abs) {
+      res.status(403).json({ error: "Forbidden path" });
+      return;
+    }
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content, "utf-8");
+    res.json({ ok: true, path: relPath, bytes: Buffer.byteLength(content, "utf-8") });
+  });
+
+  router.post("/file", (req, res) => {
+    const { path: relPath, type, content } = req.body ?? {};
+    if (typeof relPath !== "string" || (type !== "file" && type !== "folder")) {
+      res.status(400).json({ error: "Invalid file creation request" });
+      return;
+    }
+    const abs = resolveSafePath(rootDir, relPath);
+    if (!abs || abs === rootDir) {
+      res.status(403).json({ error: "Forbidden path" });
+      return;
+    }
+    if (fs.existsSync(abs)) {
+      res.status(409).json({ error: "Path already exists" });
+      return;
+    }
+    if (type === "folder") {
+      fs.mkdirSync(abs, { recursive: true });
+    } else {
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      const text = typeof content === "string" ? content : "";
+      fs.writeFileSync(abs, text, "utf-8");
+      baselineSnapshots.set(relPath, text);
+    }
+    res.json({ ok: true, path: relPath, tree: buildFileTree(rootDir) });
+  });
+
+  router.patch("/file", (req, res) => {
+    const { oldPath, newPath } = req.body ?? {};
+    if (typeof oldPath !== "string" || typeof newPath !== "string") {
+      res.status(400).json({ error: "Invalid rename request" });
+      return;
+    }
+    const absOld = resolveSafePath(rootDir, oldPath);
+    const absNew = resolveSafePath(rootDir, newPath);
+    if (!absOld || !absNew || !fs.existsSync(absOld)) {
+      res.status(404).json({ error: "Source path not found" });
+      return;
+    }
+    fs.mkdirSync(path.dirname(absNew), { recursive: true });
+    fs.renameSync(absOld, absNew);
+    res.json({ ok: true, oldPath, newPath, tree: buildFileTree(rootDir) });
+  });
+
+  router.delete("/file", (req, res) => {
+    const relPath = typeof req.body?.path === "string" ? req.body.path : typeof req.query.path === "string" ? req.query.path : "";
+    const abs = resolveSafePath(rootDir, relPath);
+    if (!abs || abs === rootDir || !fs.existsSync(abs)) {
+      res.status(404).json({ error: "Path not found" });
+      return;
+    }
+    fs.rmSync(abs, { recursive: true, force: true });
+    baselineSnapshots.delete(relPath);
+    res.json({ ok: true, path: relPath, tree: buildFileTree(rootDir) });
+  });
+
+  router.post("/search", (req, res) => {
+    const { query, isRegex, caseSensitive, wholeWord, replaceWith, apply, filePath } = req.body ?? {};
+    if (typeof query !== "string" || query.length === 0) {
+      res.json({ matches: [], totalFiles: 0, replacedCount: 0 });
+      return;
+    }
+    let pattern: RegExp;
+    try {
+      const source = isRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const wrapped = wholeWord ? `\\b(?:${source})\\b` : source;
+      pattern = new RegExp(wrapped, caseSensitive ? "g" : "gi");
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "Invalid regex" });
+      return;
+    }
+
+    const allFiles = typeof filePath === "string" ? [filePath] : walkFiles(rootDir).filter(isLikelyTextFile);
+    const matches: Array<{ file: string; line: number; col: number; preview: string; matchText: string }> = [];
+    let replacedCount = 0;
+    const touchedFiles = new Set<string>();
+
+    for (const rel of allFiles) {
+      const abs = resolveSafePath(rootDir, rel);
+      if (!abs || !fs.existsSync(abs)) continue;
+      let text: string;
+      try {
+        text = fs.readFileSync(abs, "utf-8");
+      } catch {
+        continue;
+      }
+
+      const lines = text.split(/\r?\n/);
+      let fileHasMatch = false;
+      for (let i = 0; i < lines.length; i++) {
+        const lineText = lines[i];
+        pattern.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = pattern.exec(lineText)) !== null) {
+          fileHasMatch = true;
+          touchedFiles.add(rel);
+          matches.push({
+            file: rel,
+            line: i + 1,
+            col: m.index + 1,
+            preview: lineText.trim().slice(0, 140),
+            matchText: m[0],
+          });
+          if (m[0].length === 0) pattern.lastIndex += 1;
+          if (matches.length >= 400) break;
+        }
+        if (matches.length >= 400) break;
+      }
+
+      if (apply === true && typeof replaceWith === "string" && fileHasMatch) {
+        pattern.lastIndex = 0;
+        const updated = text.replace(pattern, () => {
+          replacedCount += 1;
+          return replaceWith;
+        });
+        fs.writeFileSync(abs, updated, "utf-8");
+      }
+      if (matches.length >= 400 && !apply) break;
+    }
+
+    res.json({
+      matches,
+      totalFiles: touchedFiles.size,
+      replacedCount,
+    });
+  });
+
+  router.get("/git/status", async (_req, res) => {
+    try {
+      const { stdout: branchOut } = await execFileAsync("git", ["branch", "--show-current"], { cwd: rootDir });
+      const { stdout: statusOut } = await execFileAsync("git", ["status", "--porcelain"], { cwd: rootDir });
+      const changes = statusOut
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => ({
+          status: line.slice(0, 2).trim() || "M",
+          path: line.slice(3).trim(),
+        }));
+      res.json({
+        gitAvailable: true,
+        branch: branchOut.trim() || "main",
+        changes,
+      });
+    } catch {
+      res.json({
+        gitAvailable: false,
+        branch: "local-snapshot",
+        changes: [],
+      });
+    }
+  });
+
+  router.post("/git/init", async (_req, res) => {
+    try {
+      await execFileAsync("git", ["init"], { cwd: rootDir });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post("/git/diff", async (req, res) => {
+    const { path: relPath, content } = req.body ?? {};
+    if (typeof relPath !== "string" || typeof content !== "string") {
+      res.status(400).json({ error: "Invalid diff request" });
+      return;
+    }
+    try {
+      await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: rootDir });
+      const abs = resolveSafePath(rootDir, relPath);
+      if (abs && fs.existsSync(abs)) {
+        const { stdout: headShow } = await execFileAsync("git", ["show", `HEAD:${relPath}`], { cwd: rootDir }).catch(
+          () => ({ stdout: "" }),
+        );
+        if (headShow) {
+          res.json(computeLineDiff(headShow, content));
+          return;
+        }
+        const { stdout: diffOut } = await execFileAsync("git", ["diff", "--unified=0", "--", relPath], {
+          cwd: rootDir,
+        }).catch(() => ({ stdout: "" }));
+        if (diffOut) {
+          res.json(parseUnifiedDiff(diffOut));
+          return;
+        }
+      }
+    } catch {
+      // Fallback to in-memory disk baseline snapshot
+    }
+    const baseline = baselineSnapshots.get(relPath);
+    if (baseline !== undefined) {
+      res.json(computeLineDiff(baseline, content));
+      return;
+    }
+    res.json({ added: [], modified: [], deleted: [] });
+  });
+
+  router.post("/inspect", (req, res) => {
+    const { code, filePath, target, capabilities, execute } = req.body ?? {};
+    if (typeof code !== "string") {
+      res.status(400).json({ error: "Missing code string" });
+      return;
+    }
+    const fileLabel = typeof filePath === "string" && filePath ? filePath : "main.aby";
+    const caps: EffectKind[] = Array.isArray(capabilities)
+      ? (capabilities as EffectKind[])
+      : ["pure", "mut", "io"];
+    const startMs = performance.now();
+
+    const { tokens, errors: lexErrors } = tokenizeAbuya(code);
+    const diagnostics: Array<{
+      file: string;
+      line: number;
+      col: number;
+      code: string;
+      severity: "error" | "warning";
+      message: string;
+      hint?: string;
+    }> = [];
+
+    for (const le of lexErrors) {
+      diagnostics.push({
+        file: fileLabel,
+        line: le.span.line,
+        col: le.span.col,
+        code: le.code,
+        severity: "error",
+        message: le.message,
+      });
+    }
+
+    const parser = new AbuyaParser(tokens);
+    const { program, errors: parseErrors } = parser.parseProgram();
+    for (const pe of parseErrors) {
+      diagnostics.push({
+        file: fileLabel,
+        line: pe.span.line,
+        col: pe.span.col,
+        code: pe.code,
+        severity: "error",
+        message: pe.message,
+      });
+    }
+
+    let semaOk = false;
+    let ssaText = "";
+    let ssaSvg = "";
+    let ssaDot = "";
+    let mirText = "";
+    let disassembly = "";
+    let wasmWat = "";
+    let llvmIr = "";
+    let optimizationStats: Record<string, unknown> = {};
+    let executionResult: Record<string, unknown> | undefined;
+    const codeLenses: FunctionLensMetric[] = [];
+
+    if (lexErrors.length === 0 && parseErrors.length === 0) {
+      const analyzer = new AbuyaSemanticAnalyzer(undefined, caps);
+      const sema = analyzer.analyze(program);
+      semaOk = sema.ok;
+      for (const sd of sema.diagnostics) {
+        diagnostics.push({
+          file: fileLabel,
+          line: sd.span.line,
+          col: sd.span.col,
+          code: sd.code,
+          severity: sd.level,
+          message: sd.message,
+          hint: sd.hint,
+        });
+      }
+
+      if (sema.ok) {
+        const ssa = optimizeAbuyaSsa(lowerAstToSsa(program));
+        ssaText = formatSsaText(ssa);
+        const primaryFn = ssa.functions.find((f) => f.name !== "__main__") ?? ssa.functions[0];
+        if (primaryFn) ssaSvg = renderSsaGraphSvg(primaryFn);
+        ssaDot = renderSsaGraphDot(ssa);
+
+        const mir = optimizeMir(lowerAstToMir(program));
+        mirText = formatMirText(mir);
+        optimizationStats = { ...mir.optimizationStats, ssa: ssa.stats };
+
+        const bytecode = compileMirToBytecode(mir);
+        const abycBytes = serializeAbyc(bytecode);
+        disassembly = disassembleBytecode(bytecode);
+
+        if (target === "wasm" || target === "all" || !target) {
+          wasmWat = emitWasmFromMir(mir).wat;
+        }
+        if (target === "llvm" || target === "all" || !target) {
+          llvmIr = emitLlvmFromMir(mir).ir;
+        }
+
+        const totalMs = Number((performance.now() - startMs).toFixed(2));
+        const mirByName = new Map<string, MirFunction>(mir.functions.map((f) => [f.name, f]));
+        const bcByName = new Map<string, BytecodeFunction>(bytecode.functions.map((f) => [f.name, f]));
+
+        const fnDecls = program.items.filter((it): it is FuncDeclNode => it.kind === "FuncDecl");
+        for (const fn of fnDecls) {
+          const astNodes = 1 + countStmtNodes(fn.body);
+          const mirFn = mirByName.get(fn.name);
+          const bcFn = bcByName.get(fn.name);
+          const mirInstrs = mirFn ? mirFn.blocks.reduce((a, b) => a + b.instructions.length, 0) : 0;
+          const dropCount = mirFn
+            ? mirFn.blocks.reduce((a, b) => a + b.instructions.filter((i) => i.op === "Drop").length, 0)
+            : 0;
+          const borrowCount = mirFn
+            ? mirFn.blocks.reduce((a, b) => a + b.instructions.filter((i) => i.op === "Borrow").length, 0)
+            : 0;
+          const bytecodeOps = bcFn ? bcFn.code.length : 0;
+          const registers = bcFn ? bcFn.registerCount : 0;
+
+          let memoryHint = `Stack regs:${registers}`;
+          if (fn.isCoroutine) memoryHint = `Stream region · ${registers} regs`;
+          else if (dropCount > 0) memoryHint = `${dropCount} deterministic Drop(s) · zero GC`;
+          else if (borrowCount > 0) memoryHint = `Zero-copy borrow (${borrowCount})`;
+          else if (fn.effects.includes("pure")) memoryHint = `Pure stack frame · ${registers} regs`;
+
+          codeLenses.push({
+            name: fn.name,
+            line: fn.span.line,
+            col: fn.span.col,
+            isCoroutine: fn.isCoroutine,
+            effects: fn.effects,
+            astNodes,
+            mirInstrs,
+            bytecodeOps,
+            registers,
+            dropCount,
+            borrowCount,
+            compileTimeMs: Number((totalMs / Math.max(1, fnDecls.length)).toFixed(2)),
+            memoryHint,
+          });
+        }
+
+        if (execute === true) {
+          const vm = new RegisterVm(bytecode, { capabilities: caps });
+          const vmRes = vm.run({ capabilities: caps, maxSteps: 50_000 });
+          executionResult = {
+            ok: vmRes.ok,
+            stdout: vmRes.stdout,
+            steps: vmRes.stepsExecuted,
+            error: vmRes.error,
+            returnValue: formatRuntimeValue(vmRes.returnValue),
+            abycBytes: abycBytes.length,
+          };
+        }
+      }
+    }
+
+    const elapsedMs = Number((performance.now() - startMs).toFixed(2));
+    res.json(
+      toJsonSafe({
+        ok: diagnostics.filter((d) => d.severity === "error").length === 0 && semaOk,
+        elapsedMs,
+        tokens: tokens.filter((t) => t.kind !== "EOF"),
+        ast: program,
+        diagnostics,
+        ssaText,
+        ssaSvg,
+        ssaDot,
+        mirText,
+        optimizationStats,
+        disassembly,
+        wasmWat,
+        llvmIr,
+        codeLenses,
+        execution: executionResult,
+      }),
+    );
+  });
+
+  router.post("/format", (req, res) => {
+    const { code } = req.body ?? {};
+    if (typeof code !== "string") {
+      res.status(400).json({ error: "Missing code" });
+      return;
+    }
+    res.json({ formatted: formatAbuya(code) });
+  });
+
+  router.post("/cli", (req, res) => {
+    const { command, filePath, target, flags } = req.body ?? {};
+    const allowedCommands = new Set(["ring", "run", "ger", "build", "rang", "check", "chan", "fmt", "ndik", "lint", "ssa", "pogo", "dis", "pim", "test"]);
+    if (typeof command !== "string" || !allowedCommands.has(command)) {
+      res.status(400).json({ error: "Unsupported CLI command" });
+      return;
+    }
+    const args = ["tsx", "src/cli.ts", command];
+    if (typeof filePath === "string" && filePath) {
+      const abs = resolveSafePath(rootDir, filePath);
+      if (!abs) {
+        res.status(403).json({ error: "Invalid file path" });
+        return;
+      }
+      args.push(filePath);
+    }
+    if (typeof target === "string" && ["wasm", "c", "llvm", "ssa"].includes(target)) {
+      args.push("--target", target);
+    }
+    if (Array.isArray(flags)) {
+      for (const f of flags) {
+        if (typeof f === "string" && /^--?[a-zA-Z0-9_-]+$/.test(f)) args.push(f);
+      }
+    }
+
+    const startMs = performance.now();
+    const proc = spawn("npx", args, { cwd: rootDir, env: process.env });
+    let stdout = "";
+    let stderr = "";
+    proc.stdout.on("data", (d) => {
+      stdout += d.toString();
+    });
+    proc.stderr.on("data", (d) => {
+      stderr += d.toString();
+    });
+    proc.on("close", (code) => {
+      res.json({
+        exitCode: code ?? 1,
+        stdout,
+        stderr,
+        durationMs: Math.round(performance.now() - startMs),
+        command: `npx ${args.join(" ")}`,
+      });
+    });
+  });
+
+  router.get("/plugins", (_req, res) => {
+    res.json(ensureAndLoadPlugins(rootDir));
+  });
+
+  return router;
+}
+
+export function attachIdePtyWebSocket(httpServer: HttpServer, rootDir: string): void {
+  const wss = new WebSocketServer({ noServer: true });
+
+  httpServer.on("upgrade", (req: IncomingMessage, socket, head) => {
+    const url = req.url ?? "";
+    if (!url.startsWith("/api/ide/pty")) {
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit("connection", ws, req);
+    });
+  });
+
+  wss.on("connection", (ws: WebSocket) => {
+    const usePythonPty = fs.existsSync("/usr/bin/python3");
+    const cmd = usePythonPty ? "python3" : "bash";
+    const args = usePythonPty
+      ? ["-c", 'import pty, os; os.environ["PS1"] = "\\[\\033[36m\\]abuya\\[\\033[0m\\]:\\W$ "; pty.spawn(["/bin/bash", "-i"])']
+      : ["-i"];
+
+    const shell = spawn(cmd, args, {
+      cwd: rootDir,
+      env: {
+        ...process.env,
+        TERM: "xterm-256color",
+        COLORTERM: "truecolor",
+        FORCE_COLOR: "1",
+      },
+    });
+
+    shell.stdout.on("data", (chunk: Buffer) => {
+      if (ws.readyState === ws.OPEN) {
+        ws.send(JSON.stringify({ type: "output", data: chunk.toString("utf-8") }));
+      }
+    });
+
+    shell.stderr.on("data", (chunk: Buffer) => {
+      if (ws.readyState === ws.OPEN) {
+        ws.send(JSON.stringify({ type: "output", data: chunk.toString("utf-8") }));
+      }
+    });
+
+    shell.on("exit", (code) => {
+      if (ws.readyState === ws.OPEN) {
+        ws.send(JSON.stringify({ type: "output", data: `\r\n[shell exited with code ${code ?? 0}]\r\n` }));
+      }
+    });
+
+    ws.on("message", (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString()) as { type: string; data?: string };
+        if (msg.type === "input" && typeof msg.data === "string") {
+          shell.stdin.write(msg.data);
+        }
+      } catch {
+        // ignore malformed message
+      }
+    });
+
+    ws.on("close", () => {
+      try {
+        shell.kill();
+      } catch {
+        // ignore
+      }
+    });
+  });
+}

@@ -1,0 +1,29 @@
+{
+  "id": "abuya.sample-complexity-lens",
+  "name": "Abuya Complexity & Ownership Auditor",
+  "version": "1.0.0",
+  "description": "Sample plugin loaded from ~/.abuya-ide/plugins/ demonstrating custom commands, Lolwe Dusk theme, sidebar audit panel, and onDidSave/onBeforeCompile hooks.",
+  "main": "index.js",
+  "contributes": {
+    "commands": [
+      {
+        "id": "sample.auditCurrentFile",
+        "title": "Abuya Audit: Inspect Ownership & Cyclomatic Complexity",
+        "category": "Plugin"
+      }
+    ],
+    "themes": [
+      {
+        "id": "lolwe-dusk",
+        "label": "Lolwe Dusk (Plugin Theme)",
+        "monacoTheme": "abuya-lolwe-dusk"
+      }
+    ],
+    "panels": [
+      {
+        "id": "complexity-audit",
+        "title": "Dholuo & Ownership Audit"
+      }
+    ]
+  }
+}

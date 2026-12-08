@@ -1,6 +1,8 @@
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import express from "express";
+import { attachIdePtyWebSocket, createIdeRouter } from "./ide/ideRoutes.js";
 import { compileToC, compileToLLVM, compileToSSA, compileToWasm, validateLLVMIR } from "./abuya/compiler.js";
 import { debugSource } from "./abuya/debugger.js";
 import { AbuyaError } from "./abuya/errors.js";
@@ -2629,7 +2631,9 @@ app.use((err: unknown, _req: express.Request, res: express.Response, next: expre
   next(err);
 });
 
-app.get("/", (_req, res) => {
+app.use("/api/ide", createIdeRouter(ROOT));
+
+app.get("/legacy", (_req, res) => {
   const examples = loadExamples();
   const docs = loadDocsPayload();
   const html = PAGE
@@ -2950,6 +2954,29 @@ app.post("/test", async (req, res) => {
   res.status(200).json(result);
 });
 
-app.listen(PORT, "0.0.0.0", () => {
-  console.log(`Abuya playground listening on http://0.0.0.0:${PORT}`);
-});
+async function startServer() {
+  const server = http.createServer(app);
+  attachIdePtyWebSocket(server, ROOT);
+
+  const clientDist = path.join(ROOT, "dist", "client");
+  if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
+    const vite = await createViteServer({
+      configFile: path.join(ROOT, "vite.config.ts"),
+      server: { middlewareMode: true, hmr: false },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else if (fs.existsSync(clientDist)) {
+    app.use(express.static(clientDist));
+    app.get(/.*/, (_req, res) => {
+      res.sendFile(path.join(clientDist, "index.html"));
+    });
+  }
+
+  server.listen(PORT, "0.0.0.0", () => {
+    console.log(`Abuya Studio IDE listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+void startServer();
