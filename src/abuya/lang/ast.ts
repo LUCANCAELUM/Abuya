@@ -1,6 +1,34 @@
 import type { OwnershipMarker, SourceSpan } from "./lexer.js";
 import type { EffectKind } from "./spec.js";
 
+export type EffectToken = `!{${EffectKind}}`;
+
+export interface EffectAnnotation {
+  effects: EffectKind[];
+  tokens: EffectToken[];
+  explicit: boolean;
+  span: SourceSpan;
+}
+
+export function createEffectAnnotation(
+  effects: EffectKind[],
+  explicit: boolean,
+  span: SourceSpan,
+): EffectAnnotation {
+  const unique: EffectKind[] = [];
+  for (const eff of effects) {
+    if (!unique.includes(eff)) {
+      unique.push(eff);
+    }
+  }
+  return {
+    effects: unique,
+    tokens: unique.map((e) => `!{${e}}` as EffectToken),
+    explicit,
+    span,
+  };
+}
+
 export interface TypeExpr {
   name: string;
   genericArgs: TypeExpr[];
@@ -54,6 +82,13 @@ export type ExprNode =
   | { kind: "ResultOk"; value: ExprNode; span: SourceSpan }
   | { kind: "ResultErr"; value: ExprNode; span: SourceSpan };
 
+export interface BlockNode {
+  kind: "Block";
+  effectAnnotation: EffectAnnotation;
+  stmts: StmtNode[];
+  span: SourceSpan;
+}
+
 export type StmtNode =
   | {
       kind: "Binding";
@@ -71,21 +106,24 @@ export type StmtNode =
   | { kind: "Return"; value: ExprNode | null; span: SourceSpan }
   | { kind: "Yield"; value: ExprNode; span: SourceSpan }
   | { kind: "ExprStmt"; expr: ExprNode; span: SourceSpan }
-  | { kind: "Block"; stmts: StmtNode[]; span: SourceSpan };
+  | BlockNode;
+
+export interface FuncDeclNode {
+  kind: "FuncDecl";
+  name: string;
+  params: ParamDecl[];
+  returnType: TypeExpr | null;
+  effects: EffectKind[];
+  effectAnnotation: EffectAnnotation;
+  body: StmtNode[];
+  isCoroutine: boolean;
+  span: SourceSpan;
+}
 
 export type ModuleItem =
   | { kind: "Import"; path: string[]; alias: string | null; span: SourceSpan }
   | { kind: "TypeDecl"; name: string; typeParams: string[]; variants: TypeVariantDecl[]; span: SourceSpan }
-  | {
-      kind: "FuncDecl";
-      name: string;
-      params: ParamDecl[];
-      returnType: TypeExpr | null;
-      effects: EffectKind[];
-      body: StmtNode[];
-      isCoroutine: boolean;
-      span: SourceSpan;
-    }
+  | FuncDeclNode
   | { kind: "Stmt"; stmt: StmtNode };
 
 export interface ProgramAst {

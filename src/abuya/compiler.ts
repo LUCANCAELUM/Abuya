@@ -469,7 +469,7 @@ class WasmBuilder {
         const continueDepth = depth.n;
         depth.n++;
         loops.push({ breakAbsDepth: breakDepth, continueAbsDepth: continueDepth });
-        bytes.push(0x20, ...encodeU32(cntIdx), 0x42, 0x00, 0x54, 0x0d, 0x01); // cnt <= 0 -> br_if 1
+        bytes.push(0x20, ...encodeU32(cntIdx), 0x42, 0x00, 0x57, 0x0d, 0x01); // cnt <= 0 -> br_if 1
         bytes.push(0x20, ...encodeU32(cntIdx), 0x42, 0x01, 0x7d, 0x21, ...encodeU32(cntIdx)); // cnt -= 1
         for (const st of s.body) this.emitStmt(st, bytes, locals, nextLocalIdx, inFunction, depth, loops, retType);
         bytes.push(0x0c, 0x00); // br 0

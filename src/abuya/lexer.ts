@@ -6,7 +6,7 @@ export const VOCAB_PATH = path.resolve(process.cwd(), "terminology", "vocabulary
 export const I64_MAX = (1n << 63n) - 1n;
 export const I64_MIN = -(1n << 63n);
 
-export type TokType = "INDENT" | "DEDENT" | "NL" | "EOF" | "NUM" | "STR" | "KW" | "ID" | "OP";
+export type TokType = "INDENT" | "DEDENT" | "NL" | "EOF" | "NUM" | "STR" | "KW" | "ID" | "OP" | "EFFECT";
 
 export interface Tok {
   type: TokType;
@@ -69,7 +69,7 @@ export function loadBuiltinAliases(vocabPath?: string): Array<{ alias: string; c
 }
 
 export const TOKEN_RE =
-  /(?<ws> +)|(?<comment>#.*)|(?<num>\d+\.\d+|\d+)|(?<str>"(?:[^"\\\n]|\\.)*")|(?<id>[\p{L}_][\p{L}\p{N}\p{M}_]*)|(?<op>==|!=|<=|>=|\/\/|->|\|>|[+\-*/%()[\]{}.<>=,:])/uy;
+  /(?<ws> +)|(?<comment>#.*)|(?<num>\d+\.\d+|\d+)|(?<str>"(?:[^"\\\n]|\\.)*")|(?<id>[\p{L}_][\p{L}\p{N}\p{M}_]*)|(?<effect>!\{[^}\n]*\})|(?<op>==|!=|<=|>=|\/\/|->|\|>|[+\-*/%()[\]{}.<>=,:])/uy;
 
 const ESC: Record<string, string> = { n: "\n", t: "\t", '"': '"', "\\": "\\" };
 
@@ -210,6 +210,22 @@ export function tokenize(src: string, vocab?: Map<string, string>): Tok[] {
         } else {
           toks.push({ type: "ID", value: text, line: ln, col });
         }
+      } else if (groups.effect !== undefined) {
+        const rawEff = groups.effect;
+        const valid = new Set(["pure", "mut", "io", "net", "sys", "clock", "unsafe"]);
+        const inner = rawEff.slice(2, -1);
+        for (const part of inner.split(",").map((s) => s.trim()).filter(Boolean)) {
+          if (!valid.has(part)) {
+            throw new AbuyaError(
+              "lexical",
+              `unknown effect '${part}' in ${rawEff}`,
+              ln,
+              col,
+              "Supported effects are pure, mut, io, net, sys, clock, and unsafe.",
+            );
+          }
+        }
+        toks.push({ type: "EFFECT", value: rawEff, line: ln, col, surface: rawEff });
       } else if (groups.op !== undefined) {
         toks.push({ type: "OP", value: groups.op, line: ln, col });
       }

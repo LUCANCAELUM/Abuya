@@ -1781,7 +1781,7 @@
         loops.push({ breakAbsDepth: rb, continueAbsDepth: rc });
         bytes.push(0x20);
         pushBytes(bytes, encodeU32(cntIdx));
-        bytes.push(0x42, 0x00, 0x54, 0x0d, 0x01);
+        bytes.push(0x42, 0x00, 0x57, 0x0d, 0x01); // i64.le_s -> br_if outer break
         bytes.push(0x20);
         pushBytes(bytes, encodeU32(cntIdx));
         bytes.push(0x42, 0x01, 0x7d, 0x21);
@@ -1840,7 +1840,7 @@
         pushBytes(bytes, encodeU32(varIsLocal ? varLoc.idx : varGlob.idx));
         bytes.push(0x20);
         pushBytes(bytes, encodeU32(limIdx));
-        bytes.push(0x55, 0x0d, 0x01); // i64.ge_s -> br_if outer break
+        bytes.push(0x59, 0x0d, 0x01); // i64.ge_s -> br_if outer break
 
         for (var fi = 0; fi < s.body.length; fi++) emitStmt(s.body[fi], bytes, locals, extra, inFn, depth, loops, retType);
 

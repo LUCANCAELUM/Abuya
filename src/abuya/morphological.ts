@@ -2,6 +2,7 @@ import type { Phase1AtrClass, Phase1TonePattern } from "./bitonal.js";
 
 export type OwnershipMarker = "Owned" | "SharedBorrow" | "ExclusiveBorrow";
 export type EffectKind = "pure" | "mut" | "io" | "net" | "sys" | "clock" | "unsafe";
+export type EffectSet = Set<EffectKind>;
 
 export interface SourceSpan {
   byte_start: number;
@@ -689,9 +690,8 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
   }
 
   const scopes: Array<Map<string, BindingState>> = [new Map()];
-  const scopeKinds: Array<"module" | "fn" | "block"> = ["module"];
   const fnEffects = new Map<string, EffectKind[]>();
-  const activeEffectStack: EffectKind[][] = [["pure", "mut", "io"]];
+  const activeEffectStack: EffectSet[] = [new Set<EffectKind>(["pure", "mut", "io"])];
   const activeBorrows: BorrowRecord[] = [];
 
   const lookup = (name: string): BindingState | undefined => {
@@ -857,9 +857,8 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
       if (fnName) fnEffects.set(fnName, declaredEffects);
 
       if (peek().value === "{") {
-        activeEffectStack.push(declaredEffects);
+        activeEffectStack.push(new Set<EffectKind>(declaredEffects));
         scopes.push(new Map());
-        scopeKinds.push("fn");
         const top = scopes[scopes.length - 1];
         for (const p of fnParams) {
           top.set(p.name, {
@@ -899,7 +898,7 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
 
     if (t.value === "{") {
       scopes.push(new Map());
-      scopeKinds.push("block");
+      activeEffectStack.push(new Set<EffectKind>(activeEffectStack[activeEffectStack.length - 1]));
       idx += 1;
       continue;
     }
@@ -909,10 +908,9 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
       releaseBorrowsAtDepth(closingDepth);
       if (scopes.length > 1) {
         scopes.pop();
-        const kind = scopeKinds.pop();
-        if (kind === "fn" && activeEffectStack.length > 1) {
-          activeEffectStack.pop();
-        }
+      }
+      if (activeEffectStack.length > 1) {
+        activeEffectStack.pop();
       }
       idx += 1;
       continue;
@@ -1128,7 +1126,7 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
     // Mutation & effect checks on assignment or calls
     if (t.kind === "IDENT" && ["=", "+=", "-=", "*=", "/="].includes(peek(1).value)) {
       const info = lookup(t.value);
-      const curEff = activeEffectStack[activeEffectStack.length - 1] ?? ["pure", "mut", "io"];
+      const curEff = activeEffectStack[activeEffectStack.length - 1] ?? new Set<EffectKind>(["pure"]);
       if (info?.immutable) {
         diagnostics.push({
           level: "error",
@@ -1137,11 +1135,11 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
           span: t.morph.source_span,
         });
       }
-      if (curEff.includes("pure") && !curEff.includes("mut")) {
+      if (!curEff.has("mut")) {
         diagnostics.push({
           level: "error",
-          code: "E_EFFECT_PURE",
-          message: `mutation of '${t.value}' requires !{mut} effect in !{pure} scope`,
+          code: curEff.has("pure") ? "E_EFFECT_PURE" : "E_EFFECT_MUT",
+          message: `mutation of '${t.value}' requires !{mut} effect in !{${Array.from(curEff).join(", ")}} scope`,
           span: t.morph.source_span,
         });
       }
@@ -1166,14 +1164,14 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
 
     if (t.kind === "IDENT" && peek(1).value === "(") {
       const calleeEff = fnEffects.get(t.value);
-      const curEff = activeEffectStack[activeEffectStack.length - 1] ?? ["pure", "mut", "io"];
-      if (calleeEff && curEff.includes("pure")) {
+      const curEff = activeEffectStack[activeEffectStack.length - 1] ?? new Set<EffectKind>(["pure"]);
+      if (calleeEff) {
         for (const e of calleeEff) {
-          if (e !== "pure" && !curEff.includes(e)) {
+          if (e !== "pure" && !curEff.has(e)) {
             diagnostics.push({
               level: "error",
               code: "E_EFFECT_CALL",
-              message: `!{pure} context cannot call '${t.value}' requiring !{${e}}`,
+              message: `!{${Array.from(curEff).join(", ")}} context cannot call '${t.value}' requiring !{${e}}`,
               span: t.morph.source_span,
             });
           }

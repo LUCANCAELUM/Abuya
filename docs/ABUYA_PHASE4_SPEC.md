@@ -44,10 +44,11 @@ Where:
 
 ## 4. Effect & Exhaustiveness Checks
 
-1. **Pure Function State Isolation (`E_EFFECT_PURE`):** Mutation assignments (`=`, `+=`, etc.) inside `!{pure}` functions without `!{mut}` are rejected at compile time.
-2. **Effect Call Propagation (`E_EFFECT_CALL`):** A `!{pure}` function cannot invoke a callee whose signature requires any non-pure effect (`!{io}`, `!{net}`, `!{sys}`, `!{clock}`, `!{unsafe}`, `!{mut}`) absent from the caller's effect set.
-3. **Top-Level Capability Context:** Top-level scripts evaluate against the configured capability set (defaulting to `["pure", "mut", "io"]`), while explicitly annotated functions check against their declared `!{...}` signature.
-4. **Exhaustive `nyiso` Matching (`E_NON_EXHAUSTIVE`):** Matching on `Result<T, E>` requires covering `Yie` and `Ketho` (or unguarded `_` / identifier wildcard); `Option<T>` requires `Some` and `None`; custom ADTs require every declared variant.
+1. **Pure Function State Isolation (`E_EFFECT_PURE`):** Mutation assignments (`=`, `+=`, etc.) inside `!{pure}` functions or `!{pure}` blocks without `!{mut}` are rejected at compile time.
+2. **Effect Call Propagation (`E_EFFECT_CALL`):** A `!{pure}` function or restricted block cannot invoke a callee whose signature requires any non-pure effect (`!{io}`, `!{net}`, `!{sys}`, `!{clock}`, `!{unsafe}`, `!{mut}`) absent from the active scope's `EffectSet`.
+3. **Block Effect Scoping (`E_EFFECT_BLOCK`):** Explicit block declarations (`!{mut} { ... }`, `!{pure} { ... }`, `!{io} { ... }`, `!{net} { ... }`, `!{sys} { ... }`) push their declared `EffectAnnotation` onto `EffectScopeStack` and cannot escalate beyond an enclosing function's declared capabilities.
+4. **Top-Level Capability Context:** Top-level scripts evaluate against the configured capability set (defaulting to `["pure", "mut", "io"]`), while explicitly annotated functions check against their declared `!{...}` signature.
+5. **Exhaustive `nyiso` Matching (`E_NON_EXHAUSTIVE`):** Matching on `Result<T, E>` requires covering `Yie` and `Ketho` (or unguarded `_` / identifier wildcard); `Option<T>` requires `Some` and `None`; custom ADTs require every declared variant.
 
 ---
 

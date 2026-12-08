@@ -3,6 +3,32 @@ import { analyzeBiTonal, type BiTonalProfile } from "./bitonal.js";
 import { AbuyaError, suggestAbuyaConstruct } from "./errors.js";
 import { loadBuiltinAliases, loadBuiltins } from "./lexer.js";
 
+export type EffectSet = Set<A.EffectKind>;
+
+export class EffectScopeStack {
+  private readonly stack: EffectSet[];
+
+  constructor(initial: Iterable<A.EffectKind> = ["pure", "mut", "io"]) {
+    this.stack = [new Set(initial)];
+  }
+
+  push(effects: Iterable<A.EffectKind>): void {
+    this.stack.push(new Set(effects));
+  }
+
+  pop(): void {
+    if (this.stack.length > 1) this.stack.pop();
+  }
+
+  current(): EffectSet {
+    return this.stack[this.stack.length - 1] ?? new Set(["pure"]);
+  }
+
+  has(cap: A.EffectKind): boolean {
+    return this.current().has(cap);
+  }
+}
+
 export interface SymbolEntry {
   kind: "var" | "const" | "func" | "class" | "interface";
   arity: [number, number] | null;
@@ -51,8 +77,10 @@ export class Analyzer {
   private deferredStack: A.FuncDef[][] = [];
   private pureFuncStack: string[] = [];
   private funcScopeDepths: number[] = [];
+  private readonly effectScopeStack: EffectScopeStack;
 
-  constructor() {
+  constructor(initialEffects: Iterable<A.EffectKind> = ["pure", "mut", "io"]) {
+    this.effectScopeStack = new EffectScopeStack(initialEffects);
     const builtinScope = new Map<string, SymbolEntry>();
     for (const [term, ar] of loadBuiltins().values()) {
       builtinScope.set(term, { kind: "func", arity: ar });
@@ -270,8 +298,17 @@ export class Analyzer {
       this.loopDepth = 0;
       this.funcDepth += 1;
       const fProf = analyzeBiTonal(f.name);
-      if (fProf.effect === "pure") {
+      const isPure = f.effectAnnotation.explicit
+        ? f.effectAnnotation.effects.length === 1 && f.effectAnnotation.effects[0] === "pure"
+        : fProf.effect === "pure";
+      if (f.effectAnnotation.explicit) {
+        if (isPure) this.pureFuncStack.push(f.name);
+        this.effectScopeStack.push(f.effectAnnotation.effects);
+      } else if (fProf.effect === "pure") {
         this.pureFuncStack.push(f.name);
+        this.effectScopeStack.push(["pure"]);
+      } else {
+        this.effectScopeStack.push(this.effectScopeStack.current());
       }
       this.funcScopeDepths.push(this.scopes.length);
       if (f.typeParams && f.typeParams.length > 0) {
@@ -288,7 +325,8 @@ export class Analyzer {
         this.typeParamsStack.pop();
       }
       this.funcScopeDepths.pop();
-      if (fProf.effect === "pure") {
+      this.effectScopeStack.pop();
+      if (isPure) {
         this.pureFuncStack.pop();
       }
       this.funcDepth -= 1;
@@ -344,13 +382,13 @@ export class Analyzer {
             `Functions declared with 'tich ${s.name}' cannot be reassigned.`,
           );
         } else {
-          if (this.pureFuncStack.length > 0 && found) {
+          if (found && !this.effectScopeStack.has("mut")) {
             const minLocalScope = this.funcScopeDepths[this.funcScopeDepths.length - 1] ?? 1;
             if (found.scopeIndex < minLocalScope) {
-              const fnName = this.pureFuncStack[this.pureFuncStack.length - 1];
+              const fnName = this.pureFuncStack[this.pureFuncStack.length - 1] ?? "<pure>";
               this.error(
                 s,
-                `bi-tonal effect error: pure function '${fnName}' cannot mutate outer variable '${s.name}'`,
+                `bi-tonal effect error: pure function '${fnName}' cannot mutate outer variable '${s.name}' (requires '!{mut}' capability)`,
                 `Give '${fnName}' a low-tone or [-ATR] name if it must perform side effects.`,
               );
             }
@@ -396,6 +434,17 @@ export class Analyzer {
         this.loopDepth -= 1;
         break;
       case "IndexAssign":
+        if (!this.effectScopeStack.has("mut") && s.target.kind === "Name") {
+          const found = this.lookupWithDepth(s.target.name);
+          const minLocalScope = this.funcScopeDepths[this.funcScopeDepths.length - 1] ?? 1;
+          if (found && found.scopeIndex < minLocalScope) {
+            const fnName = this.pureFuncStack[this.pureFuncStack.length - 1] ?? "<pure>";
+            this.error(
+              s,
+              `bi-tonal effect error: pure function '${fnName}' cannot mutate outer collection '${s.target.name}' (requires '!{mut}' capability)`,
+            );
+          }
+        }
         this.expr(s.target);
         this.expr(s.index);
         this.expr(s.value);
@@ -406,6 +455,17 @@ export class Analyzer {
         if (s.final !== null) this.block(s.final);
         break;
       case "MemberAssign":
+        if (!this.effectScopeStack.has("mut") && s.target.kind === "Name") {
+          const found = this.lookupWithDepth(s.target.name);
+          const minLocalScope = this.funcScopeDepths[this.funcScopeDepths.length - 1] ?? 1;
+          if (found && found.scopeIndex < minLocalScope) {
+            const fnName = this.pureFuncStack[this.pureFuncStack.length - 1] ?? "<pure>";
+            this.error(
+              s,
+              `bi-tonal effect error: pure function '${fnName}' cannot mutate outer member '${s.target.name}.${s.name}' (requires '!{mut}' capability)`,
+            );
+          }
+        }
         this.expr(s.target);
         this.expr(s.value);
         break;
@@ -493,7 +553,13 @@ export class Analyzer {
         if (s.value !== null) this.expr(s.value);
         break;
       case "SeqBlock":
-        this.block(s.body);
+        if (s.effectAnnotation.explicit) {
+          this.effectScopeStack.push(s.effectAnnotation.effects);
+          this.block(s.body);
+          this.effectScopeStack.pop();
+        } else {
+          this.block(s.body);
+        }
         break;
       case "Break":
       case "Continue":

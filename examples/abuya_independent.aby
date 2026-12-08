@@ -1,0 +1,37 @@
+// ABUYA Independent Language Architecture Showcase (.aby)
+// Single authoritative compiler pipeline -> AbuyaMIR -> Register VM (.abyc) / WASM / LLVM IR
+
+type Result<T, E> = Yie(T) | Ketho(E);
+
+function double_pure(n: I64) -> I64 !{pure} {
+    dwoko n * 2;
+}
+
+function accumulate(&!total: I64, delta: I64) -> I64 !{mut} {
+    chwech acc: I64 = total;
+    acc += delta;
+    dwoko acc;
+}
+
+miyo emit_steps() -> Stream<I64> !{pure} {
+    yield 10;
+    yield 20;
+    yield 30;
+}
+
+function run_demo(&label: String) -> I64 !{mut, io} {
+    chwech ^res: Result<I64, String> = Yie(21);
+    chwech doubled: I64 = nyiso res {
+        Yie(v) => v |> double_pure(),
+        Ketho(err) => 0
+    };
+    chwech ^steps = emit_steps();
+    chwech count: I64 = len(steps);
+    chwech updated: I64 = accumulate(doubled, count);
+    print(label, updated);
+    dwoko updated;
+}
+
+chwech ^title: String = "ABUYA v0.1.0";
+chwech final_score: I64 = run_demo(&title);
+print("Result:", final_score);

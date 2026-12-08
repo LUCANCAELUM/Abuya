@@ -63,6 +63,7 @@ function_declaration = "function", identifier, "(", [ parameter_list ], ")", [ "
 coroutine_declaration= "miyo", identifier, "(", [ parameter_list ], ")", [ "->", type ], [ effect_annotation ], block ;
 parameter            = [ "^" | "&" | "&!" ], identifier, ":", type ;
 effect_annotation    = "!{", [ effect, { ",", effect } ], "}" ;
+block_declaration    = [ effect_annotation ], "{", { statement }, "}" ;
 binding_statement    = "chwech", [ "^" | "&" | "&!" ], identifier, [ ":", type ], "=", expression, ";" ;
 conditional_statement= "nyiso", expression, block, [ "else", block ] ;
 match_expression     = "nyiso", expression, "{", { pattern, [ "if", expression ], "=>", expression, "," }, "}" ;

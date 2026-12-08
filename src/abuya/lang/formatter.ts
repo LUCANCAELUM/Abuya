@@ -138,6 +138,14 @@ function formatCodeFragment(code: string): string {
       seg = seg.replace(/\s*;\s*/g, ";");
       seg = seg.replace(/\s*\{\s*/g, " { ");
       seg = seg.replace(/\s*\}\s*/g, " }");
+      seg = seg.replace(/!\s+\{\s*([^}]*)\s*\}/g, (_m, inner: string) => {
+        const cleaned = inner
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .join(", ");
+        return `!{${cleaned}}`;
+      });
       seg = seg.replace(/\s+/g, " ").trim();
       // Keep '} else {' crisp
       seg = seg.replace(/\}\s*else\s*\{/g, "} else {");

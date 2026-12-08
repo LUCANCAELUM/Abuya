@@ -104,6 +104,48 @@ const ZERO_SPAN: SourceSpan = {
   col: 1,
 };
 
+export type EffectSet = Set<EffectKind>;
+
+export class EffectScopeStack {
+  private readonly stack: EffectSet[];
+
+  constructor(initialEffects: Iterable<EffectKind> = ["pure", "mut", "io"]) {
+    const base = new Set<EffectKind>(initialEffects);
+    base.add("pure");
+    this.stack = [base];
+  }
+
+  push(effects: Iterable<EffectKind>): void {
+    this.stack.push(new Set<EffectKind>(effects));
+  }
+
+  inherit(): void {
+    this.stack.push(new Set<EffectKind>(this.current()));
+  }
+
+  pop(): void {
+    if (this.stack.length > 1) {
+      this.stack.pop();
+    }
+  }
+
+  current(): EffectSet {
+    return this.stack[this.stack.length - 1] ?? new Set<EffectKind>(["pure"]);
+  }
+
+  has(capability: EffectKind): boolean {
+    return this.current().has(capability);
+  }
+
+  depth(): number {
+    return this.stack.length;
+  }
+
+  formatCurrent(): string {
+    return `!{${Array.from(this.current()).join(", ")}}`;
+  }
+}
+
 export class AbuyaSemanticAnalyzer {
   private scopes: Array<Map<string, BindingRecord>> = [new Map()];
   private adtVariants = new Map<string, string[]>([
@@ -111,14 +153,15 @@ export class AbuyaSemanticAnalyzer {
     ["Option", ["Some", "None"]],
   ]);
   private diagnostics: SemanticDiagnostic[] = [];
-  private activeEffects: EffectKind[][];
+  private readonly effectScopeStack: EffectScopeStack;
+  private functionDepth = 0;
   private inferredTypes = new Map<ExprNode, AbuyaType>();
 
   constructor(
     extraBuiltins?: Record<string, { params: AbuyaType[]; ret: AbuyaType; effects: EffectKind[] }>,
     topLevelEffects: EffectKind[] = ["pure", "mut", "io"],
   ) {
-    this.activeEffects = [topLevelEffects.includes("pure") ? topLevelEffects : ["pure", ...topLevelEffects]];
+    this.effectScopeStack = new EffectScopeStack(topLevelEffects);
     const builtins = this.scopes[0];
     const seed = (name: string, params: AbuyaType[], ret: AbuyaType, effects: EffectKind[]) => {
       builtins.set(name, {
@@ -149,12 +192,28 @@ export class AbuyaSemanticAnalyzer {
     this.diagnostics.push({ level: "error", code, message, hint, span });
   }
 
+  private currentEffectSet(): EffectSet {
+    return this.effectScopeStack.current();
+  }
+
+  private pushEffectSet(effects: Iterable<EffectKind>): void {
+    this.effectScopeStack.push(effects);
+  }
+
+  private popEffectSet(): void {
+    this.effectScopeStack.pop();
+  }
+
   private pushScope(): void {
     this.scopes.push(new Map());
+    this.effectScopeStack.inherit();
   }
 
   private popScope(): void {
-    if (this.scopes.length > 1) this.scopes.pop();
+    if (this.scopes.length > 1) {
+      this.scopes.pop();
+      this.effectScopeStack.pop();
+    }
   }
 
   private lookup(name: string): BindingRecord | undefined {
@@ -174,11 +233,13 @@ export class AbuyaSemanticAnalyzer {
           item.variants.map((v) => v.name),
         );
       } else if (item.kind === "FuncDecl") {
+        const declEffects: EffectKind[] =
+          item.effectAnnotation.effects.length > 0 ? item.effectAnnotation.effects : ["pure"];
         const ty: AbuyaType = {
           kind: "Func",
           params: item.params.map((p) => ({ ownership: p.ownership, ty: resolveTypeExpr(p.ty) })),
           ret: item.returnType ? resolveTypeExpr(item.returnType) : { kind: "Prim", name: "Unit" },
-          effects: item.effects.length > 0 ? item.effects : ["pure"],
+          effects: declEffects,
         };
         this.scopes[0].set(item.name, {
           name: item.name,
@@ -186,7 +247,7 @@ export class AbuyaSemanticAnalyzer {
           ownership: "Owned",
           sharedCount: 0,
           scopeDepth: 0,
-          effects: item.effects.length > 0 ? item.effects : ["pure"],
+          effects: declEffects,
           span: item.span,
         });
       }
@@ -213,9 +274,11 @@ export class AbuyaSemanticAnalyzer {
 
   private checkItem(item: ModuleItem): void {
     if (item.kind === "FuncDecl") {
-      const effects: EffectKind[] = item.effects.length > 0 ? item.effects : ["pure"];
-      this.activeEffects.push(effects);
-      this.pushScope();
+      const effects: EffectKind[] =
+        item.effectAnnotation.effects.length > 0 ? item.effectAnnotation.effects : ["pure"];
+      this.pushEffectSet(effects);
+      this.functionDepth += 1;
+      this.scopes.push(new Map());
       const depth = this.scopes.length - 1;
       const top = this.scopes[depth];
       for (const p of item.params) {
@@ -236,8 +299,9 @@ export class AbuyaSemanticAnalyzer {
       for (const s of item.body) {
         this.checkStmt(s);
       }
-      this.popScope();
-      this.activeEffects.pop();
+      this.functionDepth -= 1;
+      this.scopes.pop();
+      this.popEffectSet();
     } else if (item.kind === "Stmt") {
       this.checkStmt(item.stmt);
     }
@@ -271,28 +335,7 @@ export class AbuyaSemanticAnalyzer {
         break;
       }
       case "AssignStmt": {
-        const curEff = this.activeEffects[this.activeEffects.length - 1];
-        if (curEff.includes("pure") && !curEff.includes("mut")) {
-          this.error("E_EFFECT_PURE", "state mutation requires !{mut} in a !{pure} context", stmt.span);
-        }
-        if (stmt.target.kind === "Ident") {
-          const info = this.lookup(stmt.target.name);
-          if (!info) {
-            this.error("E_UNDEF", `undefined binding '${stmt.target.name}'`, stmt.span);
-          } else if (info.ownership === "Moved") {
-            this.error(
-              "E_USE_AFTER_MOVE",
-              `cannot assign to moved value '${stmt.target.name}' (moved at line ${info.movedLine})`,
-              stmt.span,
-            );
-          } else if (info.ownership === "SharedBorrowed") {
-            this.error(
-              "E_MUT_THROUGH_SHARED",
-              `cannot mutate '${stmt.target.name}' through a shared borrow (&)`,
-              stmt.span,
-            );
-          }
-        }
+        this.checkIdentifierMutation(stmt.target, stmt.span);
         this.checkExpr(stmt.value);
         break;
       }
@@ -365,11 +408,34 @@ export class AbuyaSemanticAnalyzer {
       case "ExprStmt":
         this.checkExpr(stmt.expr);
         break;
-      case "Block":
-        this.pushScope();
-        for (const s of stmt.stmts) this.checkStmt(s);
-        this.popScope();
+      case "Block": {
+        const effAnn = stmt.effectAnnotation;
+        if (effAnn.explicit) {
+          const blockEffects: EffectKind[] = effAnn.effects.length > 0 ? effAnn.effects : ["pure"];
+          if (this.functionDepth > 0) {
+            const enclosing = this.currentEffectSet();
+            for (const eff of blockEffects) {
+              if (eff !== "pure" && !enclosing.has(eff)) {
+                this.error(
+                  "E_EFFECT_BLOCK",
+                  `block effect '!{${eff}}' exceeds enclosing scope ${this.effectScopeStack.formatCurrent()}`,
+                  effAnn.span,
+                  `Add '!{${eff}}' to the enclosing function's effect annotation.`,
+                );
+              }
+            }
+          }
+          this.scopes.push(new Map());
+          this.pushEffectSet(blockEffects);
+          for (const s of stmt.stmts) this.checkStmt(s);
+          this.popScope();
+        } else {
+          this.pushScope();
+          for (const s of stmt.stmts) this.checkStmt(s);
+          this.popScope();
+        }
         break;
+      }
     }
   }
 
@@ -469,7 +535,7 @@ export class AbuyaSemanticAnalyzer {
         return lt;
       }
       case "Assign": {
-        this.checkExpr(expr.target);
+        this.checkIdentifierMutation(expr.target, expr.span);
         this.checkExpr(expr.value);
         return { kind: "Prim", name: "Unit" };
       }
@@ -482,16 +548,14 @@ export class AbuyaSemanticAnalyzer {
         if (expr.callee.kind === "Ident") {
           const info = this.lookup(expr.callee.name);
           if (info && info.ty.kind === "Func") {
-            const curEff = this.activeEffects[this.activeEffects.length - 1];
-            if (curEff.includes("pure")) {
-              for (const eff of info.ty.effects) {
-                if (eff !== "pure" && !curEff.includes(eff)) {
-                  this.error(
-                    "E_EFFECT_CALL",
-                    `!{pure} context cannot call '${expr.callee.name}' requiring !{${eff}}`,
-                    expr.span,
-                  );
-                }
+            const curEff = this.currentEffectSet();
+            for (const eff of info.ty.effects) {
+              if (eff !== "pure" && !curEff.has(eff)) {
+                this.error(
+                  "E_EFFECT_CALL",
+                  `!{${Array.from(curEff).join(", ")}} context cannot call '${expr.callee.name}' requiring !{${eff}}`,
+                  expr.span,
+                );
               }
             }
             return info.ty.ret;
@@ -565,6 +629,39 @@ export class AbuyaSemanticAnalyzer {
     } else if (pat.kind === "Ctor") {
       if (!hasGuard) covered.add(pat.name);
       for (const arg of pat.args) this.bindPattern(arg, depth, covered, hasGuard);
+    }
+  }
+
+  private checkIdentifierMutation(target: ExprNode, span: SourceSpan): void {
+    if (!this.effectScopeStack.has("mut")) {
+      const curEff = this.effectScopeStack.current();
+      const targetName = target.kind === "Ident" ? `'${target.name}'` : "target";
+      this.error(
+        curEff.has("pure") ? "E_EFFECT_PURE" : "E_EFFECT_MUT",
+        `assignment to ${targetName} requires '!{mut}' capability (active scope has ${this.effectScopeStack.formatCurrent()})`,
+        span,
+        "Add '!{mut}' to the enclosing function's effect annotation.",
+      );
+    }
+    if (target.kind === "Ident") {
+      const info = this.lookup(target.name);
+      if (!info) {
+        this.error("E_UNDEF", `undefined binding '${target.name}'`, span);
+      } else if (info.ownership === "Moved") {
+        this.error(
+          "E_USE_AFTER_MOVE",
+          `cannot assign to moved value '${target.name}' (moved at line ${info.movedLine})`,
+          span,
+        );
+      } else if (info.ownership === "SharedBorrowed") {
+        this.error(
+          "E_MUT_THROUGH_SHARED",
+          `cannot mutate '${target.name}' through a shared borrow (&)`,
+          span,
+        );
+      }
+    } else {
+      this.checkExpr(target);
     }
   }
 }

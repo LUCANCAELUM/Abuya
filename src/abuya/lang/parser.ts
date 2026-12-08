@@ -1,13 +1,16 @@
-import type {
-  ExprNode,
-  ModuleItem,
-  ParamDecl,
-  PatternArm,
-  PatternNode,
-  ProgramAst,
-  StmtNode,
-  TypeExpr,
-  TypeVariantDecl,
+import {
+  createEffectAnnotation,
+  type BlockNode,
+  type EffectAnnotation,
+  type ExprNode,
+  type ModuleItem,
+  type ParamDecl,
+  type PatternArm,
+  type PatternNode,
+  type ProgramAst,
+  type StmtNode,
+  type TypeExpr,
+  type TypeVariantDecl,
 } from "./ast.js";
 import type { AbuyaToken, Keyword, OwnershipMarker, SourceSpan } from "./lexer.js";
 import type { EffectKind } from "./spec.js";
@@ -195,17 +198,28 @@ export class AbuyaParser {
     if (this.matchVal("->")) {
       returnType = this.parseTypeExpr();
     }
-    let effects: EffectKind[] = [];
+    let effects: EffectKind[] = ["pure"];
+    let effectExplicit = false;
+    let effectSpan = start;
     if (this.peek().kind === "EFFECT") {
-      effects = this.advance().morph.effectMarker ?? [];
+      const effTok = this.advance();
+      effects = effTok.morph.effectMarker ?? [];
+      effectExplicit = true;
+      effectSpan = effTok.morph.sourceSpan;
     }
+    const effectAnnotation = createEffectAnnotation(
+      effects.length > 0 ? effects : ["pure"],
+      effectExplicit,
+      effectSpan,
+    );
     const body = this.parseBlock();
     return {
       kind: "FuncDecl",
       name,
       params,
       returnType,
-      effects,
+      effects: effectAnnotation.effects,
+      effectAnnotation,
       body,
       isCoroutine,
       span: start,
@@ -222,10 +236,25 @@ export class AbuyaParser {
     return stmts;
   }
 
+  private parseBlockNode(): BlockNode {
+    let effectAnnotation: EffectAnnotation;
+    let span: SourceSpan;
+    if (this.peek().kind === "EFFECT") {
+      const effTok = this.advance();
+      const effs = effTok.morph.effectMarker ?? [];
+      effectAnnotation = createEffectAnnotation(effs, true, effTok.morph.sourceSpan);
+      span = effTok.morph.sourceSpan;
+    } else {
+      span = this.peek().morph.sourceSpan;
+      effectAnnotation = createEffectAnnotation([], false, span);
+    }
+    const stmts = this.parseBlock();
+    return { kind: "Block", effectAnnotation, stmts, span };
+  }
+
   private parseStmt(): StmtNode {
-    if (this.checkVal("{")) {
-      const span = this.peek().morph.sourceSpan;
-      return { kind: "Block", stmts: this.parseBlock(), span };
+    if (this.peek().kind === "EFFECT" || this.checkVal("{")) {
+      return this.parseBlockNode();
     }
     if (this.checkKw("Chwech")) {
       const span = this.advance().morph.sourceSpan;

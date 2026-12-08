@@ -4,7 +4,10 @@ import path from "node:path";
 import test from "node:test";
 import { terminologyRegistry, TokenStatus } from "../src/TerminologyRegistry.js";
 import { TerminologyRegistry } from "../src/abuya/TerminologyRegistry.js";
+import { tokenize } from "../src/abuya/lexer.js";
 import { analyzePhase1Source } from "../src/abuya/morphological.js";
+import { parse } from "../src/abuya/parser.js";
+import { Analyzer, EffectScopeStack as LegacyEffectScopeStack } from "../src/abuya/semantic.js";
 import { deserializeAbyc, disassembleBytecode } from "../src/abuya/lang/codegen.js";
 import { AbuyaDebuggerProfiler } from "../src/abuya/lang/debugger.js";
 import { formatAbuya } from "../src/abuya/lang/formatter.js";
@@ -22,7 +25,7 @@ import {
   verifyAbuyaLockfile,
 } from "../src/abuya/lang/pkg.js";
 import { CapabilitySet, CapabilityViolationError, formatRuntimeValue, RegionMemoryManager } from "../src/abuya/lang/runtime.js";
-import { AbuyaSemanticAnalyzer } from "../src/abuya/lang/sema.js";
+import { AbuyaSemanticAnalyzer, EffectScopeStack } from "../src/abuya/lang/sema.js";
 import {
   ABUYA_LANGUAGE_IDENTITY,
   ABUYA_PHASE_SPECS,
@@ -356,3 +359,232 @@ function strict_fn(r: Result<I64, String>) -> I64 !{pure} {
   assert.equal(bad.ok, false);
   assert.ok(bad.diagnostics.some((d) => d.code === "E_EFFECT_PURE"));
 });
+
+test("14. Semantic EffectSet stack enforces 'mut' capability on identifier mutations across scopes", () => {
+  // !{io} without 'mut' must reject identifier mutation
+  const ioNoMut = `
+function log_and_mutate() -> Unit !{io} {
+    chwech x: I64 = 1;
+    x = 2;
+}
+`;
+  const r1 = compileAndRunAbuya(ioNoMut);
+  assert.equal(r1.ok, false);
+  assert.ok(r1.semanticDiagnostics.some((d) => d.code === "E_EFFECT_MUT"));
+
+  const p1 = analyzePhase1Source(ioNoMut);
+  assert.equal(p1.ok, false);
+  assert.ok(p1.diagnostics.some((d) => d.code === "E_EFFECT_MUT"));
+
+  // !{mut} permits identifier mutation even inside nested blocks
+  const withMut = `
+function mutate_ok() -> I64 !{mut} {
+    chwech x: I64 = 1;
+    nyiso adiera {
+        x += 41;
+    }
+    dwoko x;
+}
+print(mutate_ok());
+`;
+  const r2 = compileAndRunAbuya(withMut);
+  assert.equal(r2.ok, true);
+  assert.deepEqual(r2.execution?.stdout, ["42"]);
+});
+
+test("15. EffectScopeStack AST visitor rejects assignments without !{mut} across both .aby and .abu analyzers", () => {
+  const stack = new EffectScopeStack(["pure", "mut"]);
+  assert.equal(stack.has("mut"), true);
+  stack.push(["pure", "io"]);
+  assert.equal(stack.has("mut"), false);
+  stack.inherit();
+  assert.equal(stack.has("mut"), false);
+  assert.equal(stack.depth(), 3);
+  stack.pop();
+  stack.pop();
+  assert.equal(stack.has("mut"), true);
+
+  // Legacy .abu Analyzer EffectScopeStack checks Assign, IndexAssign, and MemberAssign
+  const legacyStack = new LegacyEffectScopeStack(["pure", "mut"]);
+  assert.equal(legacyStack.has("mut"), true);
+  legacyStack.push(["pure"]);
+  assert.equal(legacyStack.has("mut"), false);
+  legacyStack.pop();
+  assert.equal(legacyStack.has("mut"), true);
+
+  const abuPureAssign = [
+    "ket xs = [1, 2, 3]",
+    "tich update_outer(v):",
+    "    xs[0] = v",
+    "    dok xs[0]",
+  ].join("\n");
+  const an = new Analyzer(["pure"]);
+  an.analyze(parse(tokenize(abuPureAssign)));
+  assert.ok(an.errors.some((e) => e.msg.includes("!{mut}") || e.msg.includes("!{pure}")));
+
+  // .aby AbuyaSemanticAnalyzer checks expression-level and statement-level assignments
+  const abyPureExprAssign = `
+function bad_expr_assign() -> Unit !{pure} {
+    chwech x: I64 = 10;
+    (x = 20);
+}
+`;
+  const rExpr = compileAndRunAbuya(abyPureExprAssign);
+  assert.equal(rExpr.ok, false);
+  assert.ok(rExpr.semanticDiagnostics.some((d) => d.code === "E_EFFECT_PURE" || d.code === "E_EFFECT_MUT"));
+});
+
+test("16. Root Abuya.toml, Abuya.lock, and examples/abuya_independent.aby build and execute cleanly", () => {
+  const root = process.cwd();
+  const toml = fs.readFileSync(path.join(root, "Abuya.toml"), "utf8");
+  const lock = JSON.parse(fs.readFileSync(path.join(root, "Abuya.lock"), "utf8"));
+  const src = fs.readFileSync(path.join(root, "examples/abuya_independent.aby"), "utf8");
+
+  const manifest = parseAbuyaToml(toml);
+  assert.equal(manifest.package.entry, "examples/abuya_independent.aby");
+  assert.equal(verifyAbuyaLockfile(manifest, lock).valid, true);
+
+  const built = buildAbuyaProject(toml, src, lock);
+  assert.equal(built.ok, true);
+  assert.deepEqual(built.pipeline.execution?.stdout, ["ABUYA v0.1.0 45", "Result: 45"]);
+  assert.equal(built.pipeline.execution?.memory.liveHandles, 0);
+});
+
+test("17. Mandatory EffectAnnotation on function & block AST declarations supports !{mut}, !{pure}, !{io}, !{net}, and !{sys}", () => {
+  const src = `
+function net_fetch() -> I64 !{net} {
+    dwoko 1;
+}
+function sys_probe() -> I64 !{sys} {
+    dwoko 2;
+}
+function default_pure() -> I64 {
+    dwoko 3;
+}
+function work() -> I64 !{mut, io} {
+    chwech acc: I64 = 10;
+    !{mut} {
+        acc += 32;
+    }
+    !{pure} {
+        chwech tmp: I64 = acc;
+    }
+    {
+        print(acc);
+    }
+    dwoko acc;
+}
+!{net} {
+    chwech a: I64 = net_fetch();
+}
+!{sys} {
+    chwech b: I64 = sys_probe();
+}
+!{mut, io} {
+    print(work());
+}
+`;
+  const { tokens, errors: lexErrors } = tokenizeAbuya(src);
+  assert.equal(lexErrors.length, 0);
+  const { program, errors: parseErrors } = new AbuyaParser(tokens).parseProgram();
+  assert.equal(parseErrors.length, 0);
+
+  const fns = program.items.filter((it) => it.kind === "FuncDecl");
+  assert.equal(fns.length, 4);
+  assert.deepEqual(fns[0].effectAnnotation.tokens, ["!{net}"]);
+  assert.equal(fns[0].effectAnnotation.explicit, true);
+  assert.deepEqual(fns[1].effectAnnotation.tokens, ["!{sys}"]);
+  assert.deepEqual(fns[2].effectAnnotation.tokens, ["!{pure}"]);
+  assert.equal(fns[2].effectAnnotation.explicit, false);
+  assert.deepEqual(fns[3].effectAnnotation.tokens, ["!{mut}", "!{io}"]);
+
+  const workBlocks = fns[3].body.filter((s) => s.kind === "Block");
+  assert.equal(workBlocks.length, 3);
+  assert.deepEqual(workBlocks[0].effectAnnotation.tokens, ["!{mut}"]);
+  assert.equal(workBlocks[0].effectAnnotation.explicit, true);
+  assert.deepEqual(workBlocks[1].effectAnnotation.tokens, ["!{pure}"]);
+  assert.equal(workBlocks[2].effectAnnotation.explicit, false);
+  assert.deepEqual(workBlocks[2].effectAnnotation.tokens, []);
+
+  const topBlocks = program.items.filter((it) => it.kind === "Stmt" && it.stmt.kind === "Block");
+  assert.equal(topBlocks.length, 3);
+  if (topBlocks[0].kind === "Stmt" && topBlocks[0].stmt.kind === "Block") {
+    assert.deepEqual(topBlocks[0].stmt.effectAnnotation.tokens, ["!{net}"]);
+  }
+  if (topBlocks[1].kind === "Stmt" && topBlocks[1].stmt.kind === "Block") {
+    assert.deepEqual(topBlocks[1].stmt.effectAnnotation.tokens, ["!{sys}"]);
+  }
+  if (topBlocks[2].kind === "Stmt" && topBlocks[2].stmt.kind === "Block") {
+    assert.deepEqual(topBlocks[2].stmt.effectAnnotation.tokens, ["!{mut}", "!{io}"]);
+  }
+
+  // Execution passes cleanly
+  const run = compileAndRunAbuya(src, { target: "vm", capabilities: ["pure", "mut", "io", "net", "sys"] });
+  assert.equal(run.ok, true);
+  assert.deepEqual(run.execution?.stdout, ["42", "42"]);
+
+  // !{io} block without !{mut} cannot call work() which requires !{mut, io}
+  const ioCallsMut = compileAndRunAbuya(
+    `
+function work() -> I64 !{mut, io} {
+    chwech x: I64 = 1;
+    x += 1;
+    print(x);
+    dwoko x;
+}
+!{io} {
+    print(work());
+}
+`,
+    { target: "vm", capabilities: ["pure", "mut", "io"] },
+  );
+  assert.equal(ioCallsMut.ok, false);
+  assert.ok(ioCallsMut.semanticDiagnostics.some((d) => d.code === "E_EFFECT_CALL"));
+
+  // Mutation inside !{pure} block inside !{mut} function is rejected
+  const pureBlockMut = `
+function f() -> I64 !{mut} {
+    chwech x: I64 = 1;
+    !{pure} {
+        x = 2;
+    }
+    dwoko x;
+}
+`;
+  const rPureBlk = compileAndRunAbuya(pureBlockMut);
+  assert.equal(rPureBlk.ok, false);
+  assert.ok(rPureBlk.semanticDiagnostics.some((d) => d.code === "E_EFFECT_PURE"));
+
+  // Escalating !{mut} block inside !{pure} function is rejected
+  const escalateBlock = `
+function f() -> I64 !{pure} {
+    chwech x: I64 = 1;
+    !{mut} {
+        x = 2;
+    }
+    dwoko x;
+}
+`;
+  const rEsc = compileAndRunAbuya(escalateBlock);
+  assert.equal(rEsc.ok, false);
+  assert.ok(rEsc.semanticDiagnostics.some((d) => d.code === "E_EFFECT_BLOCK"));
+
+  // Legacy .abu AST also populates mandatory effectAnnotation on FuncDef and SeqBlock
+  const abuProg = parse(
+    tokenize(
+      [
+        "tich helper(x) !{pure}:",
+        "    dok x",
+        "chwech !{mut}:",
+        "    ket y = 1",
+      ].join("\n"),
+    ),
+  );
+  const fnNode = abuProg.body[0];
+  const blkNode = abuProg.body[1];
+  assert.equal(fnNode.kind, "FuncDef");
+  assert.deepEqual(fnNode.effectAnnotation.tokens, ["!{pure}"]);
+  assert.equal(blkNode.kind, "SeqBlock");
+  assert.deepEqual(blkNode.effectAnnotation.tokens, ["!{mut}"]);
+});
+

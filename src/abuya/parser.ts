@@ -157,6 +157,7 @@ class Parser {
       this.advance();
       returnType = this.typeName();
     }
+    const effectAnnotation = this.parseOptionalEffectAnnotation(pos.line, pos.col);
     return {
       kind: "FuncDef",
       name,
@@ -167,8 +168,23 @@ class Parser {
       ...(paramTypes.some((x) => x !== null) ? { paramTypes } : {}),
       ...(returnType ? { returnType } : {}),
       ...(isAsync ? { async: true } : {}),
+      effectAnnotation,
       ...pos,
     };
+  }
+
+  private parseOptionalEffectAnnotation(line: number, col: number): A.EffectAnnotation {
+    if (this.peek().type === "EFFECT") {
+      const tok = this.advance();
+      const raw = String(tok.value ?? "");
+      const inner = raw.slice(2, -1);
+      const effs = inner
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean) as A.EffectKind[];
+      return A.makeLegacyEffectAnnotation(effs.length > 0 ? effs : ["pure"], true, tok.line, tok.col);
+    }
+    return A.makeLegacyEffectAnnotation([], false, line, col);
   }
 
   private statement(): A.Stmt {
@@ -454,22 +470,26 @@ class Parser {
         return { kind: "Yield", value: v, ...pos };
       }
       if (c === "seq_block") {
-        if (this.isOp(":", 1)) {
+        if (this.isOp(":", 1) || this.peek(1).type === "EFFECT") {
           this.advance();
+          const effectAnnotation = this.parseOptionalEffectAnnotation(pos.line, pos.col);
           return {
             kind: "SeqBlock",
             label: null,
             body: this.block("sequence ('chwech')", "Syntax: chwech:\n    ..."),
+            effectAnnotation,
             ...pos,
           };
         }
-        if (this.peek(1).type === "ID" && this.isOp(":", 2)) {
+        if (this.peek(1).type === "ID" && (this.isOp(":", 2) || this.peek(2).type === "EFFECT")) {
           this.advance();
           const label = String(this.advance().value);
+          const effectAnnotation = this.parseOptionalEffectAnnotation(pos.line, pos.col);
           return {
             kind: "SeqBlock",
             label,
             body: this.block("sequence ('chwech')", "Syntax: chwech name:\n    ..."),
+            effectAnnotation,
             ...pos,
           };
         }

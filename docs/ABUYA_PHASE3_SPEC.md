@@ -22,13 +22,13 @@ Phase 3 lowers `AbuyaToken[]` streams into a strongly typed `ProgramAst` without
 - **Module Items (`ModuleItem`):**
   - `Import`: `import path.to.mod [as alias];`
   - `TypeDecl`: `type Result<T, E> = Yie(T) | Ketho(E);`
-  - `FuncDecl`: `function` / `miyo` declarations with `ParamDecl[]` (including `^`/`&`/`&!` ownership markers), optional `-> TypeExpr`, explicit `!{...}` effects, `isCoroutine` flag, and `StmtNode[]` body
+  - `FuncDecl` (`FuncDeclNode`): `function` / `miyo` declarations with `ParamDecl[]` (including `^`/`&`/`&!` ownership markers), optional `-> TypeExpr`, mandatory `effectAnnotation: EffectAnnotation` (`!{pure}`, `!{mut}`, `!{io}`, `!{net}`, `!{sys}`, `!{clock}`, `!{unsafe}`), `isCoroutine` flag, and `StmtNode[]` body
   - `Stmt`: top-level statements
 - **Statements (`StmtNode`):**
   - `Binding` (`chwech [^|&|&!] name [: Type] = expr;`)
   - `AssignStmt` (`=`, `+=`, `-=`, `*=`, `/=`)
   - `Conditional` (`nyiso cond { ... } [else { ... }]`)
-  - `While`, `For`, `Repeat`, `Return` (`dwoko`), `Yield` (`yield`), `ExprStmt`, `Block`
+  - `While`, `For`, `Repeat`, `Return` (`dwoko`), `Yield` (`yield`), `ExprStmt`, `Block` (`BlockNode` with mandatory `effectAnnotation: EffectAnnotation`, supporting explicit `!{...} { ... }` blocks)
 - **Expressions (`ExprNode`):**
   - Literals (`Int`, `Float`, `Str`, `Bool`), `Ident`, `Array`
   - `Unary`, `Morph` (`^`/`&`/`&!`), `Binary`, `Assign`, `Pipe` (`|>`)

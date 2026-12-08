@@ -15,8 +15,10 @@ export interface VmStepSnapshot {
   step: number;
   fnName: string;
   ip: number;
+  line: number;
   op: BytecodeOp;
   registers: Record<string, string>;
+  stdout: string[];
   liveHandles: number;
   liveBytes: number;
 }
@@ -168,8 +170,10 @@ export class RegisterVm {
           step,
           fnName: fn.name,
           ip,
+          line: fn.lines?.[ip] ?? 1,
           op: inst,
           registers: regView,
+          stdout: [...stdout],
           liveHandles: mem.liveHandles,
           liveBytes: mem.liveBytes,
         });
@@ -259,7 +263,7 @@ export class RegisterVm {
         }
         case "PRINT": {
           this.capabilities.require("io", "print");
-          stdout.push(inst.args.map((r) => formatRuntimeValue(regs[r])).join(" "));
+          stdout.push(inst.args.map((r) => formatRuntimeValue(unwrapBorrow(regs[r]))).join(" "));
           break;
         }
         case "JMP":

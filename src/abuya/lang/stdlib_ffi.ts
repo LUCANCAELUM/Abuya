@@ -69,7 +69,7 @@ export class FfiRegistry {
       arity: "variadic",
       description: "Write formatted values to stdout.",
       impl: (args, ctx) => {
-        ctx.stdout.push(args.map(formatRuntimeValue).join(" "));
+        ctx.stdout.push(args.map((v) => formatRuntimeValue(v.kind === "Borrow" ? v.value : v)).join(" "));
         return { kind: "Unit" };
       },
     });
@@ -81,7 +81,7 @@ export class FfiRegistry {
       arity: "variadic",
       description: "Write formatted values followed by newline.",
       impl: (args, ctx) => {
-        ctx.stdout.push(args.map(formatRuntimeValue).join(" "));
+        ctx.stdout.push(args.map((v) => formatRuntimeValue(v.kind === "Borrow" ? v.value : v)).join(" "));
         return { kind: "Unit" };
       },
     });

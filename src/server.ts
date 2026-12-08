@@ -29,13 +29,15 @@ function loadExamples(): { main: Record<string, string>; tests: Record<string, s
   try {
     const files = fs
       .readdirSync(EXAMPLES_DIR)
-      .filter((f) => f.endsWith(".abu") && !f.endsWith(".test.abu"))
+      .filter((f) => (f.endsWith(".abu") || f.endsWith(".aby")) && !f.endsWith(".test.abu"))
       .sort();
     for (const file of files) {
       main[file] = fs.readFileSync(path.join(EXAMPLES_DIR, file), "utf-8");
-      const testPath = path.join(EXAMPLES_DIR, file.slice(0, -4) + ".test.abu");
-      if (fs.existsSync(testPath)) {
-        tests[file] = fs.readFileSync(testPath, "utf-8");
+      if (file.endsWith(".abu")) {
+        const testPath = path.join(EXAMPLES_DIR, file.slice(0, -4) + ".test.abu");
+        if (fs.existsSync(testPath)) {
+          tests[file] = fs.readFileSync(testPath, "utf-8");
+        }
       }
     }
   } catch {
@@ -585,7 +587,7 @@ const PAGE = `<!doctype html>
 <div class="workspace">
   <div class="pane">
     <div class="pane-head">
-      <span>Code <span class="pane-sub">main.abu · click gutter for breakpoints</span></span>
+      <span>Code <span id="main-file-label" class="pane-sub">main.abu · click gutter for breakpoints</span></span>
       <span class="pane-sub">Ctrl+Enter to run</span>
     </div>
     <div id="editor"></div>
@@ -601,14 +603,15 @@ const PAGE = `<!doctype html>
 <div class="toolbar">
   <button id=run class="primary">Run</button>
   <button id=run-vm class="vm-btn" type="button" title="Run on Abuya Bytecode VM">Run VM</button>
-  <button id=run-wasm class="wasm-btn" type="button" title="Compile to WebAssembly entirely in-browser and execute client-side">WASM (Browser)</button>
-  <select id=browser-target aria-label="In-browser compile target" style="border:1px solid #cbd5e1;border-radius:8px;padding:7px 9px;font-size:13px;background:#fff;color:#0f172a">
-    <option value="wat">Browser: WAT</option>
-    <option value="ssa">Browser: SSA</option>
-    <option value="c">Browser: C99</option>
-    <option value="llvm">Browser: LLVM IR</option>
+  <button id=run-wasm class="wasm-btn" type="button" title="Compile and execute WebAssembly target">WASM (Browser)</button>
+  <select id=browser-target aria-label="Compile target" style="border:1px solid #cbd5e1;border-radius:8px;padding:7px 9px;font-size:13px;background:#fff;color:#0f172a">
+    <option value="wat">Target: WAT</option>
+    <option value="ssa">Target: SSA / MIR</option>
+    <option value="c">Target: C99 / .abyc</option>
+    <option value="llvm">Target: LLVM IR</option>
   </select>
-  <button id=compile-browser class="subtle" type="button" title="Compile in-browser (WAT, SSA CFG, C99, or LLVM IR) with zero server roundtrip">Compile (Browser)</button>
+  <button id=compile-browser class="subtle" type="button" title="Inspect compiled IR or disassembly">Inspect IR</button>
+  <button id=fmt-btn class="subtle" type="button" title="Format .aby source via authoritative compiler formatter">Format .aby</button>
   <button id=run-gpu class="wasm-btn" type="button" title="Probe WebGPU hardware adapter and run WGSL compute kernel">GPU (WebGPU)</button>
   <button id=debug-start class="dbg-btn" type="button">Debug</button>
   <button id=nyis-btn class="nyis-btn" type="button" title="Nyis: Picha mar lokruok mar gik gi D3.js">Nyis (D3)</button>
@@ -799,6 +802,19 @@ function insertSnippetIntoEditor(text,targetKind){
   ed.focus();
 }
 
+const mainFileLabel=document.getElementById('main-file-label');
+function isAbyProgram(){
+  if(ex.value&&ex.value.endsWith('.aby'))return true;
+  const code=getCode();
+  return /\\b(chwech\\s+[\\^&]|function\\s+\\w+\\s*\\(|type\\s+\\w+\\s*<|\\!\\{(?:pure|mut|io|net|sys|clock|unsafe))/.test(code);
+}
+function updateMainFileLabel(){
+  if(!mainFileLabel)return;
+  const name=ex.value||(isAbyProgram()?'main.aby':'main.abu');
+  mainFileLabel.textContent=name+' · click gutter for breakpoints';
+}
+updateMainFileLabel();
+
 ex.onchange=()=>{
   stopDebugger();
   nyisPanel.className='nyis-panel';
@@ -808,6 +824,7 @@ ex.onchange=()=>{
   refreshDebugDecorations();
   setCode(EX[ex.value]||'');
   setTests(EX_TESTS[ex.value]||DEFAULT_TESTS);
+  updateMainFileLabel();
   outEl.textContent='';
   resultsEl.className='results';
   resultsEl.replaceChildren();
@@ -917,11 +934,45 @@ function renderTestResults(res){
   }
 }
 
+function mapAbyDiagnostics(res){
+  const list=[
+    ...(Array.isArray(res.lexErrors)?res.lexErrors:[]),
+    ...(Array.isArray(res.parseErrors)?res.parseErrors:[]),
+    ...(Array.isArray(res.semanticDiagnostics)?res.semanticDiagnostics:[])
+  ];
+  return list.map(d=>({
+    kind:'aby',
+    severity:d.level==='warning'?'warning':'error',
+    message:'['+(d.code||'ABY')+'] '+d.message,
+    hint:d.hint,
+    line:d.span?d.span.line:1,
+    col:d.span?d.span.col:1
+  }));
+}
+
 async function runCode(engine){
   stopDebugger();
   clearMarkers(testEditor);
   resultsEl.className='results';
   resultsEl.replaceChildren();
+  updateMainFileLabel();
+  if(isAbyProgram()){
+    const r=await fetch('/api/abuya/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:getCode(),target:'all'})});
+    const j=await r.json();
+    const diags=mapAbyDiagnostics(j);
+    applyMarkers(editor,diags);
+    if(!j.ok){
+      const lines=diags.map(d=>'line '+d.line+':'+d.col+' '+d.message+(d.hint?' ('+d.hint+')':''));
+      if(j.execution&&j.execution.error)lines.push(j.execution.error);
+      outEl.textContent=lines.join('\\n')||'ABUYA compilation failed.';
+      return;
+    }
+    const stdout=j.execution&&Array.isArray(j.execution.stdout)?j.execution.stdout.join('\\n'):'';
+    const mem=j.execution&&j.execution.memory?j.execution.memory:{liveHandles:0,totalDropped:0};
+    const opt=j.optimizationStats||{foldedConstants:0,deadInstsRemoved:0};
+    outEl.textContent='[ABUYA Register VM | .abyc '+j.abycBytesLength+' bytes | MIR folded='+opt.foldedConstants+' dce='+opt.deadInstsRemoved+' | dropped='+mem.totalDropped+' live='+mem.liveHandles+']\\n'+(stdout?stdout+'\\n':'');
+    return;
+  }
   const r=await fetch('/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:getCode(),lang:lang.value,engine:engine||'interp'})});
   const j=await r.json();
   outEl.textContent=(j.stdout||'')+(j.stderr||'')+(j.error||'');
@@ -934,6 +985,28 @@ async function runWasmInBrowser(){
   resultsEl.className='results';
   resultsEl.replaceChildren();
   const code=getCode();
+  if(isAbyProgram()){
+    const r=await fetch('/api/abuya/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,target:'wasm'})});
+    const j=await r.json();
+    const diags=mapAbyDiagnostics(j);
+    applyMarkers(editor,diags);
+    if(!j.ok||!j.wasmBytesBase64){
+      outEl.textContent=diags.map(d=>'line '+d.line+':'+d.col+' '+d.message).join('\\n')||'ABUYA WASM compilation failed';
+      return;
+    }
+    const raw=atob(j.wasmBytesBase64);
+    const bytes=new Uint8Array(raw.length);
+    for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+    try{
+      const mod=await WebAssembly.compile(bytes);
+      const exportsList=WebAssembly.Module.exports(mod).map(e=>e.name+'('+e.kind+')');
+      const stdout=j.execution&&Array.isArray(j.execution.stdout)?j.execution.stdout.join('\\n'):'';
+      outEl.textContent='[ABUYA MIR -> WebAssembly '+bytes.length+' bytes | exports: '+exportsList.join(', ')+']\\n'+(stdout?stdout+'\\n':'')+'\\n'+(j.wasmWat||'');
+    }catch(ex){
+      outEl.textContent='WASM verification error: '+(ex&&ex.message?ex.message:String(ex));
+    }
+    return;
+  }
   if(window.AbuyaBrowserCompiler){
     if(DOCS_DATA&&Array.isArray(DOCS_DATA.entries))window.AbuyaBrowserCompiler.setVocabulary(DOCS_DATA.entries);
     const comp=window.AbuyaBrowserCompiler.compile(code,{target:'wasm'});
@@ -986,13 +1059,28 @@ async function runWasmInBrowser(){
   }
 }
 
-function runBrowserCompileInspect(){
+async function runBrowserCompileInspect(){
   stopDebugger();
   clearMarkers(testEditor);
   resultsEl.className='results';
   resultsEl.replaceChildren();
   const sel=document.getElementById('browser-target');
   const mode=sel?sel.value:'ssa';
+  if(isAbyProgram()){
+    const r=await fetch('/api/abuya/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:getCode(),target:'all'})});
+    const j=await r.json();
+    const diags=mapAbyDiagnostics(j);
+    applyMarkers(editor,diags);
+    if(!j.ok){
+      outEl.textContent=diags.map(d=>'line '+d.line+':'+d.col+' '+d.message).join('\\n')||'ABUYA compilation failed';
+      return;
+    }
+    if(mode==='wat')outEl.textContent=j.wasmWat||'';
+    else if(mode==='ssa')outEl.textContent=j.mirText||'';
+    else if(mode==='c')outEl.textContent=j.disassembly||'';
+    else if(mode==='llvm')outEl.textContent=j.llvmIr||'';
+    return;
+  }
   if(!window.AbuyaBrowserCompiler){
     outEl.textContent='Browser compiler script not loaded.';
     return;
@@ -1012,6 +1100,15 @@ function runBrowserCompileInspect(){
   else if(mode==='ssa')outEl.textContent=header+warns+(comp.ssaText||'');
   else if(mode==='c')outEl.textContent=header+warns+(comp.code||'');
   else if(mode==='llvm')outEl.textContent=header+warns+(comp.ir||'');
+}
+
+async function formatAbySource(){
+  const r=await fetch('/api/abuya/format',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:getCode()})});
+  const j=await r.json();
+  if(typeof j.formatted==='string'){
+    setCode(j.formatted);
+    outEl.textContent='Formatted via ABUYA compiler formatter.';
+  }
 }
 
 const ndikPanel=document.getElementById('ndik-panel');
@@ -1252,6 +1349,7 @@ document.getElementById('run').onclick=()=>runCode('interp');
 document.getElementById('run-vm').onclick=()=>runCode('vm');
 document.getElementById('run-wasm').onclick=runWasmInBrowser;
 document.getElementById('compile-browser').onclick=runBrowserCompileInspect;
+document.getElementById('fmt-btn').onclick=formatAbySource;
 document.getElementById('run-gpu').onclick=runWebGpuBridge;
 document.getElementById('ndik-btn').onclick=runNdik;
 document.getElementById('run-tests').onclick=runTests;
@@ -1324,7 +1422,7 @@ function parseNumericVal(str,type){
     if(str==='adier')return 1;
     if(str==='miriambo')return 0;
   }
-  if(/^[+-]?\d+(?:\.\d+)?$/.test(str)){
+  if(/^[+-]?\\d+(?:\\.\\d+)?$/.test(str)){
     const n=Number(str);
     return Number.isFinite(n)?n:null;
   }
@@ -1857,7 +1955,7 @@ function renderDebuggerState(){
   dbgStackEl.replaceChildren();
   const frames=(Array.isArray(frame.stack)?frame.stack.slice().reverse():[]);
   const stackItems=frames.map(f=>({label:'tich '+f.name,line:f.line,isTop:false}));
-  stackItems.push({label:'<module> main.abu',line:frame.line,isTop:false});
+  stackItems.push({label:'<module> '+(isAbyProgram()?(ex.value||'main.aby'):'main.abu'),line:frame.line,isTop:false});
   if(stackItems.length>0)stackItems[0].isTop=true;
   for(const sf of stackItems){
     const li=document.createElement('li');
@@ -1910,6 +2008,52 @@ async function startDebugger(){
   clearMarkers(testEditor);
   resultsEl.className='results';
   resultsEl.replaceChildren();
+  if(isAbyProgram()){
+    const r=await fetch('/api/abuya/debug',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({code:getCode()})
+    });
+    const j=await r.json();
+    const diags=mapAbyDiagnostics(j);
+    applyMarkers(editor,diags);
+    if(!j.ok||!Array.isArray(j.snapshots)||j.snapshots.length===0){
+      outEl.textContent=diags.map(d=>'line '+d.line+':'+d.col+' '+d.message).join('\\n')||'ABUYA debugger failed';
+      stopDebugger();
+      return;
+    }
+    const stdout=j.execution&&Array.isArray(j.execution.stdout)?j.execution.stdout.join('\\n'):'';
+    let prevRegsByFn={};
+    dbgSteps=j.snapshots.map((s,idx)=>{
+      const ln=s.line||1;
+      const prevRegs=prevRegsByFn[s.fnName]||{};
+      const curRegs=s.registers||{};
+      const vars=Object.entries(curRegs).map(([name,value])=>({
+        name,
+        value:String(value),
+        type:'reg',
+        changed:prevRegs[name]!==undefined&&prevRegs[name]!==String(value)
+      }));
+      prevRegsByFn[s.fnName]=Object.fromEntries(Object.entries(curRegs).map(([k,v])=>[k,String(v)]));
+      const stepOut=Array.isArray(s.stdout)?s.stdout.join('\\n'):stdout;
+      return{
+        event:idx===j.snapshots.length-1?'finished':'step',
+        line:ln,
+        depth:s.fnName==='__main__'?0:1,
+        stmtLabel:s.fnName+' @ip='+s.ip+' '+s.op.op+' (live='+s.liveHandles+' handles)',
+        stdout:stepOut,
+        stack:s.fnName==='__main__'?[]:[{name:s.fnName,line:ln}],
+        scopes:[{name:'Registers ('+s.fnName+')',vars}]
+      };
+    });
+    dbgTruncated=false;
+    dbgActive=true;
+    dbgIdx=findInitialStepIndex();
+    const prof=j.profile||{};
+    outEl.textContent='[ABUYA Profiler | steps='+(prof.totalSteps||0)+' drops='+(prof.dropCount||0)+' peakBytes='+(prof.peakLiveBytes||0)+']\\n'+(stdout?stdout+'\\n':'');
+    renderDebuggerState();
+    return;
+  }
   const r=await fetch('/debug',{
     method:'POST',
     headers:{'Content-Type':'application/json'},
@@ -2424,6 +2568,7 @@ require(['vs/editor/editor.main'],function(){
   testEditor.onDidFocusEditorWidget(()=>{activeEditorKind='tests';});
   editor.onDidChangeModelContent(()=>{
     clearMarkers(editor);
+    updateMainFileLabel();
     if(dbgActive)stopDebugger();
     refreshDebugDecorations();
   });

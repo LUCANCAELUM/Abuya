@@ -28,6 +28,7 @@ export type MirInstruction =
 export interface MirBasicBlock {
   label: string;
   instructions: MirInstruction[];
+  lines?: number[];
 }
 
 export interface MirFunction {
@@ -55,9 +56,10 @@ class MirBuilder {
   private blocks: MirBasicBlock[] = [];
   private current: MirBasicBlock;
   private scopeBindings: string[][] = [[]];
+  private currentLine = 1;
 
   constructor(label = "entry") {
-    this.current = { label, instructions: [] };
+    this.current = { label, instructions: [], lines: [] };
     this.blocks.push(this.current);
   }
 
@@ -68,7 +70,7 @@ class MirBuilder {
 
   newBlock(prefix: string): MirBasicBlock {
     this.blockCounter += 1;
-    const bb: MirBasicBlock = { label: `${prefix}_${this.blockCounter}`, instructions: [] };
+    const bb: MirBasicBlock = { label: `${prefix}_${this.blockCounter}`, instructions: [], lines: [] };
     this.blocks.push(bb);
     return bb;
   }
@@ -79,6 +81,8 @@ class MirBuilder {
 
   emit(inst: MirInstruction): void {
     this.current.instructions.push(inst);
+    if (!this.current.lines) this.current.lines = [];
+    this.current.lines.push(this.currentLine);
   }
 
   pushScope(): void {
@@ -110,6 +114,7 @@ class MirBuilder {
   }
 
   lowerStmt(stmt: StmtNode): void {
+    if (stmt.span?.line) this.currentLine = stmt.span.line;
     switch (stmt.kind) {
       case "Binding": {
         const rhs = this.lowerExpr(stmt.value);
@@ -287,6 +292,7 @@ class MirBuilder {
   }
 
   lowerExpr(expr: ExprNode): string {
+    if (expr.span?.line) this.currentLine = expr.span.line;
     switch (expr.kind) {
       case "Int": {
         const d = this.newTemp();
@@ -464,7 +470,7 @@ export function lowerAstToMir(program: ProgramAst): MirModule {
       functions.push({
         name: item.name,
         params: item.params.map((p) => p.name),
-        effects: item.effects.length > 0 ? item.effects : ["pure"],
+        effects: item.effectAnnotation.effects.length > 0 ? item.effectAnnotation.effects : ["pure"],
         isCoroutine: item.isCoroutine,
         blocks: fb.finish(true),
       });
@@ -504,8 +510,11 @@ export function optimizeMir(mir: MirModule): MirModule {
 
     for (const bb of fn.blocks) {
       const insts: MirInstruction[] = [];
+      const instLines: number[] = [];
       let terminated = false;
-      for (const inst of bb.instructions) {
+      for (let ii = 0; ii < bb.instructions.length; ii++) {
+        const inst = bb.instructions[ii];
+        const line = bb.lines?.[ii] ?? 1;
         if (terminated) {
           removedDeadInstructions += 1;
           continue;
@@ -513,6 +522,7 @@ export function optimizeMir(mir: MirModule): MirModule {
         if (inst.op === "ConstInt") {
           intConsts.set(inst.dest, inst.value);
           insts.push(inst);
+          instLines.push(line);
         } else if (inst.op === "BinOp" && intConsts.has(inst.left) && intConsts.has(inst.right)) {
           const l = intConsts.get(inst.left)!;
           const r = intConsts.get(inst.right)!;
@@ -526,17 +536,20 @@ export function optimizeMir(mir: MirModule): MirModule {
             foldedConstants += 1;
             intConsts.set(inst.dest, folded);
             insts.push({ op: "ConstInt", dest: inst.dest, value: folded });
+            instLines.push(line);
             continue;
           }
           insts.push(inst);
+          instLines.push(line);
         } else {
           insts.push(inst);
+          instLines.push(line);
           if (inst.op === "Return" || inst.op === "Jump" || inst.op === "Branch") {
             terminated = true;
           }
         }
       }
-      newBlocks.push({ label: bb.label, instructions: insts });
+      newBlocks.push({ label: bb.label, instructions: insts, lines: instLines });
     }
 
     // Reachability pruning from entry block

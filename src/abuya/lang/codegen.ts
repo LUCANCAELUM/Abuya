@@ -37,6 +37,7 @@ export interface BytecodeFunction {
   effects: EffectKind[];
   isCoroutine: boolean;
   code: BytecodeOp[];
+  lines?: number[];
 }
 
 export interface AbuyaBytecodeModule {
@@ -78,11 +79,14 @@ export function compileMirToBytecode(mir: MirModule): AbuyaBytecodeModule {
     const paramRegs = fn.params.map((p) => getReg(p));
     const blockOffsets = new Map<string, number>();
     const code: BytecodeOp[] = [];
+    const lines: number[] = [];
     const pendingPatches: Array<{ instrIdx: number; targetBb: string; kind: "JMP" | "JZ" }> = [];
 
     for (const bb of fn.blocks) {
       blockOffsets.set(bb.label, code.length);
-      for (const inst of bb.instructions) {
+      for (let ii = 0; ii < bb.instructions.length; ii++) {
+        const inst = bb.instructions[ii];
+        const line = bb.lines?.[ii] ?? 1;
         switch (inst.op) {
           case "ConstInt": {
             const constIdx = internConst({ kind: "Int", value: inst.value.toString() });
@@ -222,6 +226,7 @@ export function compileMirToBytecode(mir: MirModule): AbuyaBytecodeModule {
             code.push({ op: "RET", src: inst.src ? getReg(inst.src) : null });
             break;
         }
+        while (lines.length < code.length) lines.push(line);
       }
     }
 
@@ -242,6 +247,7 @@ export function compileMirToBytecode(mir: MirModule): AbuyaBytecodeModule {
       effects: [...fn.effects],
       isCoroutine: fn.isCoroutine,
       code,
+      lines,
     });
   }
 

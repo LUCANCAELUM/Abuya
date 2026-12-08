@@ -1,3 +1,35 @@
+import type { EffectAnnotation, EffectToken } from "./lang/ast.js";
+import type { EffectKind } from "./lang/spec.js";
+
+export type { EffectAnnotation, EffectKind, EffectToken };
+
+export function makeLegacyEffectAnnotation(
+  effects: EffectKind[],
+  explicit: boolean,
+  line: number,
+  col: number,
+): EffectAnnotation {
+  const unique: EffectKind[] = [];
+  for (const e of effects) {
+    if (!unique.includes(e)) unique.push(e);
+  }
+  return {
+    effects: unique,
+    tokens: unique.map((e) => `!{${e}}` as EffectToken),
+    explicit,
+    span: {
+      byteStart: 0,
+      byteEnd: 0,
+      scalarStart: 0,
+      scalarEnd: 0,
+      graphemeStart: 0,
+      graphemeEnd: 0,
+      line,
+      col,
+    },
+  };
+}
+
 export interface Pos {
   line: number;
   col: number;
@@ -71,6 +103,7 @@ export interface FuncDef extends Pos {
   paramTypes?: (string | null)[];
   returnType?: string | null;
   async?: boolean;
+  effectAnnotation: EffectAnnotation;
 }
 export interface Return extends Pos { kind: "Return"; value: Expr | null }
 export interface Break extends Pos { kind: "Break" }
@@ -118,4 +151,9 @@ export interface POr extends Pos { kind: "POr"; alts: Pattern[] }
 export interface Match extends Pos { kind: "Match"; subject: Expr; cases: [Pattern, Stmt[]][] }
 export interface InterfaceDef extends Pos { kind: "InterfaceDef"; name: string; methods: [string, number][] }
 export interface Yield extends Pos { kind: "Yield"; value: Expr | null }
-export interface SeqBlock extends Pos { kind: "SeqBlock"; label: string | null; body: Stmt[] }
+export interface SeqBlock extends Pos {
+  kind: "SeqBlock";
+  label: string | null;
+  body: Stmt[];
+  effectAnnotation: EffectAnnotation;
+}
