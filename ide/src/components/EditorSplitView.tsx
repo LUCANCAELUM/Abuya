@@ -1,8 +1,23 @@
-import React, { useState } from "react";
-import { X, Map as MapIcon, FileCode2, Columns2, FlaskConical, Archive, Image as ImageIcon, Binary } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  X,
+  Map as MapIcon,
+  FileCode2,
+  Columns2,
+  FlaskConical,
+  Archive,
+  Image as ImageIcon,
+  Binary,
+  ArrowUp,
+  ArrowDown,
+  CopyPlus,
+  ListPlus,
+  WrapText,
+} from "lucide-react";
 import type { ParsedDiagnostic } from "../language/errorParser";
+import type { MultiCursorCommand } from "../language/multiCursor";
 import type { EditorGroupState, FileTreeNode, FunctionLensMetric, GutterDiffHunk, OpenBuffer } from "../types";
-import { AbuyaEditor } from "./AbuyaEditor";
+import { AbuyaEditor, type AbuyaEditorHandle } from "./AbuyaEditor";
 import { BinaryFileViewer } from "./BinaryFileViewer";
 import { BreadcrumbBar } from "./BreadcrumbBar";
 
@@ -21,7 +36,8 @@ interface EditorSplitViewProps {
   onChangeBuffer: (path: string, content: string) => void;
   onSaveBuffer: (path: string) => void;
   onRunActive: () => void;
-  onCursorChange: (line: number, col: number) => void;
+  onCursorChange: (line: number, col: number, cursorCount: number) => void;
+  multiCursorTrigger?: { command: MultiCursorCommand; seq: number } | null;
   diagnostics: ParsedDiagnostic[];
   gitDiffs: Record<string, GutterDiffHunk>;
   codeLensesByPath: Record<string, FunctionLensMetric[]>;
@@ -36,6 +52,7 @@ interface EditorSplitViewProps {
   onRevealFolder?: (folderPath: string) => void;
   onTreeUpdated?: (tree: FileTreeNode[]) => void;
   onNotice?: (msg: string) => void;
+  onJumpToLocation?: (filePath: string, line: number, col: number) => void;
 }
 
 export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
@@ -54,6 +71,7 @@ export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
   onSaveBuffer,
   onRunActive,
   onCursorChange,
+  multiCursorTrigger,
   diagnostics,
   gitDiffs,
   codeLensesByPath,
@@ -68,8 +86,32 @@ export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
   onRevealFolder,
   onTreeUpdated,
   onNotice,
+  onJumpToLocation,
 }) => {
   const [dragState, setDragState] = useState<{ groupId: string; index: number; path: string } | null>(null);
+  const [cursorCountsByGroup, setCursorCountsByGroup] = useState<Record<string, number>>({});
+  const editorRefs = useRef<Record<string, AbuyaEditorHandle | null>>({});
+
+  useEffect(() => {
+    if (!multiCursorTrigger) return;
+    const handle = editorRefs.current[activeGroupId];
+    if (handle) {
+      const nextCount = handle.runMultiCursorAction(multiCursorTrigger.command);
+      setCursorCountsByGroup((prev) =>
+        prev[activeGroupId] === nextCount ? prev : { ...prev, [activeGroupId]: nextCount },
+      );
+    }
+  }, [multiCursorTrigger, activeGroupId]);
+
+  const runPaneMultiCursor = (groupId: string, cmd: MultiCursorCommand) => {
+    onSelectGroup(groupId);
+    const handle = editorRefs.current[groupId];
+    if (!handle) return;
+    const nextCount = handle.runMultiCursorAction(cmd);
+    setCursorCountsByGroup((prev) =>
+      prev[groupId] === nextCount ? prev : { ...prev, [groupId]: nextCount },
+    );
+  };
 
   return (
     <div className="flex-1 flex min-w-0 min-h-0">
@@ -77,6 +119,7 @@ export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
         const activePath = group.activeTab;
         const activeBuf = activePath ? buffers[activePath] : undefined;
         const isGroupActive = group.id === activeGroupId;
+        const paneCursorCount = cursorCountsByGroup[group.id] ?? 1;
 
         return (
           <div
@@ -190,6 +233,105 @@ export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
               </div>
 
               <div className="flex items-center gap-1 px-2 shrink-0">
+                {activeBuf && !activeBuf.isBinary && (
+                  <div
+                    className="flex items-center gap-0.5 pr-1.5 mr-0.5 border-r"
+                    style={{ borderColor: "var(--border-hairline)" }}
+                  >
+                    {paneCursorCount > 1 && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          runPaneMultiCursor(group.id, "collapseCursors");
+                        }}
+                        data-testid={`multicursor-badge-${group.id}`}
+                        className="px-1.5 py-0.5 rounded text-[10.5px] font-mono-code flex items-center gap-1 cursor-pointer transition-colors mr-0.5"
+                        style={{
+                          color: "var(--accent-primary)",
+                          backgroundColor: "var(--accent-subtle)",
+                        }}
+                        title="Collapse to single cursor (Esc)"
+                        aria-label={`Collapse ${paneCursorCount} cursors to single cursor`}
+                      >
+                        <span>{paneCursorCount} cursors</span>
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        runPaneMultiCursor(group.id, "addCursorAbove");
+                      }}
+                      className="p-1 rounded transition-colors cursor-pointer hover:bg-[var(--bg-surface-3)]"
+                      style={{ color: "var(--text-muted)" }}
+                      title="Add Cursor Above (Ctrl+Alt+Up)"
+                      aria-label={`Add Cursor Above (${group.id})`}
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        runPaneMultiCursor(group.id, "addCursorBelow");
+                      }}
+                      className="p-1 rounded transition-colors cursor-pointer hover:bg-[var(--bg-surface-3)]"
+                      style={{ color: "var(--text-muted)" }}
+                      title="Add Cursor Below (Ctrl+Alt+Down)"
+                      aria-label={`Add Cursor Below (${group.id})`}
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        runPaneMultiCursor(group.id, "addNextOccurrence");
+                      }}
+                      className="p-1 rounded transition-colors cursor-pointer hover:bg-[var(--bg-surface-3)]"
+                      style={{ color: "var(--text-muted)" }}
+                      title="Add Selection to Next Match (Ctrl+D)"
+                      aria-label={`Add Next Match (${group.id})`}
+                    >
+                      <CopyPlus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        runPaneMultiCursor(group.id, "selectAllOccurrences");
+                      }}
+                      className="p-1 rounded transition-colors cursor-pointer hover:bg-[var(--bg-surface-3)]"
+                      style={{ color: "var(--text-muted)" }}
+                      title="Select All Occurrences (Ctrl+Shift+L)"
+                      aria-label={`Select All Occurrences (${group.id})`}
+                    >
+                      <ListPlus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        runPaneMultiCursor(group.id, "addCursorsToLineEnds");
+                      }}
+                      className="p-1 rounded transition-colors cursor-pointer hover:bg-[var(--bg-surface-3)]"
+                      style={{ color: "var(--text-muted)" }}
+                      title="Add Cursors to Line Ends (Shift+Alt+I)"
+                      aria-label={`Cursors at Line Ends (${group.id})`}
+                    >
+                      <WrapText className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
                 <button
                   type="button"
                   onClick={(e) => {
@@ -236,6 +378,9 @@ export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
                   />
                 ) : (
                   <AbuyaEditor
+                    ref={(inst) => {
+                      editorRefs.current[group.id] = inst;
+                    }}
                     filePath={activeBuf.path}
                     value={activeBuf.content}
                     language={activeBuf.language}
@@ -251,9 +396,15 @@ export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
                     onChange={(val) => onChangeBuffer(activeBuf.path, val)}
                     onSave={() => onSaveBuffer(activeBuf.path)}
                     onRun={onRunActive}
-                    onCursorChange={onCursorChange}
+                    onCursorChange={(line, col, cursorCount) => {
+                      setCursorCountsByGroup((prev) =>
+                        prev[group.id] === cursorCount ? prev : { ...prev, [group.id]: cursorCount },
+                      );
+                      onCursorChange(line, col, cursorCount);
+                    }}
                     onFocusPane={() => onSelectGroup(group.id)}
                     onInspectFunction={onInspectFunction}
+                    onJumpToLocation={onJumpToLocation}
                   />
                 )
               ) : (

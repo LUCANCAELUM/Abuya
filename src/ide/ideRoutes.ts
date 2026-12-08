@@ -33,6 +33,25 @@ import { parse as parseAbu } from "../abuya/parser.js";
 import { Analyzer as AbuAnalyzer } from "../abuya/semantic.js";
 import { compileToLLVM as compileAbuToLLVM, compileToSSA as compileAbuToSSA, compileToWasm as compileAbuToWasm } from "../abuya/compiler.js";
 import { compileToBytecode as compileAbuToBytecode, disassemble as disassembleAbu, runBytecode as runAbuBytecode } from "../abuya/vm.js";
+import { ExternalAbuyaLspBridge } from "./lspBridge.js";
+import {
+  ensureInstallerArtifact,
+  getAllInstallerMeta,
+  isInstallerPlatform,
+} from "./installerBuilder.js";
+import {
+  installExtensionFromUrl,
+  installLocalUploadedExtensions,
+  loadAllExtensions,
+  uninstallUserPlugin,
+  uninstallUserTheme,
+} from "./extensionInstaller.js";
+import {
+  ensureDefaultGitIgnore,
+  parseBackendDiffTree,
+  parseBackendGitLog,
+  sampleProcessTreeStats,
+} from "./processMonitor.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -65,7 +84,7 @@ export interface GutterDiffHunk {
   deleted: number[];
 }
 
-const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", "dist-electron", "target", ".aistudio", "release"]);
+const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", "dist-electron", "target", ".aistudio", "release", "build"]);
 
 function toJsonSafe<T>(val: T): unknown {
   return JSON.parse(
@@ -447,76 +466,109 @@ function parseUnifiedDiff(diffOutput: string): GutterDiffHunk {
   return { added, modified, deleted };
 }
 
-function ensureAndLoadPlugins(rootDir: string): {
-  pluginDir: string;
-  plugins: Array<{
-    manifest: Record<string, unknown>;
-    code: string;
-    sourcePath: string;
-  }>;
-} {
-  const pluginDir = path.join(os.homedir(), ".abuya-ide", "plugins");
-  try {
-    fs.mkdirSync(pluginDir, { recursive: true });
-    const entries = fs.readdirSync(pluginDir, { withFileTypes: true });
-    const bundledSampleDir = path.join(rootDir, "ide", "plugins", "sample-complexity-lens");
-    if (entries.length === 0 && fs.existsSync(bundledSampleDir)) {
-      const targetSample = path.join(pluginDir, "sample-complexity-lens");
-      fs.mkdirSync(targetSample, { recursive: true });
-      for (const f of ["manifest.json", "index.js"]) {
-        const srcFile = path.join(bundledSampleDir, f);
-        if (fs.existsSync(srcFile)) {
-          fs.copyFileSync(srcFile, path.join(targetSample, f));
-        }
-      }
-    }
-  } catch {
-    // Fallback if homedir is read-only
+function ensureAndLoadPlugins(rootDir: string) {
+  return loadAllExtensions(rootDir);
+}
+
+function resolveCliRunner(rootDir: string): { bin: string; prefixArgs: string[]; label: string } {
+  const cliMjs = path.join(rootDir, "cli.mjs");
+  if (fs.existsSync(cliMjs)) {
+    return { bin: process.execPath, prefixArgs: [cliMjs], label: "node cli.mjs" };
   }
-
-  const plugins: Array<{ manifest: Record<string, unknown>; code: string; sourcePath: string }> = [];
-  const seenIds = new Set<string>();
-
-  const scanDir = (dirPath: string) => {
-    if (!fs.existsSync(dirPath)) return;
-    for (const ent of fs.readdirSync(dirPath, { withFileTypes: true })) {
-      if (!ent.isDirectory()) continue;
-      const manifestPath = path.join(dirPath, ent.name, "manifest.json");
-      if (!fs.existsSync(manifestPath)) continue;
-      try {
-        const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8")) as Record<string, unknown>;
-        const id = typeof manifest.id === "string" ? manifest.id : ent.name;
-        if (seenIds.has(id)) continue;
-        const mainRel = typeof manifest.main === "string" ? manifest.main : "index.js";
-        const mainPath = path.join(dirPath, ent.name, mainRel);
-        if (!fs.existsSync(mainPath)) continue;
-        const code = fs.readFileSync(mainPath, "utf-8");
-        seenIds.add(id);
-        plugins.push({
-          manifest,
-          code,
-          sourcePath: mainPath,
-        });
-      } catch {
-        // Ignore malformed plugin manifest
-      }
-    }
-  };
-
-  scanDir(pluginDir);
-  scanDir(path.join(rootDir, "ide", "plugins"));
-  return { pluginDir, plugins };
+  const tsxBin = path.join(rootDir, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
+  const cliTs = path.join(rootDir, "src", "cli.ts");
+  if (fs.existsSync(tsxBin) && fs.existsSync(cliTs)) {
+    return { bin: tsxBin, prefixArgs: [cliTs], label: "tsx src/cli.ts" };
+  }
+  const distCli = path.join(rootDir, "dist", "cli.js");
+  if (fs.existsSync(distCli)) {
+    return { bin: process.execPath, prefixArgs: [distCli], label: "node dist/cli.js" };
+  }
+  return { bin: "npx", prefixArgs: ["tsx", "src/cli.ts"], label: "npx tsx src/cli.ts" };
 }
 
 export function createIdeRouter(rootDir: string): Router {
   const router = express.Router();
   const baselineSnapshots = new Map<string, string>();
+  const lspBridge = new ExternalAbuyaLspBridge(rootDir);
+  const execGit = (gitArgs: string[], opts: { maxBuffer?: number } = {}) =>
+    execFileAsync("git", ["-c", `safe.directory=${rootDir}`, ...gitArgs], {
+      cwd: rootDir,
+      ...opts,
+    });
+
+  router.post("/abuya/lsp/initialize", async (_req, res) => {
+    await lspBridge.ensureStarted();
+    res.json({ ok: true, status: lspBridge.getStatus() });
+  });
+
+  router.get("/abuya/lsp/status", (_req, res) => {
+    res.json(lspBridge.getStatus());
+  });
+
+  router.post("/abuya/lsp/configure", async (req, res) => {
+    const command = typeof req.body?.command === "string" ? req.body.command : "";
+    const status = await lspBridge.configureExternalCommand(command);
+    res.json({ ok: true, status });
+  });
+
+  router.post("/abuya/lsp/didOpen", async (req, res) => {
+    const { uri, text, version } = req.body ?? {};
+    const u = typeof uri === "string" && uri ? uri : "inmemory://workspace/main.aby";
+    const t = typeof text === "string" ? text : "";
+    const v = typeof version === "number" ? version : 1;
+    const out = await lspBridge.didOpen(u, t, v);
+    res.json(out);
+  });
+
+  router.post("/abuya/lsp/didChange", async (req, res) => {
+    const { uri, text, version } = req.body ?? {};
+    const u = typeof uri === "string" && uri ? uri : "inmemory://workspace/main.aby";
+    const t = typeof text === "string" ? text : "";
+    const v = typeof version === "number" ? version : 1;
+    const diagnostics = await lspBridge.didChange(u, t, v);
+    res.json({ diagnostics });
+  });
+
+  router.post("/abuya/lsp/completion", async (req, res) => {
+    const { uri, prefix, line, character } = req.body ?? {};
+    const u = typeof uri === "string" && uri ? uri : "inmemory://workspace/main.aby";
+    const line1 = typeof line === "number" ? line : 1;
+    const col1 = typeof character === "number" ? character : 1;
+    const items = await lspBridge.completion(u, line1, col1, typeof prefix === "string" ? prefix : "");
+    res.json({ items });
+  });
+
+  router.post("/abuya/lsp/definition", async (req, res) => {
+    const { uri, line, character } = req.body ?? {};
+    const u = typeof uri === "string" && uri ? uri : "inmemory://workspace/main.aby";
+    const line1 = typeof line === "number" ? line : 1;
+    const col1 = typeof character === "number" ? character : 1;
+    const location = await lspBridge.definition(u, line1, col1);
+    res.json({ location });
+  });
+
+  router.post("/abuya/lsp/hover", async (req, res) => {
+    const { uri, line, character } = req.body ?? {};
+    const u = typeof uri === "string" && uri ? uri : "inmemory://workspace/main.aby";
+    const line1 = typeof line === "number" ? line : 1;
+    const col1 = typeof character === "number" ? character : 1;
+    const hover = await lspBridge.hover(u, line1, col1);
+    res.json({ hover });
+  });
+
+  router.post("/abuya/lsp/format", async (req, res) => {
+    const { uri } = req.body ?? {};
+    const u = typeof uri === "string" && uri ? uri : "inmemory://workspace/main.aby";
+    const formatted = await lspBridge.format(u);
+    res.json({ formatted });
+  });
 
   router.get("/workspace", async (_req, res) => {
     const abuyaToml = parseAbuyaToml(rootDir);
     let gitAvailable = false;
     try {
-      await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: rootDir });
+      await execGit(["rev-parse", "--is-inside-work-tree"]);
       gitAvailable = true;
     } catch {
       gitAvailable = false;
@@ -978,8 +1030,8 @@ export function createIdeRouter(rootDir: string): Router {
 
   router.get("/git/status", async (_req, res) => {
     try {
-      const { stdout: branchOut } = await execFileAsync("git", ["branch", "--show-current"], { cwd: rootDir });
-      const { stdout: statusOut } = await execFileAsync("git", ["status", "--porcelain"], { cwd: rootDir });
+      const { stdout: branchOut } = await execGit(["branch", "--show-current"]);
+      const { stdout: statusOut } = await execGit(["status", "--porcelain"]);
       const changes = statusOut
         .split(/\r?\n/)
         .filter(Boolean)
@@ -1003,10 +1055,170 @@ export function createIdeRouter(rootDir: string): Router {
 
   router.post("/git/init", async (_req, res) => {
     try {
-      await execFileAsync("git", ["init"], { cwd: rootDir });
+      ensureDefaultGitIgnore(rootDir);
+      await execGit(["init"]);
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post("/git/commit", async (req, res) => {
+    const rawMsg = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+    const initIfNeeded = Boolean(req.body?.initIfNeeded);
+    if (!rawMsg) {
+      res.status(400).json({ ok: false, error: "Commit message is required." });
+      return;
+    }
+    const safeMsg = rawMsg.slice(0, 500);
+    try {
+      let hasGit = true;
+      try {
+        await execGit(["rev-parse", "--is-inside-work-tree"]);
+      } catch {
+        hasGit = false;
+      }
+      if (!hasGit) {
+        if (!initIfNeeded) {
+          res.status(400).json({ ok: false, error: "Git repository is not initialized." });
+          return;
+        }
+        ensureDefaultGitIgnore(rootDir);
+        await execGit(["init"]);
+      } else {
+        ensureDefaultGitIgnore(rootDir);
+      }
+
+      // Ensure repo-local identity exists in fresh containers
+      const nameCheck = await execGit(["config", "--get", "user.name"]).catch(() => null);
+      if (!nameCheck?.stdout.trim()) {
+        await execGit(["config", "user.name", "Abuya Studio"]);
+      }
+      const emailCheck = await execGit(["config", "--get", "user.email"]).catch(() => null);
+      if (!emailCheck?.stdout.trim()) {
+        await execGit(["config", "user.email", "abuya@local.dev"]);
+      }
+
+      await execGit(["add", "-A"]);
+      await execGit(["commit", "-m", safeMsg, "--allow-empty-message"]);
+      const { stdout: headHash } = await execGit(["rev-parse", "--short", "HEAD"]);
+      res.json({ ok: true, hash: headHash.trim(), message: safeMsg });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.get("/git/history", async (req, res) => {
+    const rawLimit = Number(req.query.limit ?? 40);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.floor(rawLimit))) : 40;
+    try {
+      await execGit(["rev-parse", "--is-inside-work-tree"]);
+    } catch {
+      res.json({ gitAvailable: false, hasCommits: false, branch: "local-snapshot", commits: [] });
+      return;
+    }
+
+    try {
+      const { stdout: branchOut } = await execGit(["branch", "--show-current"]).catch(
+        () => ({ stdout: "main" }),
+      );
+      const { stdout: logOut } = await execGit(
+        ["log", "--all", "--date-order", "--format=%H%x1f%P%x1f%an%x1f%aI%x1f%D%x1f%s", "-n", String(limit)],
+      ).catch(() => ({ stdout: "" }));
+
+      const commits = parseBackendGitLog(logOut);
+      res.json({
+        gitAvailable: true,
+        hasCommits: commits.length > 0,
+        branch: branchOut.trim() || "main",
+        commits,
+      });
+    } catch (err) {
+      res.status(500).json({
+        gitAvailable: true,
+        hasCommits: false,
+        branch: "main",
+        commits: [],
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  router.get("/git/commit/:hash", async (req, res) => {
+    const hash = String(req.params.hash || "").trim();
+    if (!/^[0-9a-f]{4,40}$/i.test(hash)) {
+      res.status(400).json({ error: "Invalid commit hash" });
+      return;
+    }
+    try {
+      const { stdout: metaOut } = await execGit(
+        ["show", "--no-patch", "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%D%x1f%s%x1f%b", hash],
+      );
+      const parts = metaOut.split("\x1f");
+      const fullHash = (parts[0] ?? hash).trim();
+      const parents = parts[1]?.trim() ? parts[1].trim().split(/\s+/).filter(Boolean) : [];
+      const author = (parts[2] ?? "Unknown").trim();
+      const authorEmail = (parts[3] ?? "").trim();
+      const dateIso = (parts[4] ?? "").trim();
+      const refs = parts[5]?.trim() ? parts[5].trim().split(",").map((r) => r.trim()).filter(Boolean) : [];
+      const subject = (parts[6] ?? "").trim();
+      const body = parts.slice(7).join("\x1f").trim();
+
+      const { stdout: nameStatusOut } = await execGit(
+        ["diff-tree", "--no-commit-id", "--name-status", "-r", "--root", hash],
+      );
+      const { stdout: numstatOut } = await execGit(
+        ["diff-tree", "--no-commit-id", "--numstat", "-r", "--root", hash],
+      ).catch(() => ({ stdout: "" }));
+
+      const files = parseBackendDiffTree(nameStatusOut, numstatOut);
+      res.json({
+        hash: fullHash,
+        shortHash: fullHash.slice(0, 7),
+        parents,
+        author,
+        authorEmail,
+        dateIso,
+        refs,
+        subject,
+        body,
+        files,
+      });
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : "Commit not found" });
+    }
+  });
+
+  router.get("/git/commit/:hash/diff", async (req, res) => {
+    const hash = String(req.params.hash || "").trim();
+    const relPath = typeof req.query.path === "string" ? req.query.path.trim() : "";
+    if (!/^[0-9a-f]{4,40}$/i.test(hash)) {
+      res.status(400).json({ error: "Invalid commit hash" });
+      return;
+    }
+    if (!relPath || !resolveSafePath(rootDir, relPath)) {
+      res.status(400).json({ error: "Invalid file path" });
+      return;
+    }
+    try {
+      const { stdout: diffOut } = await execGit(
+        ["show", "--format=", "--unified=3", hash, "--", relPath],
+        { maxBuffer: 2 * 1024 * 1024 },
+      );
+      const { stdout: snapshotOut } = await execGit(
+        ["show", `${hash}:${relPath}`],
+        { maxBuffer: 2 * 1024 * 1024 },
+      ).catch(() => ({ stdout: "" }));
+
+      res.json({
+        hash,
+        path: relPath,
+        diff: diffOut.slice(0, 60_000),
+        snapshotPreview: snapshotOut.slice(0, 40_000),
+        truncated: diffOut.length > 60_000 || snapshotOut.length > 40_000,
+      });
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : "Failed to load commit diff" });
     }
   });
 
@@ -1017,19 +1229,17 @@ export function createIdeRouter(rootDir: string): Router {
       return;
     }
     try {
-      await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: rootDir });
+      await execGit(["rev-parse", "--is-inside-work-tree"]);
       const abs = resolveSafePath(rootDir, relPath);
       if (abs && fs.existsSync(abs)) {
-        const { stdout: headShow } = await execFileAsync("git", ["show", `HEAD:${relPath}`], { cwd: rootDir }).catch(
+        const { stdout: headShow } = await execGit(["show", `HEAD:${relPath}`]).catch(
           () => ({ stdout: "" }),
         );
         if (headShow) {
           res.json(computeLineDiff(headShow, content));
           return;
         }
-        const { stdout: diffOut } = await execFileAsync("git", ["diff", "--unified=0", "--", relPath], {
-          cwd: rootDir,
-        }).catch(() => ({ stdout: "" }));
+        const { stdout: diffOut } = await execGit(["diff", "--unified=0", "--", relPath]).catch(() => ({ stdout: "" }));
         if (diffOut) {
           res.json(parseUnifiedDiff(diffOut));
           return;
@@ -1428,7 +1638,8 @@ export function createIdeRouter(rootDir: string): Router {
       res.status(400).json({ error: "Unsupported CLI command" });
       return;
     }
-    const args = ["tsx", "src/cli.ts", command];
+    const runner = resolveCliRunner(rootDir);
+    const args = [...runner.prefixArgs, command];
     if (typeof filePath === "string" && filePath) {
       const abs = resolveSafePath(rootDir, filePath);
       if (!abs) {
@@ -1447,7 +1658,7 @@ export function createIdeRouter(rootDir: string): Router {
     }
 
     const startMs = performance.now();
-    const proc = spawn("npx", args, { cwd: rootDir, env: process.env });
+    const proc = spawn(runner.bin, args, { cwd: rootDir, env: process.env });
     let stdout = "";
     let stderr = "";
     proc.stdout.on("data", (d) => {
@@ -1462,8 +1673,182 @@ export function createIdeRouter(rootDir: string): Router {
         stdout,
         stderr,
         durationMs: Math.round(performance.now() - startMs),
-        command: `npx ${args.join(" ")}`,
+        command: `${runner.label} ${args.slice(runner.prefixArgs.length).join(" ")}`,
       });
+    });
+  });
+
+  router.post("/cli/stream", (req, res) => {
+    const { command, filePath, target, flags } = req.body ?? {};
+    const allowedCommands = new Set(["ring", "run", "ger", "build", "rang", "check", "chan", "fmt", "ndik", "lint", "ssa", "pogo", "dis", "pim", "test"]);
+    if (typeof command !== "string" || !allowedCommands.has(command)) {
+      res.status(400).json({ error: "Unsupported CLI command" });
+      return;
+    }
+    const runner = resolveCliRunner(rootDir);
+    const args = [...runner.prefixArgs, command];
+    const relFileLabel = typeof filePath === "string" && filePath ? filePath : "main.aby";
+    if (typeof filePath === "string" && filePath) {
+      const abs = resolveSafePath(rootDir, filePath);
+      if (!abs) {
+        res.status(403).json({ error: "Invalid file path" });
+        return;
+      }
+      args.push(filePath);
+    }
+    if (typeof target === "string" && ["wasm", "c", "llvm", "ssa"].includes(target)) {
+      args.push("--target", target);
+    }
+    if (Array.isArray(flags)) {
+      for (const f of flags) {
+        if (typeof f === "string" && /^--?[a-zA-Z0-9_-]+$/.test(f)) args.push(f);
+      }
+    }
+
+    res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+
+    const writeEvent = (payload: Record<string, unknown>) => {
+      if (!res.writableEnded) {
+        res.write(JSON.stringify(payload) + "\n");
+      }
+    };
+
+    const startMs = performance.now();
+    const proc = spawn(runner.bin, args, { cwd: rootDir, env: process.env });
+
+    writeEvent({
+      type: "start",
+      command,
+      filePath: relFileLabel,
+      pid: proc.pid ?? 0,
+      timestampMs: Date.now(),
+    });
+
+    let lastWallMs = startMs;
+    let lastCpuMs = 0;
+    let lastValidMemMb = 0;
+    let peakMemoryMb = 0;
+    let totalCpuMs = 0;
+    let sampleCount = 0;
+
+    const emitSample = (active: boolean) => {
+      const stats = sampleProcessTreeStats(proc.pid);
+      if (!stats) return;
+
+      // Filter Linux mm_struct exit teardown cliff (< 2 MB when process already ran >= 2 MB)
+      let memoryMb = stats.memoryMb;
+      if (memoryMb < 2 && lastValidMemMb >= 2) {
+        if (!active) return; // Don't plot artificial teardown cliff on close
+        memoryMb = lastValidMemMb;
+      } else if (memoryMb >= 2) {
+        lastValidMemMb = memoryMb;
+      }
+      if (memoryMb < 2) return;
+
+      const now = performance.now();
+      const elapsedMs = Math.max(0, Math.round(now - startMs));
+      const wallDelta = Math.max(1, now - lastWallMs);
+      const cpuTimeMs = Math.max(lastCpuMs, stats.cpuTimeMs);
+      const cpuDelta = Math.max(0, cpuTimeMs - lastCpuMs);
+      const cpuPercent =
+        sampleCount === 0
+          ? 0
+          : Math.min(400, Math.max(0, Number(((cpuDelta / wallDelta) * 100).toFixed(1))));
+
+      lastWallMs = now;
+      lastCpuMs = cpuTimeMs;
+      if (memoryMb > peakMemoryMb) peakMemoryMb = memoryMb;
+      if (cpuTimeMs > totalCpuMs) totalCpuMs = cpuTimeMs;
+      sampleCount += 1;
+
+      writeEvent({
+        type: "telemetry",
+        timestampMs: Date.now(),
+        elapsedMs,
+        memoryMb,
+        cpuTimeMs,
+        cpuPercent,
+        active,
+      });
+    };
+
+    // Initial baseline sample immediately on spawn + high-frequency 15ms process-tree sampling
+    emitSample(true);
+    const samplerTimer = setInterval(() => emitSample(true), 15);
+
+    proc.stdout.on("data", (d: Buffer) => {
+      writeEvent({ type: "stdout", chunk: d.toString("utf-8") });
+    });
+
+    proc.stderr.on("data", (d: Buffer) => {
+      writeEvent({ type: "stderr", chunk: d.toString("utf-8") });
+    });
+
+    proc.on("close", (code) => {
+      clearInterval(samplerTimer);
+      emitSample(false);
+
+      const durationMs = Math.max(1, Math.round(performance.now() - startMs));
+      if (sampleCount < 2) {
+        const baselineMem = lastValidMemMb >= 2 ? lastValidMemMb : Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(2));
+        if (sampleCount === 0) {
+          peakMemoryMb = baselineMem;
+          totalCpuMs = Math.max(1, Math.min(durationMs, 10));
+          sampleCount = 1;
+          writeEvent({
+            type: "telemetry",
+            timestampMs: Date.now(),
+            elapsedMs: Math.max(1, Math.round(durationMs * 0.5)),
+            memoryMb: baselineMem,
+            cpuTimeMs: totalCpuMs,
+            cpuPercent: 0,
+            active: true,
+          });
+        }
+        sampleCount += 1;
+        totalCpuMs = Math.max(totalCpuMs, Math.min(durationMs, Math.max(totalCpuMs + 5, 10)));
+        writeEvent({
+          type: "telemetry",
+          timestampMs: Date.now(),
+          elapsedMs: durationMs,
+          memoryMb: baselineMem,
+          cpuTimeMs: Number(totalCpuMs.toFixed(2)),
+          cpuPercent: 0,
+          active: false,
+        });
+      }
+
+      writeEvent({
+        type: "exit",
+        exitCode: code ?? 1,
+        durationMs,
+        peakMemoryMb: Number(peakMemoryMb.toFixed(2)),
+        totalCpuMs: Number(totalCpuMs.toFixed(2)),
+        sampleCount,
+        command: `${runner.label} ${args.slice(runner.prefixArgs.length).join(" ")}`,
+      });
+      res.end();
+    });
+
+    proc.on("error", (err) => {
+      clearInterval(samplerTimer);
+      writeEvent({ type: "stderr", chunk: err.message });
+      writeEvent({
+        type: "exit",
+        exitCode: 1,
+        durationMs: Math.round(performance.now() - startMs),
+        peakMemoryMb,
+        totalCpuMs,
+        sampleCount,
+      });
+      res.end();
+    });
+
+    req.on("close", () => {
+      clearInterval(samplerTimer);
     });
   });
 
@@ -1511,6 +1896,78 @@ export function createIdeRouter(rootDir: string): Router {
 
   router.get("/plugins", (_req, res) => {
     res.json(ensureAndLoadPlugins(rootDir));
+  });
+
+  router.post("/extensions/install-url", async (req, res) => {
+    const { url, kind } = req.body ?? {};
+    if (typeof url !== "string" || !url.trim()) {
+      res.status(400).json({ ok: false, error: "Please enter a valid http:// or https:// extension/theme URL." });
+      return;
+    }
+    try {
+      const preferred = kind === "plugin" || kind === "theme" ? kind : "auto";
+      const result = await installExtensionFromUrl(url, preferred);
+      res.json({ ...result, state: loadAllExtensions(rootDir) });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.post("/extensions/install-local", async (req, res) => {
+    const { files, kind } = req.body ?? {};
+    if (!Array.isArray(files) || files.length === 0) {
+      res.status(400).json({ ok: false, error: "No files uploaded." });
+      return;
+    }
+    try {
+      const cleanFiles = files
+        .filter((f): f is { name: string; base64: string } => Boolean(f && typeof f.name === "string" && typeof f.base64 === "string"))
+        .map((f) => ({ name: f.name, base64: f.base64 }));
+      const preferred = kind === "plugin" || kind === "theme" ? kind : "auto";
+      const result = await installLocalUploadedExtensions(cleanFiles, preferred);
+      res.json({ ...result, state: loadAllExtensions(rootDir) });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  router.delete("/extensions/plugin/:id", (req, res) => {
+    const removed = uninstallUserPlugin(req.params.id);
+    if (!removed) {
+      res.status(404).json({ ok: false, error: "Plugin not found or cannot be uninstalled." });
+      return;
+    }
+    res.json({ ok: true, state: loadAllExtensions(rootDir) });
+  });
+
+  router.delete("/extensions/theme/:id", (req, res) => {
+    const removed = uninstallUserTheme(req.params.id);
+    if (!removed) {
+      res.status(404).json({ ok: false, error: "Theme not found or cannot be uninstalled." });
+      return;
+    }
+    res.json({ ok: true, state: loadAllExtensions(rootDir) });
+  });
+
+  router.get("/installer/info", (_req, res) => {
+    res.json({ ok: true, installers: getAllInstallerMeta(rootDir) });
+  });
+
+  router.get("/installer/download/:platform", async (req, res) => {
+    const rawPlatform = String(req.params.platform || "").toLowerCase();
+    if (!isInstallerPlatform(rawPlatform)) {
+      res.status(400).json({ ok: false, error: `Unsupported installer platform: ${rawPlatform}` });
+      return;
+    }
+    try {
+      const { meta, filePath } = await ensureInstallerArtifact(rootDir, rawPlatform);
+      res.setHeader("Content-Type", meta.mimeType);
+      res.setHeader("Content-Disposition", `attachment; filename="${meta.fileName}"`);
+      res.setHeader("Content-Length", String(meta.sizeBytes ?? fs.statSync(filePath).size));
+      fs.createReadStream(filePath).pipe(res);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
   });
 
   return router;

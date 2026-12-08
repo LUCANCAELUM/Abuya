@@ -1,0 +1,13 @@
+{
+  "name": "abuya",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "server.mjs",
+  "bin": {
+    "abuya": "cli.mjs"
+  },
+  "scripts": {
+    "start": "NODE_ENV=production node server.mjs",
+    "abuya": "node cli.mjs"
+  }
+}

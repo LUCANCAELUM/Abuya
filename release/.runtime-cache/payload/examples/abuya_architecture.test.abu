@@ -1,0 +1,22 @@
+# Automated tests for abuya_architecture.abu
+kel "@test" kaka test
+
+tich test_architecture_bindings():
+    test.assert_eq(nying_piny, "Kenya")
+    test.assert_eq(nengo, 200)
+    test.assert_eq(joma_niye, 42)
+
+tich test_functions_and_math():
+    test.assert_eq(med(15, 25), 40)
+    test.assert_eq(dupl(21), 42)
+    test.assert_eq(kwano, 30)
+
+tich test_recursion():
+    test.assert_eq(duong(1), 1)
+    test.assert_eq(duong(3), 6)
+    test.assert_eq(duong(5), 120)
+
+tich test_collections():
+    test.assert_eq(chenro[0], 10)
+    test.assert_eq(chenro[1], 20)
+    test.assert_eq(chenro[3], 40)

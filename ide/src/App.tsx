@@ -23,6 +23,15 @@ import {
   getCommandTranslation,
 } from "./language/errorParser";
 import { pluginManager, type PluginHostSnapshot } from "./state/pluginManager";
+import { isThemeDark } from "./language/abuyaTheme";
+import { applyTextEdit, autoFixCode, computeDiagnosticFix } from "./language/autoFix";
+import { lspClient, type LspServerStatus } from "./language/lspClient";
+import type { MultiCursorCommand } from "./language/multiCursor";
+import {
+  appendTelemetrySample,
+  type RuntimeRunSummary,
+  type RuntimeTelemetrySample,
+} from "./language/runtimeTelemetry";
 import {
   DEFAULT_COMMAND_SHORTCUTS,
   loadKeybindingOverrides,
@@ -95,7 +104,8 @@ export const App: React.FC = () => {
   const [minimapEnabled, setMinimapEnabled] = useState(false);
   const [target, setTarget] = useState<CompileTargetOption>("vm");
   const [themeId, setThemeId] = useState<ThemeId>("obsidian");
-  const [cursor, setCursor] = useState({ line: 1, col: 1 });
+  const [cursor, setCursor] = useState<{ line: number; col: number; count: number }>({ line: 1, col: 1, count: 1 });
+  const [multiCursorTrigger, setMultiCursorTrigger] = useState<{ command: MultiCursorCommand; seq: number } | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [notification, setNotification] = useState<string | null>(null);
 
@@ -135,8 +145,13 @@ export const App: React.FC = () => {
     Array<{ id: string; text: string; kind: "stdout" | "stderr" | "cmd" | "info" }>
   >([]);
   const [pluginSnapshot, setPluginSnapshot] = useState<PluginHostSnapshot>(() => pluginManager.getSnapshot());
+  const [lspStatus, setLspStatus] = useState<LspServerStatus | null>(null);
+  const [telemetrySamples, setTelemetrySamples] = useState<RuntimeTelemetrySample[]>([]);
+  const [telemetryRuns, setTelemetryRuns] = useState<RuntimeRunSummary[]>([]);
+  const [isRunningRing, setIsRunningRing] = useState(false);
 
   const seqRef = useRef(1);
+  const telemetrySampleIdRef = useRef(1);
   const revealSeqRef = useRef(1);
   const isRecordingShortcutRef = useRef(false);
   const localOpenInputRef = useRef<HTMLInputElement | null>(null);
@@ -158,9 +173,9 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", themeId);
-    if (themeId === "daylight") document.documentElement.classList.remove("dark");
-    else document.documentElement.classList.add("dark");
-  }, [themeId]);
+    if (isThemeDark(themeId)) document.documentElement.classList.add("dark");
+    else document.documentElement.classList.remove("dark");
+  }, [themeId, pluginSnapshot.customThemes]);
 
   // Bootstrap plugins
   useEffect(() => {
@@ -370,6 +385,9 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     void loadWorkspace(true);
+    void lspClient.initialize().then((res) => {
+      if (res.status) setLspStatus(res.status);
+    });
   }, []);
 
   // Debounced live compiler inspection & plugin onBeforeCompile hook
@@ -452,11 +470,159 @@ export const App: React.FC = () => {
       }
       setIsBusy(true);
       setBottomOpen(true);
-      setBottomTab("output");
       setCliDiagnostics([]);
       const cliTarget = target === "wasm" || target === "llvm" ? target : undefined;
       appendLog(`$ abuya ${command} ${activeFilePath}${cliTarget ? ` --target ${cliTarget}` : ""}`, "cmd");
 
+      if (command === "ring") {
+        setIsRunningRing(true);
+        const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const startedAtMs = Date.now();
+        setTelemetryRuns((prev) => [
+          {
+            runId,
+            command,
+            filePath: activeFilePath,
+            startedAtMs,
+            durationMs: 0,
+            peakMemoryMb: 0,
+            latestMemoryMb: 0,
+            totalCpuMs: 0,
+            peakCpuPercent: 0,
+            sampleCount: 0,
+            exitCode: null,
+            status: "running",
+          },
+          ...prev.slice(0, 19),
+        ]);
+
+        try {
+          const res = await fetch("/api/ide/cli/stream", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ command, filePath: activeFilePath, target: cliTarget }),
+          });
+          if (!res.body) {
+            throw new Error("Streaming response unavailable");
+          }
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let carry = "";
+          let stderrAll = "";
+          let peakMem = 0;
+          let latestMem = 0;
+          let totalCpu = 0;
+          let peakCpuPct = 0;
+          let count = 0;
+
+          const handleEvent = (line: string) => {
+            if (!line.trim()) return;
+            let ev: Record<string, unknown>;
+            try {
+              ev = JSON.parse(line) as Record<string, unknown>;
+            } catch {
+              return;
+            }
+            if (ev.type === "stdout" && typeof ev.chunk === "string") {
+              appendLog(ev.chunk.trimEnd(), "stdout");
+            } else if (ev.type === "stderr" && typeof ev.chunk === "string") {
+              stderrAll += ev.chunk;
+              appendLog(ev.chunk.trimEnd(), "stderr");
+            } else if (ev.type === "telemetry") {
+              const memoryMb = Number(ev.memoryMb ?? 0);
+              const cpuTimeMs = Number(ev.cpuTimeMs ?? 0);
+              const cpuPercent = Number(ev.cpuPercent ?? 0);
+              const elapsedMs = Number(ev.elapsedMs ?? 0);
+              const timestampMs = Number(ev.timestampMs ?? Date.now());
+              const active = Boolean(ev.active);
+
+              latestMem = memoryMb;
+              if (memoryMb > peakMem) peakMem = memoryMb;
+              if (cpuTimeMs > totalCpu) totalCpu = cpuTimeMs;
+              if (cpuPercent > peakCpuPct) peakCpuPct = cpuPercent;
+              count += 1;
+
+              telemetrySampleIdRef.current += 1;
+              const sample: RuntimeTelemetrySample = {
+                id: telemetrySampleIdRef.current,
+                runId,
+                timestampMs,
+                elapsedMs,
+                memoryMb,
+                cpuTimeMs,
+                cpuPercent,
+                command,
+                filePath: activeFilePath,
+                active,
+              };
+              setTelemetrySamples((prev) => appendTelemetrySample(prev, sample, 48));
+              setTelemetryRuns((prev) =>
+                prev.map((r) =>
+                  r.runId === runId
+                    ? {
+                        ...r,
+                        durationMs: elapsedMs,
+                        peakMemoryMb: peakMem,
+                        latestMemoryMb: latestMem,
+                        totalCpuMs: totalCpu,
+                        peakCpuPercent: peakCpuPct,
+                        sampleCount: count,
+                      }
+                    : r,
+                ),
+              );
+            } else if (ev.type === "exit") {
+              const exitCode = Number(ev.exitCode ?? 0);
+              const durationMs = Number(ev.durationMs ?? 0);
+              const finalPeakMem = Math.max(peakMem, Number(ev.peakMemoryMb ?? 0));
+              const finalCpuMs = Math.max(totalCpu, Number(ev.totalCpuMs ?? 0));
+              if (stderrAll) {
+                const parsed = parseCompilerStderr(stderrAll, activeFilePath);
+                if (parsed.length > 0) setCliDiagnostics(parsed);
+              }
+              appendLog(
+                `[Giko ${exitCode} kuom ${durationMs}ms · Peak ${finalPeakMem.toFixed(1)} MB · CPU ${finalCpuMs.toFixed(1)} ms]`,
+                exitCode === 0 ? "info" : "stderr",
+              );
+              setTelemetryRuns((prev) =>
+                prev.map((r) =>
+                  r.runId === runId
+                    ? {
+                        ...r,
+                        durationMs,
+                        peakMemoryMb: finalPeakMem,
+                        latestMemoryMb: latestMem || finalPeakMem,
+                        totalCpuMs: finalCpuMs,
+                        peakCpuPercent: peakCpuPct,
+                        sampleCount: Math.max(count, Number(ev.sampleCount ?? 0)),
+                        exitCode,
+                        status: exitCode === 0 ? "passed" : "failed",
+                      }
+                    : r,
+                ),
+              );
+            }
+          };
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            carry += decoder.decode(value, { stream: true });
+            const parts = carry.split("\n");
+            carry = parts.pop() ?? "";
+            for (const part of parts) {
+              handleEvent(part);
+            }
+          }
+          if (carry.trim()) handleEvent(carry);
+        } finally {
+          setIsRunningRing(false);
+          setIsBusy(false);
+        }
+        return;
+      }
+
+      setBottomTab("output");
       try {
         const res = await fetch("/api/ide/cli", {
           method: "POST",
@@ -541,6 +707,70 @@ export const App: React.FC = () => {
     }));
     return [...liveDiags, ...cliDiagnostics, ...pluginDiagnostics];
   }, [inspectResult, cliDiagnostics, pluginDiagnostics]);
+
+  const applyCodeUpdate = useCallback((relPath: string, nextContent: string) => {
+    setCliDiagnostics((prev) =>
+      prev.filter((d) => {
+        const df = d.file.replace(/^\.\//, "");
+        const rp = relPath.replace(/^\.\//, "");
+        return df !== rp && !df.endsWith(`/${rp}`);
+      }),
+    );
+    setBuffers((prev) => {
+      const existing = prev[relPath];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        [relPath]: {
+          ...existing,
+          content: nextContent,
+          isDirty: nextContent !== existing.savedContent,
+        },
+      };
+    });
+  }, []);
+
+  const handleAutoFix = useCallback(() => {
+    if (!activeFilePath || !activeBuffer || activeBuffer.isBinary) return;
+    const fp = activeFilePath.replace(/^\.\//, "");
+    const relevantDiags = mergedDiagnostics.filter((d) => {
+      const df = d.file.replace(/^\.\//, "");
+      return df === fp || df.endsWith(`/${fp}`) || d.file === "main.aby";
+    });
+    const { fixedCode, fixedCount } = autoFixCode(activeBuffer.content, relevantDiags);
+    if (fixedCount > 0) {
+      applyCodeUpdate(activeFilePath, fixedCode);
+      showNotice(`Reng'o chike ${fixedCount} — Auto-fixed ${fixedCount} diagnostic(s).`);
+    } else {
+      showNotice("No automatic fixes available for current diagnostics.");
+    }
+  }, [activeBuffer, activeFilePath, applyCodeUpdate, mergedDiagnostics, showNotice]);
+
+  const handleAutoFixDiagnostic = useCallback(
+    (diag: ParsedDiagnostic) => {
+      const normalizedDiagFile = diag.file.replace(/^\.\//, "");
+      const targetPath =
+        (buffers[normalizedDiagFile] ? normalizedDiagFile : undefined) ??
+        Object.keys(buffers).find((p) => {
+          const np = p.replace(/^\.\//, "");
+          return np === normalizedDiagFile || normalizedDiagFile.endsWith(`/${np}`);
+        }) ??
+        activeFilePath;
+      if (!targetPath) return;
+      const targetBuf = buffers[targetPath];
+      if (!targetBuf || targetBuf.isBinary) return;
+
+      const fix = computeDiagnosticFix(targetBuf.content, diag);
+      if (!fix) {
+        showNotice(`No automatic fix available for [${diag.code}].`);
+        return;
+      }
+      const nextCode = applyTextEdit(targetBuf.content, fix.edit);
+      applyCodeUpdate(targetPath, nextCode);
+      showNotice(fix.title);
+    },
+    [activeFilePath, applyCodeUpdate, buffers, showNotice],
+  );
 
   const updateShortcutOverride = useCallback((commandId: string, shortcut: string) => {
     setKeybindingOverrides((prev) => {
@@ -646,6 +876,74 @@ export const App: React.FC = () => {
       { id: "abuya.build", title: "Build Target Artifact", category: "Abuya", run: () => void runCliAction("ger") },
       { id: "abuya.check", title: "Type, Ownership & Effect Check", category: "Abuya", run: () => void runCliAction("rang") },
       { id: "abuya.format", title: "Format Active Abuya Document", category: "Abuya", run: () => void formatActiveFile() },
+      { id: "abuya.autoFix", title: "Auto-Fix Diagnostics in Active File", category: "Abuya", run: handleAutoFix },
+      {
+        id: "editor.addCursorAbove",
+        title: "Multi-Cursor: Add Cursor Above (Ctrl+Alt+Up)",
+        category: "Edit",
+        run: () => {
+          seqRef.current += 1;
+          setMultiCursorTrigger({ command: "addCursorAbove", seq: seqRef.current });
+        },
+      },
+      {
+        id: "editor.addCursorBelow",
+        title: "Multi-Cursor: Add Cursor Below (Ctrl+Alt+Down)",
+        category: "Edit",
+        run: () => {
+          seqRef.current += 1;
+          setMultiCursorTrigger({ command: "addCursorBelow", seq: seqRef.current });
+        },
+      },
+      {
+        id: "editor.addNextOccurrence",
+        title: "Multi-Cursor: Add Selection to Next Match (Ctrl+D)",
+        category: "Edit",
+        run: () => {
+          seqRef.current += 1;
+          setMultiCursorTrigger({ command: "addNextOccurrence", seq: seqRef.current });
+        },
+      },
+      {
+        id: "editor.selectAllOccurrences",
+        title: "Multi-Cursor: Select All Occurrences (Ctrl+Shift+L)",
+        category: "Edit",
+        run: () => {
+          seqRef.current += 1;
+          setMultiCursorTrigger({ command: "selectAllOccurrences", seq: seqRef.current });
+        },
+      },
+      {
+        id: "editor.addCursorsToLineEnds",
+        title: "Multi-Cursor: Add Cursors to Line Ends (Shift+Alt+I)",
+        category: "Edit",
+        run: () => {
+          seqRef.current += 1;
+          setMultiCursorTrigger({ command: "addCursorsToLineEnds", seq: seqRef.current });
+        },
+      },
+      {
+        id: "editor.collapseCursors",
+        title: "Multi-Cursor: Collapse to Single Cursor (Esc)",
+        category: "Edit",
+        run: () => {
+          seqRef.current += 1;
+          setMultiCursorTrigger({ command: "collapseCursors", seq: seqRef.current });
+        },
+      },
+      {
+        id: "abuya.reconnectLsp",
+        title: "Reconnect External Abuya LSP Server",
+        category: "Abuya",
+        run: () => {
+          void lspClient.initialize().then((res) => {
+            if (res.status) {
+              setLspStatus(res.status);
+              showNotice(`LSP: ${res.status.transport} (${res.status.indexedFiles} files indexed)`);
+            }
+          });
+        },
+      },
       {
         id: "file.openLocal",
         title: "Open Files, Binaries, or .zip from Computer…",
@@ -718,10 +1016,12 @@ export const App: React.FC = () => {
     activeBuffer,
     activeFilePath,
     formatActiveFile,
+    handleAutoFix,
     keybindingOverrides,
     pluginSnapshot.commands,
     runCliAction,
     saveBuffer,
+    showNotice,
     toggleSplitEditor,
   ]);
 
@@ -861,8 +1161,9 @@ export const App: React.FC = () => {
 
         {sidebarTab && (
           <aside
-            className="w-[252px] shrink-0 border-r min-h-0 flex flex-col"
+            className="shrink-0 border-r min-h-0 flex flex-col"
             style={{
+              width: sidebarTab === "git" ? "300px" : "252px",
               backgroundColor: "var(--bg-surface-1)",
               borderColor: "var(--border-hairline)",
             }}
@@ -951,6 +1252,7 @@ export const App: React.FC = () => {
                   await refreshGitStatus();
                 }}
                 onOpenFile={(p) => void openFile(p)}
+                onNotice={showNotice}
               />
             )}
 
@@ -964,6 +1266,7 @@ export const App: React.FC = () => {
                   const cmd = pluginSnapshot.commands.find((c) => c.id === cmdId);
                   cmd?.run({ activeFilePath, activeContent: activeBuffer?.content ?? "" });
                 }}
+                onNotify={showNotice}
                 focusedPluginPanelId={sidebarTab.startsWith("plugin:") ? sidebarTab.slice(7) : null}
               />
             )}
@@ -982,6 +1285,9 @@ export const App: React.FC = () => {
                 onSelectTheme={setThemeId}
                 minimapEnabled={minimapEnabled}
                 onToggleMinimap={() => setMinimapEnabled((v) => !v)}
+                lspStatus={lspStatus}
+                onLspStatusChange={setLspStatus}
+                onNotify={showNotice}
               />
             )}
           </aside>
@@ -1083,7 +1389,8 @@ export const App: React.FC = () => {
                 }}
                 onSaveBuffer={(relPath) => void saveBuffer(relPath)}
                 onRunActive={() => void runCliAction("ring")}
-                onCursorChange={(line, col) => setCursor({ line, col })}
+                onCursorChange={(line, col, count) => setCursor({ line, col, count })}
+                multiCursorTrigger={multiCursorTrigger}
                 diagnostics={mergedDiagnostics}
                 gitDiffs={gitDiffs}
                 codeLensesByPath={codeLensesByPath}
@@ -1105,6 +1412,7 @@ export const App: React.FC = () => {
                 }}
                 onTreeUpdated={setTree}
                 onNotice={showNotice}
+                onJumpToLocation={(targetPath, line, col) => void openFile(targetPath, activeGroupId, line, col)}
               />
             )}
 
@@ -1131,7 +1439,18 @@ export const App: React.FC = () => {
               buildLogs={buildLogs}
               onClearOutput={() => setBuildLogs([])}
               diagnostics={mergedDiagnostics}
+              activeCode={activeBuffer && !activeBuffer.isBinary ? activeBuffer.content : undefined}
               onJumpToDiagnostic={(d) => void openFile(d.file, activeGroupId, d.line, d.col)}
+              onAutoFix={handleAutoFix}
+              onAutoFixDiagnostic={handleAutoFixDiagnostic}
+              telemetrySamples={telemetrySamples}
+              telemetryRuns={telemetryRuns}
+              isRunningRing={isRunningRing}
+              onRunRing={() => void runCliAction("ring")}
+              onClearTelemetry={() => {
+                setTelemetrySamples([]);
+                setTelemetryRuns([]);
+              }}
             />
           )}
         </div>
@@ -1147,12 +1466,14 @@ export const App: React.FC = () => {
         target={target}
         capabilities={abuyaToml?.capabilities ?? ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"]}
         pluginCount={pluginSnapshot.plugins.filter((p) => p.active).length}
+        lspStatus={lspStatus}
         notification={notification}
         onOpenProblems={() => {
           setBottomOpen(true);
           setBottomTab("problems");
         }}
         onOpenPlugins={() => setSidebarTab("plugins")}
+        onOpenSettings={() => setSidebarTab("settings")}
       />
 
       <CommandPalette

@@ -8,7 +8,7 @@ export function activate(api) {
     run: async ({ activeFilePath, activeContent }) => {
       api.notify("Indexing workspace and pre-loading Abuya Phase 1 EBNF spec for GitHub Copilot...");
       try {
-        const res = await fetch("/api/abuya/ai/complete", {
+        const res = await fetch("/api/ide/abuya/ai/complete", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({

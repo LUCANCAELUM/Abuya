@@ -16,7 +16,7 @@
     "start": "NODE_ENV=production node dist/server.js",
     "lint": "tsc --noEmit && tsc -p ide/tsconfig.json --noEmit && tsc -p electron/tsconfig.json --noEmit",
     "abuya": "tsx src/cli.ts",
-    "test": "tsx --test tests/abuya_lang.test.ts"
+    "test": "tsx --test tests/abuya_lang.test.ts tests/lsp_autofix.test.ts tests/installer_extensions.test.ts tests/multi_cursor.test.ts tests/telemetry_git.test.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",

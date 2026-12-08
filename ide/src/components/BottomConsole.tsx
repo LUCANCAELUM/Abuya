@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Terminal as TerminalIcon, AlertCircle, Hammer, Trash2, RotateCw, X } from "lucide-react";
+import { Terminal as TerminalIcon, AlertCircle, Hammer, Trash2, RotateCw, X, Wrench, Activity } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
+import { computeDiagnosticFix } from "../language/autoFix";
 import type { ParsedDiagnostic } from "../language/errorParser";
+import type { RuntimeRunSummary, RuntimeTelemetrySample } from "../language/runtimeTelemetry";
+import { RuntimeMonitorPanel } from "./RuntimeMonitorPanel";
 
-export type BottomTab = "terminal" | "output" | "problems";
+export type BottomTab = "terminal" | "output" | "problems" | "performance";
 
 interface BottomConsoleProps {
   activeTab: BottomTab;
@@ -14,7 +17,15 @@ interface BottomConsoleProps {
   buildLogs: Array<{ id: string; text: string; kind: "stdout" | "stderr" | "cmd" | "info" }>;
   onClearOutput: () => void;
   diagnostics: ParsedDiagnostic[];
+  activeCode?: string;
   onJumpToDiagnostic: (d: ParsedDiagnostic) => void;
+  onAutoFix?: () => void;
+  onAutoFixDiagnostic?: (d: ParsedDiagnostic) => void;
+  telemetrySamples?: RuntimeTelemetrySample[];
+  telemetryRuns?: RuntimeRunSummary[];
+  isRunningRing?: boolean;
+  onRunRing?: () => void;
+  onClearTelemetry?: () => void;
 }
 
 export const BottomConsole: React.FC<BottomConsoleProps> = ({
@@ -24,7 +35,15 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   buildLogs,
   onClearOutput,
   diagnostics,
+  activeCode,
   onJumpToDiagnostic,
+  onAutoFix,
+  onAutoFixDiagnostic,
+  telemetrySamples = [],
+  telemetryRuns = [],
+  isRunningRing = false,
+  onRunRing,
+  onClearTelemetry,
 }) => {
   const termContainerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -128,6 +147,10 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
 
   const errorCount = diagnostics.filter((d) => d.severity === "error").length;
   const warnCount = diagnostics.filter((d) => d.severity === "warning").length;
+  const fixableCount =
+    activeCode !== undefined
+      ? diagnostics.filter((d) => computeDiagnosticFix(activeCode, d) !== null).length
+      : diagnostics.length;
 
   const parseClickableLine = (text: string): ParsedDiagnostic | null => {
     const m = /^(.+?):(\d+):(\d+)\s+\[([A-Z0-9_]+)\]\s+(.+)$/.exec(text.trim());
@@ -213,6 +236,25 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
             {(errorCount > 0 || warnCount > 0) && (
               <span className="font-mono-code text-[11px] text-[var(--status-error)]">
                 {errorCount}/{warnCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onTabChange("performance")}
+            data-testid="bottom-tab-performance"
+            className="h-[24px] px-2.5 rounded text-xs font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
+            style={{
+              backgroundColor: activeTab === "performance" ? "var(--bg-surface-3)" : "transparent",
+              color: activeTab === "performance" ? "var(--text-primary)" : "var(--text-secondary)",
+            }}
+          >
+            <Activity className="w-3.5 h-3.5" style={{ color: isRunningRing ? "var(--accent-primary)" : undefined }} />
+            <span>Performance</span>
+            {telemetrySamples.length > 0 && (
+              <span className="font-mono-code tabular-nums text-[10.5px] text-[var(--text-muted)]">
+                {telemetrySamples[telemetrySamples.length - 1].memoryMb.toFixed(0)}MB · {telemetrySamples[telemetrySamples.length - 1].cpuTimeMs.toFixed(0)}ms
               </span>
             )}
           </button>
@@ -306,7 +348,28 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
         )}
 
         {activeTab === "problems" && (
-          <div className="h-full overflow-y-auto">
+          <div className="h-full overflow-y-auto flex flex-col">
+            {diagnostics.length > 0 && onAutoFix && (
+              <div
+                className="px-3 py-1.5 border-b flex items-center justify-between bg-[var(--bg-surface-2)] shrink-0"
+                style={{ borderColor: "var(--border-hairline)" }}
+              >
+                <span className="text-[11px] text-[var(--text-secondary)]">
+                  {diagnostics.length} issue(s) detected ({fixableCount} auto-fixable). Apply compiler quick fixes.
+                </span>
+                <button
+                  type="button"
+                  data-testid="problems-autofix-all"
+                  onClick={onAutoFix}
+                  disabled={fixableCount === 0}
+                  className="px-2.5 py-1 rounded text-xs font-medium text-white shadow-sm cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed flex items-center gap-1"
+                  style={{ backgroundColor: "var(--accent-primary)" }}
+                >
+                  <Wrench className="w-3 h-3" />
+                  <span>Auto-Fix All ({fixableCount})</span>
+                </button>
+              </div>
+            )}
             {diagnostics.length === 0 ? (
               <div className="p-4 text-xs text-[var(--text-muted)]">No problems detected in active workspace buffers.</div>
             ) : (
@@ -320,42 +383,78 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                     <th className="py-1.5 px-3 font-medium">Ketho / Wach</th>
                     <th className="py-1.5 px-3 font-medium">Fayil</th>
                     <th className="py-1.5 px-3 font-medium text-right">Ranyisi</th>
+                    <th className="py-1.5 px-3 font-medium text-right">Reng'o</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {diagnostics.map((d) => (
-                    <tr
-                      key={d.id}
-                      onClick={() => onJumpToDiagnostic(d)}
-                      className="border-b hover:bg-[var(--bg-surface-2)] cursor-pointer"
-                      style={{ borderColor: "var(--border-hairline)" }}
-                    >
-                      <td
-                        className="py-1.5 px-3 font-mono-code font-medium whitespace-nowrap"
-                        style={{ color: d.severity === "error" ? "var(--status-error)" : "var(--status-warn)" }}
+                  {diagnostics.map((d) => {
+                    const fix = activeCode !== undefined ? computeDiagnosticFix(activeCode, d) : null;
+                    return (
+                      <tr
+                        key={d.id}
+                        onClick={() => onJumpToDiagnostic(d)}
+                        className="border-b hover:bg-[var(--bg-surface-2)] cursor-pointer"
+                        style={{ borderColor: "var(--border-hairline)" }}
                       >
-                        {d.dholuoTitle ? `${d.dholuoTitle}` : d.code}
-                      </td>
-                      <td className="py-1.5 px-3 text-[var(--text-primary)]">
-                        <div>{d.dholuoMessage || d.message}</div>
-                        {(d.dholuoHint || d.hint) && (
-                          <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                            Paro: {d.dholuoHint || d.hint}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-1.5 px-3 font-mono-code text-[var(--text-secondary)] whitespace-nowrap">
-                        {d.file}
-                      </td>
-                      <td className="py-1.5 px-3 font-mono-code text-[var(--text-muted)] text-right whitespace-nowrap">
-                        {d.line}:{d.col}
-                      </td>
-                    </tr>
-                  ))}
+                        <td
+                          className="py-1.5 px-3 font-mono-code font-medium whitespace-nowrap"
+                          style={{ color: d.severity === "error" ? "var(--status-error)" : "var(--status-warn)" }}
+                        >
+                          {d.dholuoTitle ? `${d.dholuoTitle}` : d.code}
+                        </td>
+                        <td className="py-1.5 px-3 text-[var(--text-primary)]">
+                          <div>{d.dholuoMessage || d.message}</div>
+                          {(d.dholuoHint || d.hint) && (
+                            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                              Paro: {d.dholuoHint || d.hint}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-1.5 px-3 font-mono-code text-[var(--text-secondary)] whitespace-nowrap">
+                          {d.file}
+                        </td>
+                        <td className="py-1.5 px-3 font-mono-code text-[var(--text-muted)] text-right whitespace-nowrap">
+                          {d.line}:{d.col}
+                        </td>
+                        <td className="py-1.5 px-3 text-right whitespace-nowrap">
+                          {fix && onAutoFixDiagnostic ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onAutoFixDiagnostic(d);
+                              }}
+                              title={`${fix.title} (${fix.dholuoTitle})`}
+                              className="px-2 py-0.5 rounded text-[11px] font-medium border hover:bg-[var(--accent-subtle)] cursor-pointer inline-flex items-center gap-1"
+                              style={{
+                                borderColor: "var(--accent-primary)",
+                                color: "var(--accent-primary)",
+                              }}
+                            >
+                              <Wrench className="w-2.5 h-2.5" />
+                              <span>Fix</span>
+                            </button>
+                          ) : (
+                            <span className="text-[10.5px] text-[var(--text-muted)]">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             )}
           </div>
+        )}
+
+        {activeTab === "performance" && (
+          <RuntimeMonitorPanel
+            samples={telemetrySamples}
+            runs={telemetryRuns}
+            isRunningRing={isRunningRing}
+            onRunRing={onRunRing}
+            onClear={onClearTelemetry}
+          />
         )}
       </div>
     </section>

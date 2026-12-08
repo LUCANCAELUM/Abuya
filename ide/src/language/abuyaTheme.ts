@@ -1,5 +1,81 @@
 import type * as monaco from "monaco-editor";
 
+export interface CustomThemeDefinition {
+  id: string;
+  label: string;
+  base: "vs-dark" | "vs" | "hc-black";
+  isDark: boolean;
+  variables: Record<string, string>;
+  monacoRules: Array<{ token: string; foreground?: string; background?: string; fontStyle?: string }>;
+  monacoColors: Record<string, string>;
+  sourcePath?: string;
+  removable?: boolean;
+}
+
+const customThemeRegistry = new Map<string, CustomThemeDefinition>();
+
+export function registerCustomThemeDefinitions(themes: CustomThemeDefinition[]): void {
+  customThemeRegistry.clear();
+  for (const t of themes) {
+    customThemeRegistry.set(t.id, t);
+  }
+  applyCustomThemesCss(themes);
+}
+
+export function getCustomThemeDefinition(themeId: string): CustomThemeDefinition | undefined {
+  return customThemeRegistry.get(themeId);
+}
+
+export function isThemeDark(themeId: string): boolean {
+  if (themeId === "daylight") return false;
+  if (themeId === "obsidian" || themeId === "lolwe-dusk") return true;
+  return customThemeRegistry.get(themeId)?.isDark ?? true;
+}
+
+export function resolveMonacoThemeId(themeId: string): string {
+  if (themeId === "obsidian") return "abuya-obsidian";
+  if (themeId === "lolwe-dusk") return "abuya-lolwe-dusk";
+  if (themeId === "daylight") return "abuya-daylight";
+  if (customThemeRegistry.has(themeId)) return `abuya-custom-${themeId}`;
+  return "abuya-obsidian";
+}
+
+function escapeAttrValue(val: string): string {
+  return val.replace(/["\\]/g, "");
+}
+
+export function applyCustomThemesCss(themes: CustomThemeDefinition[]): void {
+  if (typeof document === "undefined") return;
+  let styleEl = document.getElementById("abuya-custom-themes") as HTMLStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement("style");
+    styleEl.id = "abuya-custom-themes";
+    document.head.appendChild(styleEl);
+  }
+  const blocks: string[] = [];
+  for (const t of themes) {
+    const vars = Object.entries(t.variables || {})
+      .filter(([k, v]) => k.startsWith("--") && typeof v === "string" && !/[;{}]/.test(v))
+      .map(([k, v]) => `  ${k}: ${v};`)
+      .join("\n");
+    if (vars) {
+      blocks.push(`[data-theme="${escapeAttrValue(t.id)}"] {\n${vars}\n}`);
+    }
+  }
+  styleEl.textContent = blocks.join("\n\n");
+}
+
+export function syncCustomThemesToMonaco(m: typeof monaco): void {
+  for (const t of customThemeRegistry.values()) {
+    m.editor.defineTheme(`abuya-custom-${t.id}`, {
+      base: t.base || "vs-dark",
+      inherit: true,
+      rules: t.monacoRules ?? [],
+      colors: t.monacoColors ?? {},
+    });
+  }
+}
+
 export function registerAbuyaThemes(m: typeof monaco): void {
   m.editor.defineTheme("abuya-obsidian", {
     base: "vs-dark",
@@ -111,4 +187,6 @@ export function registerAbuyaThemes(m: typeof monaco): void {
       "editorCodeLens.foreground": "#6B7280",
     },
   });
+
+  syncCustomThemesToMonaco(m);
 }

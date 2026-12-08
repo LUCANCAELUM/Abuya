@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Keyboard, RotateCcw, Search, X, AlertTriangle, Check, Map as MapIcon, Bot } from "lucide-react";
+import { Keyboard, RotateCcw, Search, X, AlertTriangle, Check, Map as MapIcon, Bot, Cpu, RefreshCw } from "lucide-react";
+import { loadSavedLspCommand, lspClient, type LspServerStatus } from "../language/lspClient";
 import type { PaletteCommand } from "./CommandPalette";
 import type { ThemeId } from "../types";
 import { CustomAiSettings } from "./CustomAiSettings";
@@ -20,6 +21,8 @@ interface SettingsPanelProps {
   onSelectTheme: (t: ThemeId) => void;
   minimapEnabled: boolean;
   onToggleMinimap: () => void;
+  lspStatus?: LspServerStatus | null;
+  onLspStatusChange?: (status: LspServerStatus) => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -34,12 +37,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onSelectTheme,
   minimapEnabled,
   onToggleMinimap,
+  lspStatus,
+  onLspStatusChange,
   onNotify = () => {},
 }) => {
   const [activeTab, setActiveTab] = useState<"shortcuts" | "ai">("shortcuts");
   const [query, setQuery] = useState("");
   const [recordingId, setRecordingId] = useState<string | null>(null);
   const [recordingNote, setRecordingNote] = useState<string | null>(null);
+  const [lspCmdInput, setLspCmdInput] = useState(() => loadSavedLspCommand());
+  const [lspBusy, setLspBusy] = useState(false);
 
   useEffect(() => {
     onRecordingChange(recordingId !== null);
@@ -194,11 +201,117 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </button>
       </div>
 
-      {/* Shortcut Search */}
+      {/* Tab Switcher: Shortcuts & LSP / AI Copilot */}
       <div
-        className="p-2 border-b space-y-1.5 shrink-0"
+        className="px-2.5 py-1.5 border-b grid grid-cols-2 gap-1 shrink-0"
         style={{ borderColor: "var(--border-hairline)" }}
       >
+        <button
+          type="button"
+          onClick={() => setActiveTab("shortcuts")}
+          className="px-2 py-1 rounded text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer"
+          style={{
+            backgroundColor: activeTab === "shortcuts" ? "var(--accent-subtle)" : "var(--bg-surface-2)",
+            color: activeTab === "shortcuts" ? "var(--accent-primary)" : "var(--text-secondary)",
+          }}
+        >
+          <Keyboard className="w-3 h-3" />
+          <span>Studio & LSP</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("ai")}
+          className="px-2 py-1 rounded text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer"
+          style={{
+            backgroundColor: activeTab === "ai" ? "var(--accent-subtle)" : "var(--bg-surface-2)",
+            color: activeTab === "ai" ? "var(--accent-primary)" : "var(--text-secondary)",
+          }}
+        >
+          <Bot className="w-3 h-3" />
+          <span>AI Copilot</span>
+        </button>
+      </div>
+
+      {activeTab === "ai" ? (
+        <div className="flex-1 overflow-y-auto min-h-0 p-2">
+          <CustomAiSettings onNotify={onNotify} />
+        </div>
+      ) : (
+        <>
+          {/* External Abuya LSP Configuration */}
+          <div
+            className="p-2.5 border-b space-y-1.5 shrink-0"
+            style={{ borderColor: "var(--border-hairline)" }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1">
+                <Cpu className="w-3 h-3" />
+                <span>External Abuya LSP</span>
+              </span>
+              <span
+                className="text-[10px] font-mono-code px-1.5 py-0.5 rounded"
+                style={{
+                  backgroundColor:
+                    lspStatus?.transport === "external-stdio" ? "var(--accent-subtle)" : "var(--bg-surface-3)",
+                  color:
+                    lspStatus?.transport === "external-stdio" ? "var(--accent-primary)" : "var(--text-muted)",
+                }}
+              >
+                {lspStatus?.transport === "external-stdio"
+                  ? `stdio · ${lspStatus.indexedFiles} files`
+                  : "fallback"}
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <input
+                type="text"
+                value={lspCmdInput}
+                onChange={(e) => setLspCmdInput(e.target.value)}
+                placeholder="Default: abuya lsp (stdio JSON-RPC)"
+                className="flex-1 min-w-0 h-[26px] px-2 rounded border text-[11px] font-mono-code bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+                style={{
+                  backgroundColor: "var(--bg-surface-2)",
+                  borderColor: "var(--border-hairline)",
+                }}
+              />
+              <button
+                type="button"
+                disabled={lspBusy}
+                onClick={async () => {
+                  setLspBusy(true);
+                  try {
+                    const res = await lspClient.configure(lspCmdInput);
+                    if (res.status) {
+                      onLspStatusChange?.(res.status);
+                      onNotify(`LSP connected (${res.status.transport}, ${res.status.indexedFiles} files)`);
+                    }
+                  } finally {
+                    setLspBusy(false);
+                  }
+                }}
+                className="h-[26px] px-2 rounded border text-[11px] font-medium cursor-pointer hover:bg-[var(--bg-surface-3)] flex items-center gap-1 shrink-0"
+                style={{
+                  borderColor: "var(--border-strong)",
+                  color: "var(--accent-primary)",
+                }}
+                title="Connect or restart External Abuya LSP server"
+              >
+                <RefreshCw className={`w-3 h-3 ${lspBusy ? "animate-spin" : ""}`} />
+                <span>Connect</span>
+              </button>
+            </div>
+            {lspStatus?.lastError && (
+              <div className="text-[10px] font-mono-code text-[var(--status-warn)] truncate" title={lspStatus.lastError}>
+                {lspStatus.lastError}
+              </div>
+            )}
+          </div>
+
+          {/* Shortcut Search */}
+          <div
+            className="p-2 border-b space-y-1.5 shrink-0"
+            style={{ borderColor: "var(--border-hairline)" }}
+          >
         <div className="flex items-center justify-between">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1">
             <Keyboard className="w-3 h-3" />
@@ -361,6 +474,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           })
         )}
       </div>
+        </>
+      )}
     </div>
   );
 };

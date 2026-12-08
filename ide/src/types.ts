@@ -183,4 +183,4 @@ export interface AbuyaTomlInfo {
 }
 
 export type CompileTargetOption = "vm" | "wasm" | "llvm" | "all";
-export type ThemeId = "obsidian" | "lolwe-dusk" | "daylight";
+export type ThemeId = string;

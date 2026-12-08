@@ -87,7 +87,7 @@ export const CustomAiSettings: React.FC<CustomAiSettingsProps> = ({ onNotify }) 
     setTestStatus("testing");
     setTestMessage("Pre-loading 'docs/ABUYA_PHASE1_SPEC.md' EBNF grammar rules & indexing workspace...");
     try {
-      const res = await fetch("/api/abuya/ai/test", {
+      const res = await fetch("/api/ide/abuya/ai/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(current),

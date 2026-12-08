@@ -17,6 +17,7 @@ import { defaultTerminologyRegistry } from "./abuya/TerminologyRegistry.js";
 import { formatAbuya } from "./abuya/lang/formatter.js";
 import { compileAndRunAbuya } from "./abuya/lang/pkg.js";
 import { formatRuntimeValue } from "./abuya/lang/runtime.js";
+import { startAbuyaLspStdioServer } from "./abuya/lang/lspStdio.js";
 
 const VERSION = "0.2.0-dholuo";
 
@@ -87,6 +88,10 @@ async function main(): Promise<number> {
       baseDir: process.cwd(),
       permissions: collectPerms(flags),
     });
+  }
+
+  if (cmd === "lsp") {
+    return await startAbuyaLspStdioServer();
   }
 
   if (cmd === "weche" || cmd === "terms") {

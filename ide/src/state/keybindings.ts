@@ -2,11 +2,17 @@ export const KEYBINDINGS_STORAGE_KEY = "abuya.ide.keybindings.v1";
 
 export const DEFAULT_COMMAND_SHORTCUTS: Record<string, string> = {
   "abuya.playground": "Ctrl+Shift+Y",
-  "abuya.emblem": "Ctrl+Shift+L",
+  "abuya.emblem": "Ctrl+Shift+E",
   "abuya.run": "Ctrl+Enter",
   "abuya.build": "",
   "abuya.check": "",
   "abuya.format": "",
+  "editor.addCursorAbove": "",
+  "editor.addCursorBelow": "",
+  "editor.addNextOccurrence": "",
+  "editor.selectAllOccurrences": "",
+  "editor.addCursorsToLineEnds": "",
+  "editor.collapseCursors": "",
   "file.openLocal": "Ctrl+O",
   "file.save": "Ctrl+S",
   "view.palette": "Ctrl+Shift+P",
