@@ -12,6 +12,8 @@ import { formatMirText, lowerAstToMir, optimizeMir, type MirModule } from "./mir
 import { AbuyaParser, type ParseError } from "./parser.js";
 import { AbuyaSemanticAnalyzer, type SemanticDiagnostic, type SemaResult } from "./sema.js";
 import { ABUYA_LANGUAGE_IDENTITY, type EffectKind } from "./spec.js";
+import { formatSsaText, lowerAstToSsa, optimizeAbuyaSsa, type AbuyaSsaModule } from "./ssa.js";
+import { buildSsaVisualGraph, renderSsaGraphDot, renderSsaGraphSvg, type SsaVisualGraph } from "./visualizer.js";
 import { FfiRegistry } from "./stdlib_ffi.js";
 import { RegisterVm, type VmExecutionResult, type VmTraceHook } from "./vm.js";
 
@@ -61,6 +63,11 @@ export interface AbuyaPipelineResult {
   parseErrors: ParseError[];
   semanticDiagnostics: SemanticDiagnostic[];
   sema?: SemaResult;
+  ssa?: AbuyaSsaModule;
+  ssaText?: string;
+  ssaSvg?: string;
+  ssaDot?: string;
+  ssaVisualGraph?: SsaVisualGraph;
   mir?: MirModule;
   mirText?: string;
   bytecode?: AbuyaBytecodeModule;
@@ -111,6 +118,15 @@ export function compileAndRunAbuya(source: string, opts: AbuyaCompileRunOptions 
     };
   }
 
+  // Algorithmic component: Static Single-Assignment (SSA) form with phi nodes & optimization passes
+  const rawSsa = lowerAstToSsa(program);
+  const ssa = opts.optimize === false ? rawSsa : optimizeAbuyaSsa(rawSsa);
+  const ssaText = formatSsaText(ssa);
+  const primaryFn = ssa.functions.find((f) => f.name !== "__main__") ?? ssa.functions[0];
+  const ssaVisualGraph = primaryFn ? buildSsaVisualGraph(primaryFn) : undefined;
+  const ssaSvg = primaryFn ? renderSsaGraphSvg(primaryFn) : undefined;
+  const ssaDot = renderSsaGraphDot(ssa);
+
   // Single Source of Truth: lower validated AST -> MIR -> optional optimize -> emit all backends
   const rawMir = lowerAstToMir(program);
   const mir = opts.optimize === false ? rawMir : optimizeMir(rawMir);
@@ -144,6 +160,11 @@ export function compileAndRunAbuya(source: string, opts: AbuyaCompileRunOptions 
         parseErrors,
         semanticDiagnostics: sema.diagnostics,
         sema,
+        ssa,
+        ssaText,
+        ssaSvg,
+        ssaDot,
+        ssaVisualGraph,
         mir,
         mirText,
         bytecode,
@@ -163,6 +184,11 @@ export function compileAndRunAbuya(source: string, opts: AbuyaCompileRunOptions 
     parseErrors,
     semanticDiagnostics: sema.diagnostics,
     sema,
+    ssa,
+    ssaText,
+    ssaSvg,
+    ssaDot,
+    ssaVisualGraph,
     mir,
     mirText,
     bytecode,

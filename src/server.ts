@@ -607,10 +607,12 @@ const PAGE = `<!doctype html>
   <select id=browser-target aria-label="Compile target" style="border:1px solid #cbd5e1;border-radius:8px;padding:7px 9px;font-size:13px;background:#fff;color:#0f172a">
     <option value="wat">Target: WAT</option>
     <option value="ssa">Target: SSA / MIR</option>
+    <option value="ssa-svg">Target: SSA CFG Visualizer</option>
     <option value="c">Target: C99 / .abyc</option>
     <option value="llvm">Target: LLVM IR</option>
   </select>
   <button id=compile-browser class="subtle" type="button" title="Inspect compiled IR or disassembly">Inspect IR</button>
+  <button id=ssa-visualizer-btn class="nyis-btn" type="button" title="View Control-Flow Graph with Phi nodes and Dominance Frontiers">SSA CFG</button>
   <button id=fmt-btn class="subtle" type="button" title="Format .aby source via authoritative compiler formatter">Format .aby</button>
   <button id=run-gpu class="wasm-btn" type="button" title="Probe WebGPU hardware adapter and run WGSL compute kernel">GPU (WebGPU)</button>
   <button id=debug-start class="dbg-btn" type="button">Debug</button>
@@ -1076,7 +1078,16 @@ async function runBrowserCompileInspect(){
       return;
     }
     if(mode==='wat')outEl.textContent=j.wasmWat||'';
-    else if(mode==='ssa')outEl.textContent=j.mirText||'';
+    else if(mode==='ssa')outEl.textContent=j.ssaText||j.mirText||'';
+    else if(mode==='ssa-svg'){
+      if(j.ssaSvg){
+        resultsEl.className='results';
+        resultsEl.innerHTML='<div style="overflow:auto;padding:12px;background:#020617;border-radius:8px;">'+j.ssaSvg+'</div>';
+        outEl.textContent='SSA CFG SVG rendered successfully.';
+      } else {
+        outEl.textContent='No SSA SVG generated.';
+      }
+    }
     else if(mode==='c')outEl.textContent=j.disassembly||'';
     else if(mode==='llvm')outEl.textContent=j.llvmIr||'';
     return;
@@ -1349,6 +1360,11 @@ document.getElementById('run').onclick=()=>runCode('interp');
 document.getElementById('run-vm').onclick=()=>runCode('vm');
 document.getElementById('run-wasm').onclick=runWasmInBrowser;
 document.getElementById('compile-browser').onclick=runBrowserCompileInspect;
+document.getElementById('ssa-visualizer-btn').onclick=async()=>{
+  const sel=document.getElementById('browser-target');
+  if(sel) sel.value='ssa-svg';
+  await runBrowserCompileInspect();
+};
 document.getElementById('fmt-btn').onclick=formatAbySource;
 document.getElementById('run-gpu').onclick=runWebGpuBridge;
 document.getElementById('ndik-btn').onclick=runNdik;
@@ -2705,8 +2721,15 @@ app.post("/api/abuya/run", (req, res) => {
       lexErrors: result.lexErrors,
       parseErrors: result.parseErrors,
       semanticDiagnostics: result.semanticDiagnostics,
+      ssaText: result.ssaText,
+      ssaSvg: result.ssaSvg,
+      ssaDot: result.ssaDot,
+      ssaStats: result.ssa?.stats,
       mirText: result.mirText,
-      optimizationStats: result.mir?.optimizationStats,
+      optimizationStats: {
+        ...result.mir?.optimizationStats,
+        ssa: result.ssa?.stats,
+      },
       disassembly: result.disassembly,
       abycBytesLength: result.abycBytes?.length ?? 0,
       wasmWat: result.wasm?.wat,

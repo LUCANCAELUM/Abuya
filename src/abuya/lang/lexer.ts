@@ -105,6 +105,7 @@ const KEYWORD_MAP: Record<string, Keyword> = {
   function: "Function",
   type: "Type",
   else: "Else",
+  to: "Else",
   while: "While",
   for: "For",
   in: "In",

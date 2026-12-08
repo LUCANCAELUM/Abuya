@@ -3,12 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import * as A from "./ast.js";
-import { formatSSAGraph, lowerToSSA, type SsaModule } from "./ssa.js";
+import { formatSSAGraph, lowerToSSA, optimizeSSA, type SsaModule } from "./ssa.js";
 
 export type CompileTarget = "wasm" | "c" | "llvm" | "ssa";
 
-export function compileToSSA(prog: A.Program): { ssa: SsaModule; text: string } {
-  const ssa = lowerToSSA(prog);
+export function compileToSSA(
+  prog: A.Program,
+  options?: { optimize?: boolean },
+): { ssa: SsaModule; text: string } {
+  const rawSsa = lowerToSSA(prog);
+  const ssa = options?.optimize !== false ? optimizeSSA(rawSsa) : rawSsa;
   return { ssa, text: formatSSAGraph(ssa) };
 }
 
