@@ -7,6 +7,7 @@ export const DEFAULT_COMMAND_SHORTCUTS: Record<string, string> = {
   "abuya.build": "",
   "abuya.check": "",
   "abuya.format": "",
+  "file.openLocal": "Ctrl+O",
   "file.save": "Ctrl+S",
   "view.palette": "Ctrl+Shift+P",
   "view.quickOpen": "Ctrl+P",

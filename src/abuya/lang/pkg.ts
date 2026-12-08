@@ -104,7 +104,7 @@ export function compileAndRunAbuya(source: string, opts: AbuyaCompileRunOptions 
     };
   }
 
-  const analyzer = new AbuyaSemanticAnalyzer(undefined, opts.capabilities ?? ["pure", "mut", "io"]);
+  const analyzer = new AbuyaSemanticAnalyzer(undefined, opts.capabilities ?? ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"]);
   const sema = analyzer.analyze(program);
   if (!sema.ok) {
     return {
@@ -143,7 +143,7 @@ export function compileAndRunAbuya(source: string, opts: AbuyaCompileRunOptions 
   let execution: VmExecutionResult | undefined;
   if (target === "vm" || target === "all") {
     const vm = new RegisterVm(bytecode, {
-      capabilities: opts.capabilities ?? ["pure", "mut", "io"],
+      capabilities: opts.capabilities ?? ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"],
       ffi: opts.ffi,
     });
     execution = vm.run({
@@ -210,7 +210,7 @@ export function createDefaultManifest(name: string): AbuyaManifest {
       targets: ["bytecode", "wasm", "llvm"],
     },
     capabilities: {
-      allowed: ["pure", "mut", "io"],
+      allowed: ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"],
     },
     dependencies: {},
   };

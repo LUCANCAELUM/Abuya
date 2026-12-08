@@ -37,6 +37,36 @@ export function formatRuntimeValue(v: RuntimeValue): string {
   }
 }
 
+export interface UiWidgetNode {
+  kind: "screen" | "column" | "row" | "card" | "text" | "button" | "input" | "metric" | "badge";
+  label: string;
+  value?: string;
+  tone?: string;
+  children?: UiWidgetNode[];
+}
+
+export interface AppPreviewState {
+  screens: Array<{ title: string; theme: string; widgets: UiWidgetNode[] }>;
+  mobileEvents: Array<{
+    kind: "notification" | "haptic" | "battery" | "gps" | "sensor";
+    detail: string;
+    value?: string;
+  }>;
+  httpRoutes: Array<{ method: string; path: string; status: number; body: string }>;
+  dbTables: Record<string, Record<string, string>>;
+  aiOutputs: Array<{ op: string; input: string; output: string }>;
+}
+
+export function createEmptyAppPreviewState(): AppPreviewState {
+  return {
+    screens: [],
+    mobileEvents: [],
+    httpRoutes: [],
+    dbTables: {},
+    aiOutputs: [],
+  };
+}
+
 export function isTruthy(v: RuntimeValue): boolean {
   switch (v.kind) {
     case "Bool":
@@ -52,7 +82,7 @@ export function isTruthy(v: RuntimeValue): boolean {
     case "Array":
       return v.items.length > 0;
     case "Adt":
-      return v.tag === "Yie" || v.tag === "Some";
+      return v.tag === "Yie" || v.tag === "Nitie";
     case "Borrow":
       return isTruthy(v.value);
     case "Coroutine":
@@ -75,13 +105,13 @@ export class CapabilityViolationError extends Error {
 export class CapabilitySet {
   private readonly granted: Set<EffectKind>;
 
-  constructor(initial: EffectKind[] = ["pure", "mut", "io"]) {
+  constructor(initial: EffectKind[] = ["ler", "lok", "nyis"]) {
     this.granted = new Set(initial);
-    this.granted.add("pure");
+    this.granted.add("ler");
   }
 
   has(cap: EffectKind): boolean {
-    if (cap === "pure") return true;
+    if (cap === "ler") return true;
     return this.granted.has(cap);
   }
 

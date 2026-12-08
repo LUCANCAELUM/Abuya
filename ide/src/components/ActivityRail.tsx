@@ -1,7 +1,7 @@
 import React from "react";
-import { Files, Search, GitBranch, Puzzle, Cpu, FlaskConical, Settings } from "lucide-react";
+import { Files, Search, GitBranch, Puzzle, Cpu, FlaskConical, Settings, GraduationCap } from "lucide-react";
 
-export type SidebarTab = "explorer" | "search" | "git" | "plugins" | "settings" | string;
+export type SidebarTab = "explorer" | "search" | "git" | "plugins" | "education" | "settings" | string;
 
 interface ActivityRailProps {
   activeSidebar: SidebarTab | null;
@@ -25,15 +25,16 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
   onTogglePlayground,
 }) => {
   const baseItems: Array<{ id: SidebarTab; label: string; icon: React.ReactNode; badge?: number }> = [
-    { id: "explorer", label: "Explorer", icon: <Files className="w-[18px] h-[18px]" /> },
-    { id: "search", label: "Global Search & Replace", icon: <Search className="w-[18px] h-[18px]" /> },
+    { id: "explorer", label: "File Explorer (Wang Gikmoko)", icon: <Files className="w-[18px] h-[18px]" /> },
+    { id: "education", label: "Puonjruok Abuya (Educational Hub)", icon: <GraduationCap className="w-[18px] h-[18px]" /> },
+    { id: "search", label: "Global Search & Replace (Manyo)", icon: <Search className="w-[18px] h-[18px]" /> },
     {
       id: "git",
-      label: "Source Control",
+      label: "Source Control (Git)",
       icon: <GitBranch className="w-[18px] h-[18px]" />,
       badge: gitChangeCount > 0 ? gitChangeCount : undefined,
     },
-    { id: "plugins", label: "Extensions & Plugins", icon: <Puzzle className="w-[18px] h-[18px]" /> },
+    { id: "plugins", label: "Extensions & Plugins (Gik Medo)", icon: <Puzzle className="w-[18px] h-[18px]" /> },
   ];
 
   return (

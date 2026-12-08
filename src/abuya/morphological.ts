@@ -2,7 +2,18 @@ import type { Phase1AtrClass, Phase1TonePattern } from "./bitonal.js";
 import { FORBIDDEN_ENGLISH_KEYWORDS } from "./lang/lexer.js";
 
 export type OwnershipMarker = "Owned" | "SharedBorrow" | "ExclusiveBorrow";
-export type EffectKind = "pure" | "mut" | "io" | "net" | "sys" | "clock" | "unsafe";
+export type EffectKind =
+  | "ler"
+  | "lok"
+  | "nyis"
+  | "mbui"
+  | "piny"
+  | "sawa"
+  | "keth"
+  | "neno"
+  | "sim"
+  | "kanyo"
+  | "rieko";
 export type EffectSet = Set<EffectKind>;
 
 export interface SourceSpan {
@@ -37,7 +48,7 @@ export interface Phase1Diagnostic {
 
 export interface Phase1AnalysisResult {
   ok: boolean;
-  specVersion: "0.1.0";
+  specVersion: "0.2.0";
   tokens: MorphologicalToken[];
   diagnostics: Phase1Diagnostic[];
   summary: {
@@ -51,7 +62,33 @@ export interface Phase1AnalysisResult {
   };
 }
 
-const VALID_EFFECTS = new Set<EffectKind>(["pure", "mut", "io", "net", "sys", "clock", "unsafe"]);
+const VALID_EFFECTS = new Set<EffectKind>([
+  "ler",
+  "lok",
+  "nyis",
+  "mbui",
+  "piny",
+  "sawa",
+  "keth",
+  "neno",
+  "sim",
+  "kanyo",
+  "rieko",
+]);
+
+const FORBIDDEN_ENGLISH_EFFECTS: Record<string, string> = {
+  pure: "ler",
+  mut: "lok",
+  io: "nyis",
+  net: "mbui",
+  sys: "piny",
+  clock: "sawa",
+  unsafe: "keth",
+  ui: "neno",
+  mobile: "sim",
+  db: "kanyo",
+  ai: "rieko",
+};
 
 const CANONICAL_KEYWORDS: Record<string, string> = {
   // Phase 1 (.aby) independent constructs & ATR allomorphs
@@ -69,6 +106,8 @@ const CANONICAL_KEYWORDS: Record<string, string> = {
   "mïyo": "Miyo",
   Yie: "Yie",
   Ketho: "Ketho",
+  Nitie: "Nitie",
+  Onge: "Onge",
   adiera: "Adiera",
   miriambo: "Miriambo",
   // Authentic Dholuo constructs
@@ -77,6 +116,7 @@ const CANONICAL_KEYWORDS: Record<string, string> = {
   tich: "Tich",
   ka: "Ka",
   to: "To",
+  to_ka: "ToKa",
   kinde: "Kinde",
   kendo: "Kendo",
   kuom: "Kuom",
@@ -87,12 +127,16 @@ const CANONICAL_KEYWORDS: Record<string, string> = {
   onge: "Onge",
   kel: "Kel",
   kaka: "Kaka",
+  kido: "Type",
+  pimo: "Nyiso",
 };
 
 const COPY_TYPES = new Set([
-  "I8", "I16", "I32", "I64", "I128",
-  "U8", "U16", "U32", "U64", "U128",
-  "F32", "F64", "Bool", "Char", "Unit", "Never",
+  "Namba8", "Namba16", "Namba32", "Namba64", "Namba128", "namba_lilo",
+  "Kwan8", "Kwan16", "Kwan32", "Kwan64", "Kwan128",
+  "Ratong32", "Ratong64", "Ratong", "ratong",
+  "AdierMiriambo", "adier_miriambo",
+  "Nukta", "Onge", "onge", "nonro_onge", "OkBi",
 ]);
 
 function detectAtrClass(nfc: string): Phase1AtrClass {
@@ -437,14 +481,22 @@ export function lexPhase1(src: string): { tokens: InternalToken[]; diagnostics: 
       }
       const effects: EffectKind[] = [];
       for (const part of body.split(",").map((s) => s.trim()).filter(Boolean)) {
-        if (VALID_EFFECTS.has(part as EffectKind)) {
+        if (FORBIDDEN_ENGLISH_EFFECTS[part]) {
+          diagnostics.push({
+            level: "error",
+            code: "E_PURE_DHOLUO",
+            message: `English effect '${part}' is strictly forbidden in Abuya. Use authentic Dholuo effect '!{${FORBIDDEN_ENGLISH_EFFECTS[part]}}' instead.`,
+            hint: `Valid Dholuo effects: ler, lok, nyis, mbui, piny, sawa, keth, neno, sim, kanyo, rieko`,
+            span: sp,
+          });
+        } else if (VALID_EFFECTS.has(part as EffectKind)) {
           effects.push(part as EffectKind);
         } else {
           diagnostics.push({
             level: "error",
             code: "E_UNKNOWN_EFFECT",
             message: `unknown effect '${part}' in !{...}`,
-            hint: "Valid effects: pure, mut, io, net, sys, clock, unsafe",
+            hint: "Valid Dholuo effects: ler, lok, nyis, mbui, piny, sawa, keth, neno, sim, kanyo, rieko",
             span: sp,
           });
         }
@@ -669,8 +721,8 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
   let atrAllomorphsDetected = 0;
   let toneMetadataTokens = 0;
   const adtVariants = new Map<string, string[]>([
-    ["Result", ["Yie", "Ketho"]],
-    ["Option", ["Some", "None"]],
+    ["Duoko", ["Yie", "Ketho"]],
+    ["Yiero", ["Nitie", "Onge"]],
   ]);
   const adtDeclarations: string[] = [];
   let exhaustivenessChecks = 0;
@@ -688,7 +740,7 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
 
   const scopes: Array<Map<string, BindingState>> = [new Map()];
   const fnEffects = new Map<string, EffectKind[]>();
-  const activeEffectStack: EffectSet[] = [new Set<EffectKind>(["pure", "mut", "io"])];
+  const activeEffectStack: EffectSet[] = [new Set<EffectKind>(["ler", "lok", "nyis"])];
   const activeBorrows: BorrowRecord[] = [];
 
   const lookup = (name: string): BindingState | undefined => {
@@ -846,7 +898,7 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
         idx += 1;
       }
 
-      let declaredEffects: EffectKind[] = isAbuTich ? ["pure", "mut", "io"] : ["pure"];
+      let declaredEffects: EffectKind[] = isAbuTich ? ["ler", "lok", "nyis"] : ["ler"];
       if (peek().kind === "EFFECT" && peek().morph.effect_marker) {
         declaredEffects = peek().morph.effect_marker!;
         idx += 1;
@@ -934,7 +986,9 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
         if (peek().value === "=") {
           idx += 1;
           if (peek().kind === "KW" && (peek().value === "Yie" || peek().value === "Ketho")) {
-            typeName = "Result";
+            typeName = "Duoko";
+          } else if (peek().kind === "KW" && (peek().value === "Nitie" || peek().value === "Onge")) {
+            typeName = "Yiero";
           }
         }
         const top = scopes[scopes.length - 1];
@@ -1015,7 +1069,13 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
               break;
             } else if (d === 1 && atArmStart) {
               if (tk.kind === "UNDERSCORE") hasWildcard = true;
-              else if (tk.kind === "IDENT" || tk.value === "Yie" || tk.value === "Ketho") {
+              else if (
+                tk.kind === "IDENT" ||
+                tk.value === "Yie" ||
+                tk.value === "Ketho" ||
+                tk.value === "Nitie" ||
+                tk.value === "Onge"
+              ) {
                 covered.add(tk.morph.normalized_lexeme);
               }
               atArmStart = false;
@@ -1123,7 +1183,7 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
     // Mutation & effect checks on assignment or calls
     if (t.kind === "IDENT" && ["=", "+=", "-=", "*=", "/="].includes(peek(1).value)) {
       const info = lookup(t.value);
-      const curEff = activeEffectStack[activeEffectStack.length - 1] ?? new Set<EffectKind>(["pure"]);
+      const curEff = activeEffectStack[activeEffectStack.length - 1] ?? new Set<EffectKind>(["ler"]);
       if (info?.immutable) {
         diagnostics.push({
           level: "error",
@@ -1132,11 +1192,11 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
           span: t.morph.source_span,
         });
       }
-      if (!curEff.has("mut")) {
+      if (!curEff.has("lok")) {
         diagnostics.push({
           level: "error",
-          code: curEff.has("pure") ? "E_EFFECT_PURE" : "E_EFFECT_MUT",
-          message: `mutation of '${t.value}' requires !{mut} effect in !{${Array.from(curEff).join(", ")}} scope`,
+          code: curEff.has("ler") ? "E_EFFECT_PURE" : "E_EFFECT_MUT",
+          message: `mutation of '${t.value}' requires !{lok} effect in !{${Array.from(curEff).join(", ")}} scope`,
           span: t.morph.source_span,
         });
       }
@@ -1161,10 +1221,10 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
 
     if (t.kind === "IDENT" && peek(1).value === "(") {
       const calleeEff = fnEffects.get(t.value);
-      const curEff = activeEffectStack[activeEffectStack.length - 1] ?? new Set<EffectKind>(["pure"]);
+      const curEff = activeEffectStack[activeEffectStack.length - 1] ?? new Set<EffectKind>(["ler"]);
       if (calleeEff) {
         for (const e of calleeEff) {
-          if (e !== "pure" && !curEff.has(e)) {
+          if (e !== "ler" && !curEff.has(e)) {
             diagnostics.push({
               level: "error",
               code: "E_EFFECT_CALL",
@@ -1195,7 +1255,7 @@ export function analyzePhase1Source(src: string): Phase1AnalysisResult {
 
   return {
     ok: diagnostics.every((d) => d.level !== "error"),
-    specVersion: "0.1.0",
+    specVersion: "0.2.0",
     tokens: tokens.filter((t) => t.kind !== "EOF").map((t) => t.morph),
     diagnostics,
     summary: {

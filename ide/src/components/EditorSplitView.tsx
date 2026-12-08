@@ -1,8 +1,9 @@
 import React, { useState } from "react";
-import { X, Map as MapIcon, FileCode2, Columns2, FlaskConical } from "lucide-react";
+import { X, Map as MapIcon, FileCode2, Columns2, FlaskConical, Archive, Image as ImageIcon, Binary } from "lucide-react";
 import type { ParsedDiagnostic } from "../language/errorParser";
 import type { EditorGroupState, FileTreeNode, FunctionLensMetric, GutterDiffHunk, OpenBuffer } from "../types";
 import { AbuyaEditor } from "./AbuyaEditor";
+import { BinaryFileViewer } from "./BinaryFileViewer";
 import { BreadcrumbBar } from "./BreadcrumbBar";
 
 interface EditorSplitViewProps {
@@ -33,6 +34,8 @@ interface EditorSplitViewProps {
   rootName: string;
   onOpenFileInGroup: (groupId: string, relPath: string, line?: number, col?: number) => void;
   onRevealFolder?: (folderPath: string) => void;
+  onTreeUpdated?: (tree: FileTreeNode[]) => void;
+  onNotice?: (msg: string) => void;
 }
 
 export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
@@ -63,6 +66,8 @@ export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
   rootName,
   onOpenFileInGroup,
   onRevealFolder,
+  onTreeUpdated,
+  onNotice,
 }) => {
   const [dragState, setDragState] = useState<{ groupId: string; index: number; path: string } | null>(null);
 
@@ -150,7 +155,15 @@ export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
                           }}
                         />
                       )}
-                      <FileCode2 className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                      {buf?.isZip || tabPath.toLowerCase().endsWith(".zip") ? (
+                        <Archive className="w-3.5 h-3.5 shrink-0 opacity-85 text-[var(--accent-primary)]" />
+                      ) : buf?.mimeType?.startsWith("image/") ? (
+                        <ImageIcon className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                      ) : buf?.isBinary ? (
+                        <Binary className="w-3.5 h-3.5 shrink-0 opacity-85" />
+                      ) : (
+                        <FileCode2 className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                      )}
                       <span className="text-[12.5px] whitespace-nowrap">{fileName}</span>
                       {buf?.isDirty ? (
                         <span
@@ -213,26 +226,36 @@ export const EditorSplitView: React.FC<EditorSplitViewProps> = ({
             {/* Editor Surface */}
             <div className="flex-1 min-h-0 relative">
               {activeBuf ? (
-                <AbuyaEditor
-                  filePath={activeBuf.path}
-                  value={activeBuf.content}
-                  language={activeBuf.language}
-                  themeId={themeId}
-                  minimapEnabled={minimapEnabled}
-                  diagnostics={diagnostics}
-                  gitDiff={gitDiffs[activeBuf.path] ?? { added: [], modified: [], deleted: [] }}
-                  codeLenses={codeLensesByPath[activeBuf.path] ?? []}
-                  highlightSpan={
-                    highlightSpan && highlightSpan.path === activeBuf.path ? highlightSpan : null
-                  }
-                  jumpTo={jumpTo && jumpTo.path === activeBuf.path ? jumpTo : null}
-                  onChange={(val) => onChangeBuffer(activeBuf.path, val)}
-                  onSave={() => onSaveBuffer(activeBuf.path)}
-                  onRun={onRunActive}
-                  onCursorChange={onCursorChange}
-                  onFocusPane={() => onSelectGroup(group.id)}
-                  onInspectFunction={onInspectFunction}
-                />
+                activeBuf.isBinary ? (
+                  <BinaryFileViewer
+                    buffer={activeBuf}
+                    onTreeUpdated={(nextTree) => onTreeUpdated?.(nextTree)}
+                    onOpenExtractedFile={(relPath) => onOpenFileInGroup(group.id, relPath)}
+                    onRevealFolder={onRevealFolder}
+                    onNotice={onNotice}
+                  />
+                ) : (
+                  <AbuyaEditor
+                    filePath={activeBuf.path}
+                    value={activeBuf.content}
+                    language={activeBuf.language}
+                    themeId={themeId}
+                    minimapEnabled={minimapEnabled}
+                    diagnostics={diagnostics}
+                    gitDiff={gitDiffs[activeBuf.path] ?? { added: [], modified: [], deleted: [] }}
+                    codeLenses={codeLensesByPath[activeBuf.path] ?? []}
+                    highlightSpan={
+                      highlightSpan && highlightSpan.path === activeBuf.path ? highlightSpan : null
+                    }
+                    jumpTo={jumpTo && jumpTo.path === activeBuf.path ? jumpTo : null}
+                    onChange={(val) => onChangeBuffer(activeBuf.path, val)}
+                    onSave={() => onSaveBuffer(activeBuf.path)}
+                    onRun={onRunActive}
+                    onCursorChange={onCursorChange}
+                    onFocusPane={() => onSelectGroup(group.id)}
+                    onInspectFunction={onInspectFunction}
+                  />
+                )
               ) : (
                 <div className="h-full flex flex-col items-center justify-center gap-3 text-[var(--text-muted)]">
                   <Columns2 className="w-8 h-8 opacity-30" />

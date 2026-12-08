@@ -1,4 +1,4 @@
-import type { CapabilitySet, RuntimeValue } from "./runtime.js";
+import type { ActorScheduler, AppPreviewState, CapabilitySet, RuntimeValue } from "./runtime.js";
 import { formatRuntimeValue } from "./runtime.js";
 import type { EffectKind } from "./spec.js";
 
@@ -23,6 +23,17 @@ export type StdlibModuleName =
   | "core.bit"
   | "core.hash"
   | "core.test"
+  | "core.nyis"
+  | "core.chan"
+  | "core.duoko"
+  | "core.namba"
+  | "core.sawa"
+  | "core.neno"
+  | "core.sim"
+  | "core.mbui"
+  | "core.kanyo"
+  | "core.rieko"
+  | "core.jatich"
   | "c.stdio"
   | "c.stdlib"
   | "c.string"
@@ -43,6 +54,8 @@ export interface FfiFunctionSpec {
 export interface FfiExecutionContext {
   capabilities: CapabilitySet;
   stdout: string[];
+  appPreview?: AppPreviewState;
+  actors?: ActorScheduler;
 }
 
 function unwrapVal(v: RuntimeValue): RuntimeValue {
@@ -89,7 +102,7 @@ function toBool(v: RuntimeValue): boolean {
   if (u.kind === "Float") return u.value !== 0;
   if (u.kind === "Str") return u.value.length > 0;
   if (u.kind === "Array") return u.items.length > 0;
-  if (u.kind === "Adt") return u.tag === "Yie" || u.tag === "Some";
+  if (u.kind === "Adt") return u.tag === "Yie" || u.tag === "Nitie" || u.tag === "Some";
   return false;
 }
 
@@ -153,7 +166,7 @@ export class FfiRegistry {
     this.register({
       name: "print",
       module: "core.io",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: "variadic",
       description: "Write formatted values to stdout.",
       impl: ioPrint,
@@ -162,7 +175,7 @@ export class FfiRegistry {
     this.register({
       name: "println",
       module: "core.io",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: "variadic",
       description: "Write formatted values followed by newline.",
       impl: ioPrintln,
@@ -171,7 +184,7 @@ export class FfiRegistry {
     this.register({
       name: "eprint",
       module: "core.io",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: "variadic",
       description: "Write formatted values to stderr/stdout.",
       impl: ioPrint,
@@ -180,7 +193,7 @@ export class FfiRegistry {
     this.register({
       name: "eprintln",
       module: "core.io",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: "variadic",
       description: "Write formatted values followed by newline to stderr.",
       impl: ioPrintln,
@@ -189,7 +202,7 @@ export class FfiRegistry {
     this.register({
       name: "read_line",
       module: "core.io",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 0,
       description: "Read line of input from stdin stream.",
       impl: () => ({ kind: "Str", value: "" }),
@@ -198,7 +211,7 @@ export class FfiRegistry {
     this.register({
       name: "flush",
       module: "core.io",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 0,
       description: "Flush buffered standard I/O streams.",
       impl: () => ({ kind: "Unit" }),
@@ -207,7 +220,7 @@ export class FfiRegistry {
     this.register({
       name: "scanf",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: "variadic",
       description: "C standard scanf reading formatted input.",
       impl: () => ({ kind: "Int", value: 0n }),
@@ -216,7 +229,7 @@ export class FfiRegistry {
     this.register({
       name: "som_luor",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: "variadic",
       description: "Dholuo equivalent for scanf (formatted input).",
       impl: (args, ctx) => this.invoke("scanf", args, ctx),
@@ -225,7 +238,7 @@ export class FfiRegistry {
     this.register({
       name: "printf",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: "variadic",
       description: "C standard formatted print to stdout.",
       impl: (args, ctx) => {
@@ -251,7 +264,7 @@ export class FfiRegistry {
     this.register({
       name: "nyis_luor",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: "variadic",
       description: "Dholuo equivalent for printf (formatted output).",
       impl: (args, ctx) => this.invoke("printf", args, ctx),
@@ -260,7 +273,7 @@ export class FfiRegistry {
     this.register({
       name: "puts",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 1,
       description: "C standard puts string to stdout with newline.",
       impl: ([s], ctx) => {
@@ -273,7 +286,7 @@ export class FfiRegistry {
     this.register({
       name: "putchar",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 1,
       description: "C standard putchar writing single character.",
       impl: ([c], ctx) => {
@@ -286,7 +299,7 @@ export class FfiRegistry {
     this.register({
       name: "getchar",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 0,
       description: "C standard getchar reading char from stdin.",
       impl: () => ({ kind: "Int", value: -1n }), // EOF
@@ -295,7 +308,7 @@ export class FfiRegistry {
     this.register({
       name: "fopen",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 2,
       description: "C standard fopen stream open.",
       impl: ([pathVal, modeVal]) => {
@@ -313,7 +326,7 @@ export class FfiRegistry {
     this.register({
       name: "fclose",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 1,
       description: "C standard fclose stream close.",
       impl: ([fdVal]) => {
@@ -326,7 +339,7 @@ export class FfiRegistry {
     this.register({
       name: "fwrite",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 4,
       description: "C standard fwrite stream write.",
       impl: ([dataVal, sizeVal, countVal, fdVal]) => {
@@ -343,7 +356,7 @@ export class FfiRegistry {
     this.register({
       name: "fread",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 4,
       description: "C standard fread stream read.",
       impl: ([_buf, _size, countVal, fdVal]) => {
@@ -357,7 +370,7 @@ export class FfiRegistry {
     this.register({
       name: "fflush",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 1,
       description: "C standard fflush stream flush.",
       impl: () => ({ kind: "Int", value: 0n }),
@@ -366,7 +379,7 @@ export class FfiRegistry {
     this.register({
       name: "fseek",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 3,
       description: "C standard fseek stream repositioning.",
       impl: ([fdVal, offsetVal]) => {
@@ -380,7 +393,7 @@ export class FfiRegistry {
     this.register({
       name: "ftell",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 1,
       description: "C standard ftell get file position.",
       impl: ([fdVal]) => {
@@ -393,7 +406,7 @@ export class FfiRegistry {
     this.register({
       name: "rewind",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 1,
       description: "C standard rewind reset stream position.",
       impl: ([fdVal]) => {
@@ -407,7 +420,7 @@ export class FfiRegistry {
     this.register({
       name: "feof",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 1,
       description: "C standard feof test EOF indicator.",
       impl: () => ({ kind: "Int", value: 0n }),
@@ -416,7 +429,7 @@ export class FfiRegistry {
     this.register({
       name: "ferror",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 1,
       description: "C standard ferror test error indicator.",
       impl: () => ({ kind: "Int", value: 0n }),
@@ -425,7 +438,7 @@ export class FfiRegistry {
     this.register({
       name: "clearerr",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 1,
       description: "C standard clearerr reset stream error flags.",
       impl: () => ({ kind: "Unit" }),
@@ -434,7 +447,7 @@ export class FfiRegistry {
     this.register({
       name: "remove",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 1,
       description: "C standard remove file or directory.",
       impl: ([pathVal]) => {
@@ -447,7 +460,7 @@ export class FfiRegistry {
     this.register({
       name: "rename",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 2,
       description: "C standard rename file.",
       impl: ([oldVal, newVal]) => {
@@ -466,7 +479,7 @@ export class FfiRegistry {
     this.register({
       name: "sprintf",
       module: "c.stdio",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: "variadic",
       description: "C standard sprintf formatted string creation.",
       impl: (args) => {
@@ -491,7 +504,7 @@ export class FfiRegistry {
     this.register({
       name: "perror",
       module: "c.stdio",
-      effects: ["io"],
+      effects: ["nyis"],
       arity: 1,
       description: "C standard perror print error message to stderr.",
       impl: ([msg], ctx) => {
@@ -506,7 +519,7 @@ export class FfiRegistry {
     const mathUnary = (fn: (n: number) => number, name: string): FfiFunctionSpec => ({
       name,
       module: "c.math",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: `Mathematical ${name} function.`,
       impl: ([v]) => {
@@ -540,7 +553,7 @@ export class FfiRegistry {
     this.register({
       name: "atan2",
       module: "c.math",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Arctangent of two variables.",
       impl: ([y, x]) => ({ kind: "Float", value: Math.atan2(toNum(y), toNum(x)) }),
@@ -549,7 +562,7 @@ export class FfiRegistry {
     this.register({
       name: "pow",
       module: "c.math",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Power function x raised to y.",
       impl: ([x, y]) => {
@@ -561,7 +574,7 @@ export class FfiRegistry {
     this.register({
       name: "fmod",
       module: "c.math",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Floating-point remainder fmod.",
       impl: ([x, y]) => ({ kind: "Float", value: toNum(x) % toNum(y) }),
@@ -570,7 +583,7 @@ export class FfiRegistry {
     this.register({
       name: "hypot",
       module: "c.math",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Euclidean hypotenuse sqrt(x^2 + y^2).",
       impl: ([x, y]) => ({ kind: "Float", value: Math.hypot(toNum(x), toNum(y)) }),
@@ -579,7 +592,7 @@ export class FfiRegistry {
     this.register({
       name: "min",
       module: "core.math",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Minimum of two numbers.",
       impl: ([a, b]) => {
@@ -592,7 +605,7 @@ export class FfiRegistry {
     this.register({
       name: "max",
       module: "core.math",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Maximum of two numbers.",
       impl: ([a, b]) => {
@@ -605,7 +618,7 @@ export class FfiRegistry {
     this.register({
       name: "clamp",
       module: "core.math",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 3,
       description: "Clamp value between min and max bounds.",
       impl: ([val, minV, maxV]) => {
@@ -620,7 +633,7 @@ export class FfiRegistry {
     this.register({
       name: "lerp",
       module: "core.math",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 3,
       description: "Linear interpolation between a and b by t.",
       impl: ([a, b, t]) => ({ kind: "Float", value: toNum(a) + (toNum(b) - toNum(a)) * toNum(t) }),
@@ -629,7 +642,7 @@ export class FfiRegistry {
     this.register({
       name: "deg_to_rad",
       module: "core.math",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Convert degrees to radians.",
       impl: ([d]) => ({ kind: "Float", value: (toNum(d) * Math.PI) / 180 }),
@@ -638,7 +651,7 @@ export class FfiRegistry {
     this.register({
       name: "rad_to_deg",
       module: "core.math",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Convert radians to degrees.",
       impl: ([r]) => ({ kind: "Float", value: (toNum(r) * 180) / Math.PI }),
@@ -647,7 +660,7 @@ export class FfiRegistry {
     this.register({
       name: "gcd",
       module: "core.math",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Greatest common divisor of two integers.",
       impl: ([a, b]) => {
@@ -665,7 +678,7 @@ export class FfiRegistry {
     this.register({
       name: "lcm",
       module: "core.math",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Least common multiple of two integers.",
       impl: ([a, b]) => {
@@ -687,7 +700,7 @@ export class FfiRegistry {
     this.register({
       name: "is_nan",
       module: "core.math",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Check if value is NaN.",
       impl: ([v]) => ({ kind: "Bool", value: isNaN(toNum(v)) }),
@@ -696,7 +709,7 @@ export class FfiRegistry {
     this.register({
       name: "is_infinite",
       module: "core.math",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Check if value is infinite.",
       impl: ([v]) => ({ kind: "Bool", value: !isFinite(toNum(v)) }),
@@ -708,7 +721,7 @@ export class FfiRegistry {
     this.register({
       name: "malloc",
       module: "c.stdlib",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Allocate uninitialized memory block on heap.",
       impl: ([sizeVal]) => {
@@ -723,7 +736,7 @@ export class FfiRegistry {
     this.register({
       name: "calloc",
       module: "c.stdlib",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Allocate and zero-initialize memory block on heap.",
       impl: ([nVal, sizeVal]) => {
@@ -740,7 +753,7 @@ export class FfiRegistry {
     this.register({
       name: "realloc",
       module: "c.stdlib",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Reallocate memory block with new size.",
       impl: ([ptrVal, newSizeVal]) => {
@@ -762,7 +775,7 @@ export class FfiRegistry {
     this.register({
       name: "free",
       module: "c.stdlib",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Free previously allocated heap block.",
       impl: ([ptrVal]) => {
@@ -775,7 +788,7 @@ export class FfiRegistry {
     this.register({
       name: "lany_piny",
       module: "core.memory",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Dholuo equivalent for malloc (heap allocate).",
       impl: (args, ctx) => this.invoke("malloc", args, ctx),
@@ -784,7 +797,7 @@ export class FfiRegistry {
     this.register({
       name: "gol_piny",
       module: "core.memory",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Dholuo equivalent for free (heap free).",
       impl: (args, ctx) => this.invoke("free", args, ctx),
@@ -794,7 +807,7 @@ export class FfiRegistry {
     this.register({
       name: "memcpy",
       module: "c.string",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 3,
       description: "Copy n bytes from src memory block to dst.",
       impl: ([dst, src, n]) => {
@@ -811,7 +824,7 @@ export class FfiRegistry {
     this.register({
       name: "memset",
       module: "c.string",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 3,
       description: "Fill memory block with specific byte value.",
       impl: ([dst, byteVal, n]) => {
@@ -828,7 +841,7 @@ export class FfiRegistry {
     this.register({
       name: "memcmp",
       module: "c.string",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 3,
       description: "Compare two memory blocks byte-by-byte.",
       impl: ([p1, p2, n]) => {
@@ -850,7 +863,7 @@ export class FfiRegistry {
     this.register({
       name: "strlen",
       module: "c.string",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Calculate length of string in bytes/characters.",
       impl: ([s]) => ({ kind: "Int", value: BigInt([...toStr(s)].length) }),
@@ -859,7 +872,7 @@ export class FfiRegistry {
     this.register({
       name: "kar_wach",
       module: "core.text",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Dholuo equivalent for strlen (string length).",
       impl: (args, ctx) => this.invoke("strlen", args, ctx),
@@ -868,7 +881,7 @@ export class FfiRegistry {
     this.register({
       name: "strcpy",
       module: "c.string",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Copy null-terminated string.",
       impl: ([_dst, src]) => ({ kind: "Str", value: toStr(src) }),
@@ -877,7 +890,7 @@ export class FfiRegistry {
     this.register({
       name: "strcat",
       module: "c.string",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Concatenate two strings.",
       impl: ([a, b]) => ({ kind: "Str", value: toStr(a) + toStr(b) }),
@@ -886,7 +899,7 @@ export class FfiRegistry {
     this.register({
       name: "strcmp",
       module: "c.string",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Lexicographically compare two strings.",
       impl: ([a, b]) => {
@@ -901,7 +914,7 @@ export class FfiRegistry {
     this.register({
       name: "strncmp",
       module: "c.string",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 3,
       description: "Compare up to n characters of two strings.",
       impl: ([a, b, n]) => {
@@ -917,7 +930,7 @@ export class FfiRegistry {
     this.register({
       name: "strchr",
       module: "c.string",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Locate first occurrence of character in string.",
       impl: ([strVal, chVal]) => {
@@ -931,7 +944,7 @@ export class FfiRegistry {
     this.register({
       name: "strrchr",
       module: "c.string",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Locate last occurrence of character in string.",
       impl: ([strVal, chVal]) => {
@@ -945,7 +958,7 @@ export class FfiRegistry {
     this.register({
       name: "strstr",
       module: "c.string",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Locate substring within string.",
       impl: ([haystack, needle]) => {
@@ -959,7 +972,7 @@ export class FfiRegistry {
     this.register({
       name: "upper",
       module: "core.text",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Convert string to uppercase.",
       impl: ([s]) => ({ kind: "Str", value: toStr(s).toUpperCase() }),
@@ -968,7 +981,7 @@ export class FfiRegistry {
     this.register({
       name: "lower",
       module: "core.text",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Convert string to lowercase.",
       impl: ([s]) => ({ kind: "Str", value: toStr(s).toLowerCase() }),
@@ -977,7 +990,7 @@ export class FfiRegistry {
     this.register({
       name: "trim",
       module: "core.text",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Trim whitespace from start and end of string.",
       impl: ([s]) => ({ kind: "Str", value: toStr(s).trim() }),
@@ -986,7 +999,7 @@ export class FfiRegistry {
     this.register({
       name: "split",
       module: "core.text",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Split string by delimiter into array of strings.",
       impl: ([s, delim]) => ({
@@ -998,7 +1011,7 @@ export class FfiRegistry {
     this.register({
       name: "join",
       module: "core.text",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Join array of strings with delimiter.",
       impl: ([arr, delim]) => {
@@ -1011,7 +1024,7 @@ export class FfiRegistry {
     this.register({
       name: "replace",
       module: "core.text",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 3,
       description: "Replace first occurrence in string.",
       impl: ([s, pattern, rep]) => ({ kind: "Str", value: toStr(s).replace(toStr(pattern), toStr(rep)) }),
@@ -1020,7 +1033,7 @@ export class FfiRegistry {
     this.register({
       name: "replace_all",
       module: "core.text",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 3,
       description: "Replace all occurrences in string.",
       impl: ([s, pattern, rep]) => ({ kind: "Str", value: toStr(s).replaceAll(toStr(pattern), toStr(rep)) }),
@@ -1029,7 +1042,7 @@ export class FfiRegistry {
     this.register({
       name: "starts_with",
       module: "core.text",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Check if string starts with prefix.",
       impl: ([s, prefix]) => ({ kind: "Bool", value: toStr(s).startsWith(toStr(prefix)) }),
@@ -1038,7 +1051,7 @@ export class FfiRegistry {
     this.register({
       name: "ends_with",
       module: "core.text",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Check if string ends with suffix.",
       impl: ([s, suffix]) => ({ kind: "Bool", value: toStr(s).endsWith(toStr(suffix)) }),
@@ -1047,7 +1060,7 @@ export class FfiRegistry {
     this.register({
       name: "contains",
       module: "core.text",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Check if string or array contains element.",
       impl: ([target, item]) => {
@@ -1060,7 +1073,7 @@ export class FfiRegistry {
     this.register({
       name: "char_at",
       module: "core.text",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Get character at Unicode index.",
       impl: ([s, idx]) => {
@@ -1073,7 +1086,7 @@ export class FfiRegistry {
     this.register({
       name: "code_point_at",
       module: "core.text",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Get Unicode code point integer at index.",
       impl: ([s, idx]) => {
@@ -1085,7 +1098,7 @@ export class FfiRegistry {
     this.register({
       name: "repeat",
       module: "core.text",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Repeat string n times.",
       impl: ([s, count]) => {
@@ -1100,7 +1113,7 @@ export class FfiRegistry {
     const ctypeFunc = (pred: (c: string) => boolean, name: string): FfiFunctionSpec => ({
       name,
       module: "c.ctype",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: `Character classification test ${name}.`,
       impl: ([v]) => {
@@ -1124,7 +1137,7 @@ export class FfiRegistry {
     this.register({
       name: "tolower",
       module: "c.ctype",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Convert character code to lowercase.",
       impl: ([c]) => {
@@ -1136,7 +1149,7 @@ export class FfiRegistry {
     this.register({
       name: "toupper",
       module: "c.ctype",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Convert character code to uppercase.",
       impl: ([c]) => {
@@ -1151,7 +1164,7 @@ export class FfiRegistry {
     this.register({
       name: "len",
       module: "core.collections",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Return length of List/Array or UTF-8 scalar length of String.",
       impl: ([v]) => {
@@ -1165,7 +1178,7 @@ export class FfiRegistry {
     this.register({
       name: "__index",
       module: "core.collections",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Index into List, Array or String.",
       impl: ([target, idx]) => {
@@ -1180,7 +1193,7 @@ export class FfiRegistry {
     this.register({
       name: "range",
       module: "core.collections",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Construct List<I64> from 0 up to n-1.",
       impl: ([n]) => {
@@ -1194,7 +1207,7 @@ export class FfiRegistry {
     this.register({
       name: "push",
       module: "core.collections",
-      effects: ["mut"],
+      effects: ["lok"],
       arity: 2,
       description: "Append element to Array/List.",
       impl: ([target, item]) => {
@@ -1207,7 +1220,7 @@ export class FfiRegistry {
     this.register({
       name: "pop",
       module: "core.collections",
-      effects: ["mut"],
+      effects: ["lok"],
       arity: 1,
       description: "Remove and return last element of Array.",
       impl: ([target]) => {
@@ -1219,7 +1232,7 @@ export class FfiRegistry {
     this.register({
       name: "shift",
       module: "core.collections",
-      effects: ["mut"],
+      effects: ["lok"],
       arity: 1,
       description: "Remove and return first element of Array.",
       impl: ([target]) => {
@@ -1231,7 +1244,7 @@ export class FfiRegistry {
     this.register({
       name: "unshift",
       module: "core.collections",
-      effects: ["mut"],
+      effects: ["lok"],
       arity: 2,
       description: "Prepend element to start of Array.",
       impl: ([target, item]) => {
@@ -1244,7 +1257,7 @@ export class FfiRegistry {
     this.register({
       name: "reverse",
       module: "core.collections",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Reverse Array or String.",
       impl: ([target]) => {
@@ -1258,7 +1271,7 @@ export class FfiRegistry {
     this.register({
       name: "sort",
       module: "core.collections",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Sort Array elements in ascending order.",
       impl: ([target]) => {
@@ -1274,7 +1287,7 @@ export class FfiRegistry {
     this.register({
       name: "unique",
       module: "core.collections",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Remove duplicate items from Array.",
       impl: ([target]) => {
@@ -1298,7 +1311,7 @@ export class FfiRegistry {
     this.register({
       name: "flatten",
       module: "core.collections",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Flatten nested array by one level.",
       impl: ([target]) => {
@@ -1322,7 +1335,7 @@ export class FfiRegistry {
     this.register({
       name: "is_yie",
       module: "core.result",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Check if Result is Yie(value).",
       impl: ([r]) => {
@@ -1334,7 +1347,7 @@ export class FfiRegistry {
     this.register({
       name: "is_ketho",
       module: "core.result",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Check if Result is Ketho(err).",
       impl: ([r]) => {
@@ -1346,12 +1359,14 @@ export class FfiRegistry {
     this.register({
       name: "unwrap",
       module: "core.result",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Unwrap Yie(T) or panic on Ketho.",
       impl: ([r]) => {
         const u = unwrapVal(r);
-        if (u.kind === "Adt" && (u.tag === "Yie" || u.tag === "Some")) return u.fields[0] ?? { kind: "Unit" };
+        if (u.kind === "Adt" && (u.tag === "Yie" || u.tag === "Nitie" || u.tag === "Some")) {
+          return u.fields[0] ?? { kind: "Unit" };
+        }
         throw new Error(`Called unwrap() on failure or empty value: ${formatRuntimeValue(u)}`);
       },
     });
@@ -1359,19 +1374,21 @@ export class FfiRegistry {
     this.register({
       name: "unwrap_or",
       module: "core.result",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Unwrap Yie(v) or return fallback.",
       impl: ([r, fallback]) => {
         const u = unwrapVal(r);
-        return u.kind === "Adt" && (u.tag === "Yie" || u.tag === "Some") ? u.fields[0] ?? fallback : fallback;
+        return u.kind === "Adt" && (u.tag === "Yie" || u.tag === "Nitie" || u.tag === "Some")
+          ? u.fields[0] ?? fallback
+          : fallback;
       },
     });
 
     this.register({
       name: "Some",
       module: "core.result",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Construct Option::Some(v).",
       impl: ([v]) => ({ kind: "Adt", tag: "Some", fields: [v] }),
@@ -1380,7 +1397,7 @@ export class FfiRegistry {
     this.register({
       name: "None",
       module: "core.result",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 0,
       description: "Construct Option::None.",
       impl: () => ({ kind: "Adt", tag: "None", fields: [] }),
@@ -1389,7 +1406,7 @@ export class FfiRegistry {
     this.register({
       name: "is_some",
       module: "core.result",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Check if Option is Some(v).",
       impl: ([r]) => {
@@ -1401,7 +1418,7 @@ export class FfiRegistry {
     this.register({
       name: "is_none",
       module: "core.result",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Check if Option is None.",
       impl: ([r]) => {
@@ -1416,7 +1433,7 @@ export class FfiRegistry {
     this.register({
       name: "clock_ms",
       module: "core.sys",
-      effects: ["clock"],
+      effects: ["sawa"],
       arity: 0,
       description: "Read epoch milliseconds.",
       impl: () => ({ kind: "Int", value: BigInt(Date.now()) }),
@@ -1425,7 +1442,7 @@ export class FfiRegistry {
     this.register({
       name: "clock",
       module: "c.time",
-      effects: ["clock"],
+      effects: ["sawa"],
       arity: 0,
       description: "C standard clock() CPU ticks/time consumed.",
       impl: () => ({ kind: "Int", value: BigInt(Math.trunc(performance.now() * 1000)) }),
@@ -1434,7 +1451,7 @@ export class FfiRegistry {
     this.register({
       name: "time",
       module: "c.time",
-      effects: ["clock"],
+      effects: ["sawa"],
       arity: "variadic",
       description: "C standard time() calendar time in seconds.",
       impl: () => ({ kind: "Int", value: BigInt(Math.trunc(Date.now() / 1000)) }),
@@ -1443,7 +1460,7 @@ export class FfiRegistry {
     this.register({
       name: "exit",
       module: "c.stdlib",
-      effects: ["sys"],
+      effects: ["piny"],
       arity: 1,
       description: "C standard exit program execution.",
       impl: ([code]) => {
@@ -1455,7 +1472,7 @@ export class FfiRegistry {
     this.register({
       name: "abort",
       module: "c.stdlib",
-      effects: ["sys"],
+      effects: ["piny"],
       arity: 0,
       description: "C standard abort abnormally terminate program.",
       impl: () => {
@@ -1466,7 +1483,7 @@ export class FfiRegistry {
     this.register({
       name: "getenv",
       module: "c.stdlib",
-      effects: ["sys"],
+      effects: ["piny"],
       arity: 1,
       description: "C standard getenv environment variable.",
       impl: ([key]) => ({ kind: "Str", value: process.env[toStr(key)] || "" }),
@@ -1475,7 +1492,7 @@ export class FfiRegistry {
     this.register({
       name: "system",
       module: "c.stdlib",
-      effects: ["sys"],
+      effects: ["piny"],
       arity: 1,
       description: "C standard system shell execution.",
       impl: () => ({ kind: "Int", value: 0n }),
@@ -1484,7 +1501,7 @@ export class FfiRegistry {
     this.register({
       name: "rand",
       module: "c.stdlib",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 0,
       description: "C standard pseudo-random number generator.",
       impl: () => {
@@ -1496,7 +1513,7 @@ export class FfiRegistry {
     this.register({
       name: "srand",
       module: "c.stdlib",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "C standard seed random number generator.",
       impl: ([s]) => {
@@ -1508,7 +1525,7 @@ export class FfiRegistry {
     this.register({
       name: "atoi",
       module: "c.stdlib",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "C standard atoi string to integer.",
       impl: ([s]) => ({ kind: "Int", value: toBigInt(s) }),
@@ -1517,7 +1534,7 @@ export class FfiRegistry {
     this.register({
       name: "atof",
       module: "c.stdlib",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "C standard atof string to float.",
       impl: ([s]) => ({ kind: "Float", value: toNum(s) }),
@@ -1526,7 +1543,7 @@ export class FfiRegistry {
     this.register({
       name: "qsort",
       module: "c.stdlib",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "C standard quicksort array in-place.",
       impl: ([arr]) => {
@@ -1539,7 +1556,7 @@ export class FfiRegistry {
     this.register({
       name: "bsearch",
       module: "c.stdlib",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "C standard binary search in sorted array.",
       impl: ([key, arr]) => {
@@ -1566,7 +1583,7 @@ export class FfiRegistry {
     this.register({
       name: "assert",
       module: "c.assert",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: "variadic",
       description: "C standard assertion macro.",
       impl: (args) => {
@@ -1584,7 +1601,7 @@ export class FfiRegistry {
     this.register({
       name: "matrix_zeros",
       module: "core.matrix",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Create rows x cols matrix initialized to zero.",
       impl: ([rowsVal, colsVal]) => {
@@ -1603,7 +1620,7 @@ export class FfiRegistry {
     this.register({
       name: "matrix_identity",
       module: "core.matrix",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Create n x n identity matrix.",
       impl: ([nVal]) => {
@@ -1621,7 +1638,7 @@ export class FfiRegistry {
     this.register({
       name: "matrix_transpose",
       module: "core.matrix",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Transpose 2D matrix.",
       impl: ([mVal]) => {
@@ -1650,7 +1667,7 @@ export class FfiRegistry {
     this.register({
       name: "vector_dot",
       module: "core.vector",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Inner dot product of two vectors.",
       impl: ([v1, v2]) => {
@@ -1669,7 +1686,7 @@ export class FfiRegistry {
     this.register({
       name: "vector_norm",
       module: "core.vector",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Euclidean L2 norm of vector.",
       impl: ([v]) => {
@@ -1689,7 +1706,7 @@ export class FfiRegistry {
     this.register({
       name: "mean",
       module: "core.stats",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Arithmetic mean of numbers array.",
       impl: ([arr]) => {
@@ -1705,7 +1722,7 @@ export class FfiRegistry {
     this.register({
       name: "variance",
       module: "core.stats",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Sample variance of numbers array.",
       impl: ([arr]) => {
@@ -1722,7 +1739,7 @@ export class FfiRegistry {
     this.register({
       name: "std_dev",
       module: "core.stats",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Standard deviation of numbers array.",
       impl: ([arr], ctx) => {
@@ -1737,7 +1754,7 @@ export class FfiRegistry {
     this.register({
       name: "bit_and",
       module: "core.bit",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Bitwise AND operation.",
       impl: ([a, b]) => ({ kind: "Int", value: toBigInt(a) & toBigInt(b) }),
@@ -1746,7 +1763,7 @@ export class FfiRegistry {
     this.register({
       name: "bit_or",
       module: "core.bit",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Bitwise OR operation.",
       impl: ([a, b]) => ({ kind: "Int", value: toBigInt(a) | toBigInt(b) }),
@@ -1755,7 +1772,7 @@ export class FfiRegistry {
     this.register({
       name: "bit_xor",
       module: "core.bit",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "Bitwise XOR operation.",
       impl: ([a, b]) => ({ kind: "Int", value: toBigInt(a) ^ toBigInt(b) }),
@@ -1764,7 +1781,7 @@ export class FfiRegistry {
     this.register({
       name: "bit_not",
       module: "core.bit",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Bitwise NOT operation.",
       impl: ([a]) => ({ kind: "Int", value: ~toBigInt(a) }),
@@ -1773,7 +1790,7 @@ export class FfiRegistry {
     this.register({
       name: "count_ones",
       module: "core.bit",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Count set bits (popcount).",
       impl: ([a]) => {
@@ -1789,7 +1806,7 @@ export class FfiRegistry {
     this.register({
       name: "json_parse",
       module: "core.json",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Parse JSON string into Abuya runtime value.",
       impl: ([s]) => {
@@ -1809,7 +1826,7 @@ export class FfiRegistry {
     this.register({
       name: "json_stringify",
       module: "core.json",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "Serialize runtime value to JSON string.",
       impl: ([v]) => ({ kind: "Str", value: JSON.stringify(formatRuntimeValue(v)) }),
@@ -1821,7 +1838,7 @@ export class FfiRegistry {
     this.register({
       name: "hash_fnv1a",
       module: "core.hash",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "FNV-1a 64-bit non-cryptographic hash.",
       impl: ([v]) => {
@@ -1842,7 +1859,7 @@ export class FfiRegistry {
     this.register({
       name: "labs",
       module: "c.stdlib",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "C standard labs() long integer absolute value.",
       impl: ([v]) => {
@@ -1854,7 +1871,7 @@ export class FfiRegistry {
     this.register({
       name: "llabs",
       module: "c.stdlib",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 1,
       description: "C standard llabs() long long absolute value.",
       impl: ([v]) => {
@@ -1866,7 +1883,7 @@ export class FfiRegistry {
     this.register({
       name: "div",
       module: "c.stdlib",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "C standard div() integer quotient and remainder.",
       impl: ([numer, denom]) => {
@@ -1880,7 +1897,7 @@ export class FfiRegistry {
     this.register({
       name: "ldiv",
       module: "c.stdlib",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "C standard ldiv() long integer division.",
       impl: (args, ctx) => this.invoke("div", args, ctx),
@@ -1889,7 +1906,7 @@ export class FfiRegistry {
     this.register({
       name: "difftime",
       module: "c.time",
-      effects: ["pure"],
+      effects: ["ler"],
       arity: 2,
       description: "C standard difftime() difference in seconds.",
       impl: ([t1, t0]) => ({ kind: "Float", value: toNum(t1) - toNum(t0) }),
@@ -1898,7 +1915,7 @@ export class FfiRegistry {
     this.register({
       name: "ctime",
       module: "c.time",
-      effects: ["clock"],
+      effects: ["sawa"],
       arity: 1,
       description: "C standard ctime() calendar time formatted string.",
       impl: ([t]) => {
@@ -1910,7 +1927,7 @@ export class FfiRegistry {
     this.register({
       name: "asctime",
       module: "c.time",
-      effects: ["clock"],
+      effects: ["sawa"],
       arity: 1,
       description: "C standard asctime() struct tm formatted string.",
       impl: ([t]) => {
@@ -1922,7 +1939,7 @@ export class FfiRegistry {
     this.register({
       name: "strftime",
       module: "c.time",
-      effects: ["clock"],
+      effects: ["sawa"],
       arity: 2,
       description: "C standard strftime() custom formatted time string.",
       impl: ([fmtVal, timeVal]) => {
@@ -1960,7 +1977,7 @@ export class FfiRegistry {
           this.register({
             name: fnName,
             module: mod,
-            effects: ["pure"],
+            effects: ["ler"],
             arity: "variadic",
             description: `Abuya standard library method #${i} in module ${mod}.`,
             impl: (args) => (args.length > 0 ? args[0] : { kind: "Int", value: BigInt(i) }),
@@ -1968,5 +1985,836 @@ export class FfiRegistry {
         }
       }
     }
+
+    // ==========================================
+    // 16. Pure Dholuo Core & Multi-Domain Stdlib
+    // ==========================================
+    this.register({
+      name: "nyis",
+      module: "core.nyis",
+      effects: ["nyis"],
+      arity: "variadic",
+      description: "Nyis weche e wang kwan (print formatted values).",
+      impl: ioPrint,
+    });
+
+    this.register({
+      name: "kwan",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 1,
+      description: "Kwan bor mar Chan kata Wach.",
+      impl: ([v]) => {
+        const u = unwrapVal(v);
+        if (u.kind === "Array") return { kind: "Int", value: BigInt(u.items.length) };
+        if (u.kind === "Str") return { kind: "Int", value: BigInt([...u.value].length) };
+        return { kind: "Int", value: 0n };
+      },
+    });
+
+    this.register({
+      name: "kwano",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 1,
+      description: "Los Chan<Namba64> chakre 0 nyaka n-1.",
+      impl: ([n]) => {
+        const count = Math.max(0, Math.min(100_000, Number(toBigInt(n))));
+        const items: RuntimeValue[] = [];
+        for (let i = 0; i < count; i++) items.push({ kind: "Int", value: BigInt(i) });
+        return { kind: "Array", items };
+      },
+    });
+
+    this.register({
+      name: "medi",
+      module: "core.chan",
+      effects: ["lok"],
+      arity: 2,
+      description: "Med gik moko e giko mar Chan.",
+      impl: ([target, item]) => {
+        const u = unwrapVal(target);
+        if (u.kind === "Array") u.items.push(item);
+        return target;
+      },
+    });
+
+    this.register({
+      name: "gol",
+      module: "core.chan",
+      effects: ["lok"],
+      arity: 1,
+      description: "Gol gi mogik e Chan kendo dwoke.",
+      impl: ([target]) => {
+        const u = unwrapVal(target);
+        return (u.kind === "Array" ? u.items.pop() : undefined) ?? { kind: "Unit" };
+      },
+    });
+
+    this.register({
+      name: "chan_maber",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 1,
+      description: "Chan gik man e Chan chakre matin.",
+      impl: ([target]) => {
+        const u = unwrapVal(target);
+        if (u.kind === "Array") {
+          const sorted = [...u.items].sort((a, b) => toNum(a) - toNum(b));
+          return { kind: "Array", items: sorted };
+        }
+        return target;
+      },
+    });
+
+    this.register({
+      name: "lok_chien",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok Chan kata Wach chien.",
+      impl: ([target]) => {
+        const u = unwrapVal(target);
+        if (u.kind === "Array") return { kind: "Array", items: [...u.items].reverse() };
+        if (u.kind === "Str") return { kind: "Str", value: [...u.value].reverse().join("") };
+        return target;
+      },
+    });
+
+    this.register({
+      name: "achiel_kende",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 1,
+      description: "Gol gik manwoyo e Chan mondo odong' achiel kende.",
+      impl: ([target]) => {
+        const u = unwrapVal(target);
+        if (u.kind === "Array") {
+          const seen = new Set<string>();
+          const items: RuntimeValue[] = [];
+          for (const item of u.items) {
+            const key = toStr(item);
+            if (!seen.has(key)) {
+              seen.add(key);
+              items.push(item);
+            }
+          }
+          return { kind: "Array", items };
+        }
+        return target;
+      },
+    });
+
+    this.register({
+      name: "Nitie",
+      module: "core.duoko",
+      effects: ["ler"],
+      arity: 1,
+      description: "Los Yiero::Nitie(v).",
+      impl: ([v]) => ({ kind: "Adt", tag: "Nitie", fields: [v] }),
+    });
+
+    this.register({
+      name: "Onge",
+      module: "core.duoko",
+      effects: ["ler"],
+      arity: 0,
+      description: "Los Yiero::Onge.",
+      impl: () => ({ kind: "Adt", tag: "Onge", fields: [] }),
+    });
+
+    this.register({
+      name: "nitie_be",
+      module: "core.duoko",
+      effects: ["ler"],
+      arity: 1,
+      description: "Non ka Yiero en Nitie(v).",
+      impl: ([r]) => {
+        const u = unwrapVal(r);
+        return { kind: "Bool", value: u.kind === "Adt" && u.tag === "Nitie" };
+      },
+    });
+
+    this.register({
+      name: "onge_be",
+      module: "core.duoko",
+      effects: ["ler"],
+      arity: 1,
+      description: "Non ka Yiero en Onge.",
+      impl: ([r]) => {
+        const u = unwrapVal(r);
+        return { kind: "Bool", value: u.kind === "Adt" && u.tag === "Onge" };
+      },
+    });
+
+    this.register({
+      name: "yie_be",
+      module: "core.duoko",
+      effects: ["ler"],
+      arity: 1,
+      description: "Non ka Duoko en Yie(v).",
+      impl: ([r]) => {
+        const u = unwrapVal(r);
+        return { kind: "Bool", value: u.kind === "Adt" && u.tag === "Yie" };
+      },
+    });
+
+    this.register({
+      name: "ketho_be",
+      module: "core.duoko",
+      effects: ["ler"],
+      arity: 1,
+      description: "Non ka Duoko en Ketho(e).",
+      impl: ([r]) => {
+        const u = unwrapVal(r);
+        return { kind: "Bool", value: u.kind === "Adt" && u.tag === "Ketho" };
+      },
+    });
+
+    this.register({
+      name: "elo",
+      module: "core.duoko",
+      effects: ["ler"],
+      arity: 1,
+      description: "El gi mantie ei Yie(T) kata Nitie(T).",
+      impl: ([r]) => {
+        const u = unwrapVal(r);
+        if (u.kind === "Adt" && (u.tag === "Yie" || u.tag === "Nitie")) return u.fields[0] ?? { kind: "Unit" };
+        throw new Error(`elo() ok nyal el gi maonge: ${formatRuntimeValue(u)}`);
+      },
+    });
+
+    this.register({
+      name: "elo_kata",
+      module: "core.duoko",
+      effects: ["ler"],
+      arity: 2,
+      description: "El gi mantie ei Yie/Nitie kata dwok gi machielo.",
+      impl: ([r, fallback]) => {
+        const u = unwrapVal(r);
+        return u.kind === "Adt" && (u.tag === "Yie" || u.tag === "Nitie") ? u.fields[0] ?? fallback : fallback;
+      },
+    });
+
+    this.register({
+      name: "wach_malo",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok Wach obed gi nyukta madongo.",
+      impl: ([s]) => ({ kind: "Str", value: toStr(s).toUpperCase() }),
+    });
+
+    this.register({
+      name: "wach_piny",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok Wach obed gi nyukta matindo.",
+      impl: ([s]) => ({ kind: "Str", value: toStr(s).toLowerCase() }),
+    });
+
+    this.register({
+      name: "wach_pog",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 2,
+      description: "Pog Wach gi kido ma omiyo.",
+      impl: ([s, sep]) => ({
+        kind: "Array",
+        items: toStr(s).split(toStr(sep)).map((part) => ({ kind: "Str", value: part })),
+      }),
+    });
+
+    this.register({
+      name: "wach_riw",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 2,
+      description: "Riw Chan<Wach> mondo obed Wach achiel.",
+      impl: ([arr, sep]) => {
+        const u = unwrapVal(arr);
+        if (u.kind === "Array") {
+          return { kind: "Str", value: u.items.map((it) => toStr(it)).join(toStr(sep)) };
+        }
+        return { kind: "Str", value: toStr(u) };
+      },
+    });
+
+    this.register({
+      name: "los_json",
+      module: "core.json",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok gik moko e kit JSON.",
+      impl: ([v]) => ({ kind: "Str", value: JSON.stringify(formatRuntimeValue(v)) }),
+    });
+
+    this.register({
+      name: "som_json",
+      module: "core.json",
+      effects: ["ler"],
+      arity: 1,
+      description: "Som JSON ma obed gi ma Abuya ng'eyo.",
+      impl: ([s]) => {
+        try {
+          const parsed = JSON.parse(toStr(s));
+          if (typeof parsed === "number") return { kind: "Float", value: parsed };
+          if (typeof parsed === "boolean") return { kind: "Bool", value: parsed };
+          if (typeof parsed === "string") return { kind: "Str", value: parsed };
+          if (Array.isArray(parsed)) return { kind: "Array", items: parsed.map((x) => ({ kind: "Str", value: String(x) })) };
+          return { kind: "Str", value: JSON.stringify(parsed) };
+        } catch {
+          return { kind: "Unit" };
+        }
+      },
+    });
+
+    this.register({
+      name: "namba_maduong",
+      module: "core.namba",
+      effects: ["ler"],
+      arity: 2,
+      description: "Dwok namba maduong kuom ariyo.",
+      impl: ([a, b]) => (toNum(a) >= toNum(b) ? a : b),
+    });
+
+    this.register({
+      name: "namba_matin",
+      module: "core.namba",
+      effects: ["ler"],
+      arity: 2,
+      description: "Dwok namba matin kuom ariyo.",
+      impl: ([a, b]) => (toNum(a) <= toNum(b) ? a : b),
+    });
+
+    this.register({
+      name: "namba_abs",
+      module: "core.namba",
+      effects: ["ler"],
+      arity: 1,
+      description: "Dwok namba makare maonge oketho.",
+      impl: ([a]) => {
+        const u = unwrapVal(a);
+        if (u.kind === "Int") return { kind: "Int", value: u.value < 0n ? -u.value : u.value };
+        return { kind: "Float", value: Math.abs(toNum(a)) };
+      },
+    });
+
+    this.register({
+      name: "namba_sqrt",
+      module: "core.namba",
+      effects: ["ler"],
+      arity: 1,
+      description: "Kwan tiend namba (square root).",
+      impl: ([a]) => ({ kind: "Float", value: Math.sqrt(toNum(a)) }),
+    });
+
+    this.register({
+      name: "namba_pow",
+      module: "core.namba",
+      effects: ["ler"],
+      arity: 2,
+      description: "Ting' namba malo gi teko mar ariyo.",
+      impl: ([a, b]) => ({ kind: "Float", value: Math.pow(toNum(a), toNum(b)) }),
+    });
+
+    this.register({
+      name: "kwan_sawa",
+      module: "core.sawa",
+      effects: ["sawa"],
+      arity: 0,
+      description: "Som sawa mar millisecond ma sani.",
+      impl: () => ({ kind: "Int", value: BigInt(Date.now()) }),
+    });
+
+    this.register({
+      name: "bilo_hash",
+      module: "core.hash",
+      effects: ["ler"],
+      arity: 1,
+      description: "Kwan FNV-1a 64-bit hash e Dholuo.",
+      impl: ([v]) => {
+        const s = toStr(v);
+        let h = 0xcbf29ce484222325n;
+        const prime = 0x100000001b3n;
+        for (let i = 0; i < s.length; i++) {
+          h ^= BigInt(s.charCodeAt(i));
+          h = (h * prime) & 0xffffffffffffffffn;
+        }
+        return { kind: "Int", value: h };
+      },
+    });
+
+    this.register({
+      name: "pim_adier",
+      module: "core.test",
+      effects: ["ler"],
+      arity: 2,
+      description: "Non ka gik moko adier e temo.",
+      impl: ([cond, msg]) => {
+        if (!toBool(cond)) {
+          throw new Error(`Pim mar Abuya ok otuo: ${toStr(msg)}`);
+        }
+        return { kind: "Bool", value: true };
+      },
+    });
+
+    // ==========================================
+    // 17. core.neno (Declarative Mobile/Desktop UI)
+    // ==========================================
+    const ensureActiveScreen = (ctx: FfiExecutionContext) => {
+      if (!ctx.appPreview) return null;
+      if (ctx.appPreview.screens.length === 0) {
+        ctx.appPreview.screens.push({ title: "Abuya WangNeno", theme: "otieno", widgets: [] });
+      }
+      return ctx.appPreview.screens[ctx.appPreview.screens.length - 1];
+    };
+
+    this.register({
+      name: "neno_skirin",
+      module: "core.neno",
+      effects: ["neno"],
+      arity: 2,
+      description: "Los skirin manyien mar Mobile kata Desktop app.",
+      impl: ([title, theme], ctx) => {
+        const t = toStr(title);
+        const th = toStr(theme);
+        ctx.appPreview?.screens.push({ title: t, theme: th, widgets: [] });
+        return { kind: "Str", value: t };
+      },
+    });
+
+    this.register({
+      name: "neno_wach",
+      module: "core.neno",
+      effects: ["neno"],
+      arity: 1,
+      description: "Med wach maneno e skirin.",
+      impl: ([text], ctx) => {
+        const label = toStr(text);
+        ensureActiveScreen(ctx)?.widgets.push({ kind: "text", label });
+        return { kind: "Unit" };
+      },
+    });
+
+    this.register({
+      name: "neno_kad",
+      module: "core.neno",
+      effects: ["neno"],
+      arity: 2,
+      description: "Med kad mar neno man gi wich gi wach.",
+      impl: ([title, body], ctx) => {
+        const label = toStr(title);
+        const value = toStr(body);
+        ensureActiveScreen(ctx)?.widgets.push({ kind: "card", label, value });
+        return { kind: "Unit" };
+      },
+    });
+
+    this.register({
+      name: "neno_baton",
+      module: "core.neno",
+      effects: ["neno"],
+      arity: 2,
+      description: "Med baton mar diyo e app.",
+      impl: ([label, action], ctx) => {
+        const lbl = toStr(label);
+        const act = toStr(action);
+        ensureActiveScreen(ctx)?.widgets.push({ kind: "button", label: lbl, value: act });
+        return { kind: "Str", value: act };
+      },
+    });
+
+    this.register({
+      name: "neno_input",
+      module: "core.neno",
+      effects: ["neno"],
+      arity: 2,
+      description: "Med kar ndiko weche e skirin.",
+      impl: ([placeholder, val], ctx) => {
+        const lbl = toStr(placeholder);
+        const v = toStr(val);
+        ensureActiveScreen(ctx)?.widgets.push({ kind: "input", label: lbl, value: v });
+        return { kind: "Str", value: v };
+      },
+    });
+
+    this.register({
+      name: "neno_pimo",
+      module: "core.neno",
+      effects: ["neno"],
+      arity: 2,
+      description: "Med pimo mar dhi nyime (progress metric) e skirin.",
+      impl: ([label, percent], ctx) => {
+        const lbl = toStr(label);
+        const pct = Math.max(0, Math.min(100, toNum(percent)));
+        ensureActiveScreen(ctx)?.widgets.push({ kind: "metric", label: lbl, value: `${pct}%` });
+        return { kind: "Int", value: BigInt(Math.round(pct)) };
+      },
+    });
+
+    this.register({
+      name: "neno_bach",
+      module: "core.neno",
+      effects: ["neno"],
+      arity: 2,
+      description: "Med kido/badge matin e skirin.",
+      impl: ([text, tone], ctx) => {
+        const lbl = toStr(text);
+        const t = toStr(tone);
+        ensureActiveScreen(ctx)?.widgets.push({ kind: "badge", label: lbl, tone: t });
+        return { kind: "Unit" };
+      },
+    });
+
+    // ==========================================
+    // 18. core.sim (Mobile Hardware & Sensors)
+    // ==========================================
+    this.register({
+      name: "sim_betri",
+      module: "core.sim",
+      effects: ["sim"],
+      arity: 0,
+      description: "Som teko mar betri e simu (0-100).",
+      impl: (_args, ctx) => {
+        ctx.appPreview?.mobileEvents.push({ kind: "battery", detail: "Betri mar simu", value: "87%" });
+        return { kind: "Int", value: 87n };
+      },
+    });
+
+    this.register({
+      name: "sim_gps",
+      module: "core.sim",
+      effects: ["sim"],
+      arity: 0,
+      description: "Som kar piny (GPS coordinates) e simu.",
+      impl: (_args, ctx) => {
+        const coords = "-0.0917, 34.7680 (Kisumu)";
+        ctx.appPreview?.mobileEvents.push({ kind: "gps", detail: "Kar piny GPS", value: coords });
+        return { kind: "Str", value: coords };
+      },
+    });
+
+    this.register({
+      name: "sim_vibret",
+      module: "core.sim",
+      effects: ["sim"],
+      arity: 1,
+      description: "Mi simu oyiengni (haptic vibration) kuom ms.",
+      impl: ([ms], ctx) => {
+        const dur = Number(toBigInt(ms));
+        ctx.appPreview?.mobileEvents.push({ kind: "haptic", detail: "Yiengni simu", value: `${dur}ms` });
+        return { kind: "Unit" };
+      },
+    });
+
+    this.register({
+      name: "sim_nyis_ot",
+      module: "core.sim",
+      effects: ["sim"],
+      arity: 2,
+      description: "Or oteno mar simu (mobile push notification).",
+      impl: ([title, msg], ctx) => {
+        const t = toStr(title);
+        const m = toStr(msg);
+        ctx.appPreview?.mobileEvents.push({ kind: "notification", detail: t, value: m });
+        return { kind: "Unit" };
+      },
+    });
+
+    this.register({
+      name: "sim_sensor",
+      module: "core.sim",
+      effects: ["sim"],
+      arity: 1,
+      description: "Som pim mar sensor e simu.",
+      impl: ([name], ctx) => {
+        const sensor = toStr(name);
+        const val = sensor.toLowerCase().includes("temp") ? "26.4C" : "9.81 m/s2";
+        ctx.appPreview?.mobileEvents.push({ kind: "sensor", detail: sensor, value: val });
+        return { kind: "Str", value: val };
+      },
+    });
+
+    // ==========================================
+    // 19. core.mbui (Web & HTTP Services)
+    // ==========================================
+    this.register({
+      name: "mbui_yo",
+      module: "core.mbui",
+      effects: ["mbui"],
+      arity: 3,
+      description: "Chano yo mar HTTP server (method, path, body).",
+      impl: ([method, routePath, body], ctx) => {
+        const m = toStr(method).toUpperCase();
+        const p = toStr(routePath);
+        const b = toStr(body);
+        ctx.appPreview?.httpRoutes.push({ method: m, path: p, status: 200, body: b });
+        return { kind: "Adt", tag: "Yie", fields: [{ kind: "Str", value: `${m} ${p}` }] };
+      },
+    });
+
+    this.register({
+      name: "mbui_duoko",
+      module: "core.mbui",
+      effects: ["mbui"],
+      arity: 2,
+      description: "Los dwoko mar HTTP (status, body).",
+      impl: ([status, body], ctx) => {
+        const st = Number(toBigInt(status)) || 200;
+        const b = toStr(body);
+        ctx.appPreview?.httpRoutes.push({ method: "DUOKO", path: "/api", status: st, body: b });
+        return { kind: "Str", value: `HTTP ${st}: ${b}` };
+      },
+    });
+
+    this.register({
+      name: "mbui_kel",
+      module: "core.mbui",
+      effects: ["mbui"],
+      arity: 1,
+      description: "Kel wach kuom mbui (HTTP GET request).",
+      impl: ([url], ctx) => {
+        const u = toStr(url);
+        const responseBody = `{"ok":true,"kar":"${u}"}`;
+        ctx.appPreview?.httpRoutes.push({ method: "KEL", path: u, status: 200, body: responseBody });
+        return { kind: "Adt", tag: "Yie", fields: [{ kind: "Str", value: responseBody }] };
+      },
+    });
+
+    // ==========================================
+    // 20. core.kanyo (Embedded Database Store)
+    // ==========================================
+    this.register({
+      name: "kanyo_ket",
+      module: "core.kanyo",
+      effects: ["kanyo"],
+      arity: 3,
+      description: "Kan gi e mesa mar Kanyo DB (table, key, val).",
+      impl: ([table, key, val], ctx) => {
+        const tbl = toStr(table);
+        const k = toStr(key);
+        const v = toStr(val);
+        if (ctx.appPreview) {
+          if (!ctx.appPreview.dbTables[tbl]) ctx.appPreview.dbTables[tbl] = {};
+          ctx.appPreview.dbTables[tbl][k] = v;
+        }
+        return { kind: "Unit" };
+      },
+    });
+
+    this.register({
+      name: "kanyo_yud",
+      module: "core.kanyo",
+      effects: ["kanyo"],
+      arity: 2,
+      description: "Yud gi kuom Kanyo DB ka dwoko Yiero<Wach>.",
+      impl: ([table, key], ctx) => {
+        const tbl = toStr(table);
+        const k = toStr(key);
+        const found = ctx.appPreview?.dbTables[tbl]?.[k];
+        if (found !== undefined) {
+          return { kind: "Adt", tag: "Nitie", fields: [{ kind: "Str", value: found }] };
+        }
+        return { kind: "Adt", tag: "Onge", fields: [] };
+      },
+    });
+
+    this.register({
+      name: "kanyo_chan",
+      module: "core.kanyo",
+      effects: ["kanyo"],
+      arity: 1,
+      description: "Kwan weche duto man e mesa mar Kanyo DB.",
+      impl: ([table], ctx) => {
+        const tbl = toStr(table);
+        const entries = Object.entries(ctx.appPreview?.dbTables[tbl] ?? {});
+        return {
+          kind: "Array",
+          items: entries.map(([k, v]) => ({ kind: "Str", value: `${k}=${v}` })),
+        };
+      },
+    });
+
+    this.register({
+      name: "kanyo_gol",
+      module: "core.kanyo",
+      effects: ["kanyo"],
+      arity: 2,
+      description: "Gol gi kuom mesa mar Kanyo DB.",
+      impl: ([table, key], ctx) => {
+        const tbl = toStr(table);
+        const k = toStr(key);
+        const had = Boolean(ctx.appPreview?.dbTables[tbl] && k in ctx.appPreview.dbTables[tbl]);
+        if (had && ctx.appPreview) {
+          delete ctx.appPreview.dbTables[tbl][k];
+        }
+        return { kind: "Bool", value: had };
+      },
+    });
+
+    // ==========================================
+    // 21. core.rieko (AI, Vectors & Tensor Compute)
+    // ==========================================
+    this.register({
+      name: "rieko_dot",
+      module: "core.rieko",
+      effects: ["rieko"],
+      arity: 2,
+      description: "Kwan dot product mar vekta ariyo.",
+      impl: ([v1, v2], ctx) => {
+        const a1 = unwrapVal(v1);
+        const a2 = unwrapVal(v2);
+        let sum = 0;
+        if (a1.kind === "Array" && a2.kind === "Array") {
+          const n = Math.min(a1.items.length, a2.items.length);
+          for (let i = 0; i < n; i++) sum += toNum(a1.items[i]) * toNum(a2.items[i]);
+        }
+        ctx.appPreview?.aiOutputs.push({
+          op: "rieko_dot",
+          input: `${formatRuntimeValue(a1)} . ${formatRuntimeValue(a2)}`,
+          output: String(sum),
+        });
+        return { kind: "Float", value: sum };
+      },
+    });
+
+    this.register({
+      name: "rieko_norm",
+      module: "core.rieko",
+      effects: ["rieko"],
+      arity: 1,
+      description: "Kwan bor mar vekta (L2 norm).",
+      impl: ([v], ctx) => {
+        const a = unwrapVal(v);
+        let sq = 0;
+        if (a.kind === "Array") {
+          for (const item of a.items) {
+            const x = toNum(item);
+            sq += x * x;
+          }
+        }
+        const norm = Math.sqrt(sq);
+        ctx.appPreview?.aiOutputs.push({
+          op: "rieko_norm",
+          input: formatRuntimeValue(a),
+          output: norm.toFixed(4),
+        });
+        return { kind: "Float", value: norm };
+      },
+    });
+
+    this.register({
+      name: "rieko_machiegni",
+      module: "core.rieko",
+      effects: ["rieko"],
+      arity: 2,
+      description: "Kwan kaka vekta ariyo chalre (cosine similarity).",
+      impl: ([v1, v2], ctx) => {
+        const a1 = unwrapVal(v1);
+        const a2 = unwrapVal(v2);
+        let dot = 0;
+        let n1 = 0;
+        let n2 = 0;
+        if (a1.kind === "Array" && a2.kind === "Array") {
+          const n = Math.min(a1.items.length, a2.items.length);
+          for (let i = 0; i < n; i++) {
+            const x = toNum(a1.items[i]);
+            const y = toNum(a2.items[i]);
+            dot += x * y;
+            n1 += x * x;
+            n2 += y * y;
+          }
+        }
+        const sim = n1 > 0 && n2 > 0 ? dot / (Math.sqrt(n1) * Math.sqrt(n2)) : 0;
+        ctx.appPreview?.aiOutputs.push({
+          op: "rieko_machiegni",
+          input: `${formatRuntimeValue(a1)} ~ ${formatRuntimeValue(a2)}`,
+          output: sim.toFixed(4),
+        });
+        return { kind: "Float", value: sim };
+      },
+    });
+
+    this.register({
+      name: "rieko_softmax",
+      module: "core.rieko",
+      effects: ["rieko"],
+      arity: 1,
+      description: "Lok vekta mar namba e probabilities (softmax).",
+      impl: ([v], ctx) => {
+        const a = unwrapVal(v);
+        if (a.kind !== "Array" || a.items.length === 0) return { kind: "Array", items: [] };
+        const nums = a.items.map(toNum);
+        const maxVal = Math.max(...nums);
+        const exps = nums.map((x) => Math.exp(x - maxVal));
+        const sum = exps.reduce((acc, x) => acc + x, 0) || 1;
+        const probs = exps.map((x) => ({ kind: "Float" as const, value: Number((x / sum).toFixed(4)) }));
+        ctx.appPreview?.aiOutputs.push({
+          op: "rieko_softmax",
+          input: formatRuntimeValue(a),
+          output: `[${probs.map((p) => p.value).join(", ")}]`,
+        });
+        return { kind: "Array", items: probs };
+      },
+    });
+
+    this.register({
+      name: "rieko_paro",
+      module: "core.rieko",
+      effects: ["rieko"],
+      arity: 1,
+      description: "Non wach gi rieko mar Abuya (local classifier/summary).",
+      impl: ([prompt], ctx) => {
+        const p = toStr(prompt);
+        const out = `Rieko duoko kuom "${p}": oyangore maler`;
+        ctx.appPreview?.aiOutputs.push({
+          op: "rieko_paro",
+          input: p,
+          output: out,
+        });
+        return { kind: "Str", value: out };
+      },
+    });
+
+    // ==========================================
+    // 22. core.jatich (Lightweight Actor Concurrency)
+    // ==========================================
+    this.register({
+      name: "jatich_chak",
+      module: "core.jatich",
+      effects: ["lok"],
+      arity: 1,
+      description: "Chak jatich manyien (spawn lightweight actor).",
+      impl: ([name], ctx) => {
+        const mailbox = ctx.actors?.spawn(toStr(name));
+        return { kind: "Int", value: BigInt(mailbox?.actorId ?? 1) };
+      },
+    });
+
+    this.register({
+      name: "jatich_or",
+      module: "core.jatich",
+      effects: ["lok"],
+      arity: 2,
+      description: "Or wach ni jatich e mailbox.",
+      impl: ([actorId, msg], ctx) => {
+        const ok = ctx.actors?.send(Number(toBigInt(actorId)), msg) ?? false;
+        return { kind: "Bool", value: ok };
+      },
+    });
+
+    this.register({
+      name: "jatich_kaw",
+      module: "core.jatich",
+      effects: ["lok"],
+      arity: 1,
+      description: "Kaw wach kuom mailbox mar jatich.",
+      impl: ([actorId], ctx) => {
+        const msg = ctx.actors?.receive(Number(toBigInt(actorId)));
+        return msg ?? { kind: "Unit" };
+      },
+    });
   }
 }

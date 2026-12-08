@@ -11,6 +11,7 @@ import { BottomConsole, type BottomTab } from "./components/BottomConsole";
 import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
 import { StatusBar } from "./components/StatusBar";
 import { SettingsPanel } from "./components/SettingsPanel";
+import { EducationalHub } from "./components/EducationalHub";
 import { PlaygroundView } from "./components/PlaygroundView";
 import { AbuyaLogoShowcaseModal } from "./components/AbuyaLogoShowcaseModal";
 import type { AbuyaLogoFinish, AbuyaTelemetryStatus } from "./components/three/abuyaLogoGeometry";
@@ -53,6 +54,16 @@ function detectLanguage(filePath: string): string {
   if (filePath.endsWith(".css")) return "css";
   if (filePath.endsWith(".html")) return "html";
   return "plaintext";
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return window.btoa(binary);
 }
 
 export const App: React.FC = () => {
@@ -121,6 +132,7 @@ export const App: React.FC = () => {
   const seqRef = useRef(1);
   const revealSeqRef = useRef(1);
   const isRecordingShortcutRef = useRef(false);
+  const localOpenInputRef = useRef<HTMLInputElement | null>(null);
   const activeGroup = groups.find((g) => g.id === activeGroupId) ?? groups[0];
   const activeFilePath = activeGroup?.activeTab ?? null;
   const activeBuffer = activeFilePath ? buffers[activeFilePath] : undefined;
@@ -189,16 +201,31 @@ export const App: React.FC = () => {
       if (!existing) {
         const res = await fetch(`/api/ide/file?path=${encodeURIComponent(relPath)}`);
         if (!res.ok) return;
-        const data = (await res.json()) as { path: string; content: string };
+        const data = (await res.json()) as {
+          path: string;
+          content: string;
+          isBinary?: boolean;
+          isZip?: boolean;
+          mimeType?: string;
+          sizeBytes?: number;
+          base64Preview?: string;
+        };
         existing = {
           path: relPath,
-          content: data.content,
-          savedContent: data.content,
+          content: data.content ?? "",
+          savedContent: data.content ?? "",
           isDirty: false,
           language: detectLanguage(relPath),
+          isBinary: Boolean(data.isBinary),
+          isZip: Boolean(data.isZip),
+          mimeType: data.mimeType,
+          sizeBytes: data.sizeBytes,
+          base64Preview: data.base64Preview,
         };
         setBuffers((prev) => ({ ...prev, [relPath]: existing! }));
-        void refreshDiffForFile(relPath, data.content);
+        if (!existing.isBinary) {
+          void refreshDiffForFile(relPath, existing.content);
+        }
       }
 
       setGroups((prev) =>
@@ -209,12 +236,107 @@ export const App: React.FC = () => {
         }),
       );
 
-      if (line !== undefined) {
+      if (line !== undefined && !existing.isBinary) {
         seqRef.current += 1;
         setJumpTo({ path: relPath, line, col: col ?? 1, seq: seqRef.current });
       }
     },
     [activeGroupId, buffers, refreshDiffForFile],
+  );
+
+  const importLocalFiles = useCallback(
+    async (fileList: FileList | File[], targetDir = "") => {
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
+
+      const payloadFiles = await Promise.all(
+        files.map(async (f) => ({
+          name: f.name,
+          base64: arrayBufferToBase64(await f.arrayBuffer()),
+        })),
+      );
+
+      const res = await fetch("/api/ide/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetDir, files: payloadFiles }),
+      });
+
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        uploaded?: Array<{ path: string; isBinary: boolean; isZip: boolean }>;
+        tree?: FileTreeNode[];
+      };
+
+      if (!res.ok || !data.uploaded || data.uploaded.length === 0) {
+        showNotice(data.error || "Failed to import local file(s)");
+        return;
+      }
+
+      if (data.tree) {
+        setTree(data.tree);
+      }
+
+      // Clear any cached buffers for overwritten uploaded paths so reopening loads fresh bytes
+      const uploadedPaths = new Set(data.uploaded.map((u) => u.path));
+      setBuffers((prev) => {
+        const next = { ...prev };
+        for (const p of uploadedPaths) {
+          delete next[p];
+        }
+        return next;
+      });
+
+      if (targetDir) {
+        revealSeqRef.current += 1;
+        setRevealFolderRequest({ path: targetDir, seq: revealSeqRef.current });
+      }
+
+      // Open the first uploaded file immediately (supports text, binary hex/image, and .zip archive inspector)
+      const firstPath = data.uploaded[0].path;
+      const fileRes = await fetch(`/api/ide/file?path=${encodeURIComponent(firstPath)}`);
+      if (fileRes.ok) {
+        const fileData = (await fileRes.json()) as {
+          path: string;
+          content: string;
+          isBinary?: boolean;
+          isZip?: boolean;
+          mimeType?: string;
+          sizeBytes?: number;
+          base64Preview?: string;
+        };
+        const buf: OpenBuffer = {
+          path: firstPath,
+          content: fileData.content ?? "",
+          savedContent: fileData.content ?? "",
+          isDirty: false,
+          language: detectLanguage(firstPath),
+          isBinary: Boolean(fileData.isBinary),
+          isZip: Boolean(fileData.isZip),
+          mimeType: fileData.mimeType,
+          sizeBytes: fileData.sizeBytes,
+          base64Preview: fileData.base64Preview,
+        };
+        setBuffers((prev) => ({ ...prev, [firstPath]: buf }));
+        setPlaygroundOpen(false);
+        setGroups((prev) =>
+          prev.map((g) => {
+            if (g.id !== activeGroupId) return g;
+            const tabs = g.tabs.includes(firstPath) ? g.tabs : [...g.tabs, firstPath];
+            return { ...g, tabs, activeTab: firstPath };
+          }),
+        );
+      }
+
+      void refreshGitStatus();
+      showNotice(
+        data.uploaded.length === 1
+          ? `Opened ${data.uploaded[0].path}`
+          : `Imported ${data.uploaded.length} files to ${targetDir || "workspace"}`,
+      );
+    },
+    [activeGroupId, refreshGitStatus, showNotice],
   );
 
   const loadWorkspace = useCallback(
@@ -247,6 +369,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     const isAbuyaFile =
       Boolean(activeBuffer) &&
+      !activeBuffer!.isBinary &&
       (activeBuffer!.path.endsWith(".aby") || activeBuffer!.path.endsWith(".abu"));
     if (!activeBuffer || !isAbuyaFile) {
       setInspectResult(null);
@@ -267,7 +390,7 @@ export const App: React.FC = () => {
             code: activeBuffer.content,
             filePath: activeBuffer.path,
             target: "all",
-            capabilities: abuyaToml?.capabilities ?? ["pure", "mut", "io"],
+            capabilities: abuyaToml?.capabilities ?? ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"],
           }),
         });
         if (res.ok) {
@@ -280,21 +403,21 @@ export const App: React.FC = () => {
       }
     }, 240);
     return () => clearTimeout(timer);
-  }, [activeBuffer?.path, activeBuffer?.content, abuyaToml]);
+  }, [activeBuffer?.path, activeBuffer?.content, activeBuffer?.isBinary, abuyaToml]);
 
   // Debounced live gutter diff
   useEffect(() => {
-    if (!activeBuffer) return;
+    if (!activeBuffer || activeBuffer.isBinary) return;
     const timer = setTimeout(() => {
       void refreshDiffForFile(activeBuffer.path, activeBuffer.content);
     }, 350);
     return () => clearTimeout(timer);
-  }, [activeBuffer?.path, activeBuffer?.content, refreshDiffForFile]);
+  }, [activeBuffer?.path, activeBuffer?.content, activeBuffer?.isBinary, refreshDiffForFile]);
 
   const saveBuffer = useCallback(
     async (relPath: string) => {
       const buf = buffers[relPath];
-      if (!buf) return;
+      if (!buf || buf.isBinary) return;
       const res = await fetch("/api/ide/file", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -357,7 +480,7 @@ export const App: React.FC = () => {
   );
 
   const formatActiveFile = useCallback(async () => {
-    if (!activeBuffer) return;
+    if (!activeBuffer || activeBuffer.isBinary) return;
     const res = await fetch("/api/ide/format", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -441,14 +564,87 @@ export const App: React.FC = () => {
     showNotice("Reset all keyboard shortcuts to defaults");
   }, [showNotice]);
 
+  const handleLoadEducationSnippet = useCallback(
+    async (title: string, code: string) => {
+      const slug = title
+        .toLowerCase()
+        .replace(/^[0-9.]+\s*/, "")
+        .replace(/[^a-z0-9_]+/g, "_")
+        .slice(0, 30);
+      const fileName = `examples/${slug || "puonjruok"}.aby`;
+      try {
+        const res = await fetch("/api/ide/file", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: fileName, type: "file", content: code }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { tree: FileTreeNode[] };
+          setTree(data.tree);
+          await openFile(fileName);
+          showNotice(`Okelo puonjruok e editor: ${fileName}`);
+        } else {
+          await openFile("examples/abuya_independent.aby");
+        }
+      } catch {
+        showNotice("Ketho e kelo puonjruok e editor");
+      }
+    },
+    [openFile, showNotice],
+  );
+
+  const handleRunEducationSnippet = useCallback(
+    async (code: string) => {
+      setBottomOpen(true);
+      setBottomTab("output");
+      appendLog(`$ abuya ring --puonjruok`, "cmd");
+      try {
+        const res = await fetch("/api/ide/inspect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            code,
+            filePath: "puonjruok.aby",
+            target: "vm",
+            capabilities: ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"],
+            execute: true,
+          }),
+        });
+        const data = (await res.json()) as InspectResult;
+        setInspectResult(data);
+        if (data.execution) {
+          for (const line of data.execution.stdout) {
+            appendLog(line, "stdout");
+          }
+          if (data.execution.error) {
+            appendLog(`[Ketho] ${data.execution.error}`, "stderr");
+          } else {
+            appendLog(`[Giko] Dwoko: ${data.execution.returnValue} (${data.execution.steps} steps)`, "info");
+          }
+          showNotice("Puonjruok oringo maber!");
+        }
+      } catch (err) {
+        appendLog(`[Ketho mar pipeline] ${err instanceof Error ? err.message : String(err)}`, "stderr");
+      }
+    },
+    [appendLog, showNotice],
+  );
+
   const paletteCommands = useMemo<PaletteCommand[]>(() => {
     const rawBase: Array<Omit<PaletteCommand, "shortcut">> = [
+      { id: "abuya.education", title: "Open Puonjruok Abuya (Educational Hub)", category: "Abuya", run: () => setSidebarTab("education") },
       { id: "abuya.playground", title: "Toggle Interactive Playground", category: "Abuya", run: () => setPlaygroundOpen((v) => !v) },
       { id: "abuya.emblem", title: "Open Hyper-3D Emblem Studio", category: "Abuya", run: () => setShowcaseOpen(true) },
       { id: "abuya.run", title: "Run Active File on Register VM", category: "Abuya", run: () => void runCliAction("ring") },
       { id: "abuya.build", title: "Build Target Artifact", category: "Abuya", run: () => void runCliAction("ger") },
       { id: "abuya.check", title: "Type, Ownership & Effect Check", category: "Abuya", run: () => void runCliAction("rang") },
       { id: "abuya.format", title: "Format Active Abuya Document", category: "Abuya", run: () => void formatActiveFile() },
+      {
+        id: "file.openLocal",
+        title: "Open Files, Binaries, or .zip from Computer…",
+        category: "File",
+        run: () => localOpenInputRef.current?.click(),
+      },
       { id: "file.save", title: "Save Active File", category: "File", run: () => activeFilePath && void saveBuffer(activeFilePath) },
       {
         id: "view.palette",
@@ -594,6 +790,19 @@ export const App: React.FC = () => {
       className="w-screen h-screen flex flex-col overflow-hidden"
       style={{ backgroundColor: "var(--bg-canvas)", color: "var(--text-primary)" }}
     >
+      <input
+        ref={localOpenInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const files = e.target.files;
+          if (files && files.length > 0) {
+            void importLocalFiles(files, "");
+          }
+          e.target.value = "";
+        }}
+      />
       <TitleBar
         rootName={rootName}
         abuyaToml={abuyaToml}
@@ -655,7 +864,7 @@ export const App: React.FC = () => {
                   const newPath = parentDir ? `${parentDir}/${name}` : name;
                   const defaultText =
                     type === "file" && name.endsWith(".aby")
-                      ? `// ${name}\ntich main() -> I64 !{io} {\n    nyis "Ber, Abuya!";\n    dwoko 0;\n}\n\nmain();\n`
+                      ? `// ${name}\ntich __main__() -> Namba64 !{nyis, ler} {\n    nyis "Ber, Abuya!";\n    dok 0;\n}\n`
                       : "";
                   const res = await fetch("/api/ide/file", {
                     method: "POST",
@@ -699,8 +908,16 @@ export const App: React.FC = () => {
                     );
                   }
                 }}
+                onImportLocalFiles={importLocalFiles}
                 onRefresh={() => void loadWorkspace(false)}
                 revealFolderRequest={revealFolderRequest}
+              />
+            )}
+
+            {sidebarTab === "education" && (
+              <EducationalHub
+                onLoadSnippet={handleLoadEducationSnippet}
+                onRunSnippet={handleRunEducationSnippet}
               />
             )}
 
@@ -763,7 +980,7 @@ export const App: React.FC = () => {
               <PlaygroundView
                 themeId={themeId}
                 minimapEnabled={minimapEnabled}
-                capabilities={abuyaToml?.capabilities ?? ["pure", "mut", "io"]}
+                capabilities={abuyaToml?.capabilities ?? ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"]}
                 inspectorOpen={inspectorOpen}
                 onToggleInspector={() => setInspectorOpen((v) => !v)}
                 onInspectSync={handlePlaygroundInspectSync}
@@ -872,6 +1089,8 @@ export const App: React.FC = () => {
                   revealSeqRef.current += 1;
                   setRevealFolderRequest({ path: folderPath, seq: revealSeqRef.current });
                 }}
+                onTreeUpdated={setTree}
+                onNotice={showNotice}
               />
             )}
 
@@ -912,7 +1131,7 @@ export const App: React.FC = () => {
         warningCount={mergedDiagnostics.filter((d) => d.severity === "warning").length}
         cursor={cursor}
         target={target}
-        capabilities={abuyaToml?.capabilities ?? ["pure", "mut", "io"]}
+        capabilities={abuyaToml?.capabilities ?? ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"]}
         pluginCount={pluginSnapshot.plugins.filter((p) => p.active).length}
         notification={notification}
         onOpenProblems={() => {

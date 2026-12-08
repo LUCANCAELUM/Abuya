@@ -6,6 +6,6 @@ entry = "examples/abuya_independent.aby"
 targets = ["bytecode", "wasm", "llvm"]
 
 [capabilities]
-allowed = ["pure", "mut", "io"]
+allowed = ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"]
 
 [dependencies]

@@ -82,10 +82,10 @@ function wtypeByte(t: WType): number {
 
 function mapTypeAnn(ann?: string | null): WType | null {
   if (!ann) return null;
-  if (ann === "int" || ann === "namba_lilo") return "i64";
-  if (ann === "float" || ann === "ratong") return "f64";
-  if (ann === "bool" || ann === "adier_miriambo") return "i32";
-  if (ann === "string" || ann === "wach") return "str";
+  if (ann === "int" || ann === "namba_lilo" || ann.startsWith("Namba") || ann.startsWith("Kwan")) return "i64";
+  if (ann === "float" || ann === "ratong" || ann.startsWith("Ratong")) return "f64";
+  if (ann === "bool" || ann === "adier_miriambo" || ann === "AdierMiriambo") return "i32";
+  if (ann === "string" || ann === "wach" || ann === "Wach") return "str";
   return null;
 }
 

@@ -57,6 +57,47 @@ export interface InspectDiagnostic {
   hint?: string;
 }
 
+export interface MobileWidget {
+  kind: string;
+  label?: string;
+  value?: string;
+  title?: string;
+  detail?: string;
+}
+
+export interface MobileScreen {
+  title: string;
+  theme?: string;
+  widgets: MobileWidget[];
+}
+
+export interface MobileEvent {
+  kind: string;
+  detail?: string;
+  value?: string | number;
+}
+
+export interface HttpRoutePreview {
+  method: string;
+  path: string;
+  status: number;
+  body?: string;
+}
+
+export interface AiOutputPreview {
+  op: string;
+  input: string;
+  output: string;
+}
+
+export interface AppPreviewState {
+  screens: MobileScreen[];
+  mobileEvents: MobileEvent[];
+  httpRoutes: HttpRoutePreview[];
+  dbTables: Record<string, Record<string, string | number | boolean>>;
+  aiOutputs: AiOutputPreview[];
+}
+
 export interface InspectResult {
   ok: boolean;
   elapsedMs: number;
@@ -79,6 +120,7 @@ export interface InspectResult {
     error?: string;
     returnValue: string;
     abycBytes: number;
+    appPreview?: AppPreviewState;
   };
 }
 
@@ -88,6 +130,29 @@ export interface OpenBuffer {
   savedContent: string;
   isDirty: boolean;
   language: string;
+  isBinary?: boolean;
+  isZip?: boolean;
+  mimeType?: string;
+  sizeBytes?: number;
+  base64Preview?: string;
+}
+
+export interface ZipEntryInfo {
+  name: string;
+  isDir: boolean;
+  compressedSize: number;
+  uncompressedSize: number;
+  date: string;
+}
+
+export interface ZipInspectResult {
+  path: string;
+  sizeBytes: number;
+  totalEntries: number;
+  fileCount: number;
+  dirCount: number;
+  totalUncompressedBytes: number;
+  entries: ZipEntryInfo[];
 }
 
 export interface EditorGroupState {

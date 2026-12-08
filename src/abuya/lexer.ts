@@ -226,16 +226,29 @@ export function tokenize(src: string, vocab?: Map<string, string>): Tok[] {
         }
       } else if (groups.effect !== undefined) {
         const rawEff = groups.effect;
-        const valid = new Set(["pure", "mut", "io", "net", "sys", "clock", "unsafe"]);
+        const valid = new Set(["ler", "lok", "nyis", "mbui", "piny", "sawa", "keth", "neno", "sim", "kanyo", "rieko"]);
+        const engMap: Record<string, string> = {
+          pure: "ler", mut: "lok", io: "nyis", net: "mbui", sys: "piny",
+          clock: "sawa", unsafe: "keth", ui: "neno", mobile: "sim", db: "kanyo", ai: "rieko",
+        };
         const inner = rawEff.slice(2, -1);
         for (const part of inner.split(",").map((s) => s.trim()).filter(Boolean)) {
+          if (engMap[part]) {
+            throw new AbuyaError(
+              "lexical",
+              `English effect '${part}' in ${rawEff} is strictly forbidden in Abuya; use '${engMap[part]}' instead`,
+              ln,
+              col,
+              `Replace '!{${part}}' with Dholuo '!{${engMap[part]}}'.`,
+            );
+          }
           if (!valid.has(part)) {
             throw new AbuyaError(
               "lexical",
               `unknown effect '${part}' in ${rawEff}`,
               ln,
               col,
-              "Supported effects are pure, mut, io, net, sys, clock, and unsafe.",
+              "Supported Dholuo effects are ler, lok, nyis, mbui, piny, sawa, keth, neno, sim, kanyo, and rieko.",
             );
           }
         }

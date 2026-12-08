@@ -2,9 +2,11 @@ import type { AbuyaBytecodeModule, BytecodeConstant, BytecodeFunction, BytecodeO
 import {
   ActorScheduler,
   CapabilitySet,
+  createEmptyAppPreviewState,
   formatRuntimeValue,
   isTruthy,
   RegionMemoryManager,
+  type AppPreviewState,
   type MemoryStats,
   type RuntimeValue,
 } from "./runtime.js";
@@ -43,6 +45,7 @@ export interface VmExecutionResult {
   stepsExecuted: number;
   memory: MemoryStats;
   coroutines: ReturnType<ActorScheduler["list"]>;
+  appPreview: AppPreviewState;
   pausedAtBreakpoint?: boolean;
   error?: string;
 }
@@ -80,12 +83,13 @@ export class RegisterVm {
     this.mod = mod;
     this.fnMap = new Map(mod.functions.map((f) => [f.name, f]));
     this.memory = new RegionMemoryManager();
-    this.capabilities = new CapabilitySet(options?.capabilities ?? ["pure", "mut", "io"]);
+    this.capabilities = new CapabilitySet(options?.capabilities ?? ["ler", "lok", "nyis"]);
     this.ffi = options?.ffi ?? new FfiRegistry(true);
     this.scheduler = new ActorScheduler();
   }
 
   run(options: VmExecutionOptions = {}): VmExecutionResult {
+    const appPreview = createEmptyAppPreviewState();
     const entryName = options.entryFunction ?? "__main__";
     const entry = this.fnMap.get(entryName);
     if (!entry) {
@@ -96,6 +100,7 @@ export class RegisterVm {
         stepsExecuted: 0,
         memory: this.memory.stats(),
         coroutines: [],
+        appPreview,
         error: `Entry function '${entryName}' not found in bytecode module`,
       };
     }
@@ -105,7 +110,7 @@ export class RegisterVm {
     let steps = 0;
 
     try {
-      const result = this.executeFunction(entry, [], 0, stdout, () => ++steps, maxSteps, options.traceHook);
+      const result = this.executeFunction(entry, [], 0, stdout, appPreview, () => ++steps, maxSteps, options.traceHook);
       this.memory.dropScope(0, steps);
       return {
         ok: true,
@@ -114,6 +119,7 @@ export class RegisterVm {
         stepsExecuted: steps,
         memory: this.memory.stats(),
         coroutines: this.scheduler.list(),
+        appPreview,
         pausedAtBreakpoint: result.paused,
       };
     } catch (err) {
@@ -124,6 +130,7 @@ export class RegisterVm {
         stepsExecuted: steps,
         memory: this.memory.stats(),
         coroutines: this.scheduler.list(),
+        appPreview,
         error: err instanceof Error ? err.message : String(err),
       };
     }
@@ -134,6 +141,7 @@ export class RegisterVm {
     args: RuntimeValue[],
     depth: number,
     stdout: string[],
+    appPreview: AppPreviewState,
     nextStep: () => number,
     maxSteps: number,
     traceHook?: VmTraceHook,
@@ -240,13 +248,15 @@ export class RegisterVm {
           const callArgs = inst.args.map((r) => regs[r]);
           const targetFn = this.fnMap.get(inst.callee);
           if (targetFn) {
-            const sub = this.executeFunction(targetFn, callArgs, depth + 1, stdout, nextStep, maxSteps, traceHook);
+            const sub = this.executeFunction(targetFn, callArgs, depth + 1, stdout, appPreview, nextStep, maxSteps, traceHook);
             regs[inst.dst] = sub.value;
             if (sub.paused) return { value: sub.value, paused: true };
           } else if (this.ffi.has(inst.callee)) {
             regs[inst.dst] = this.ffi.invoke(inst.callee, callArgs, {
               capabilities: this.capabilities,
               stdout,
+              appPreview,
+              actors: this.scheduler,
             });
           } else if (inst.callee.startsWith("__field_")) {
             regs[inst.dst] = { kind: "Unit" };
@@ -262,7 +272,7 @@ export class RegisterVm {
           break;
         }
         case "PRINT": {
-          this.capabilities.require("io", "print");
+          this.capabilities.require("nyis", "nyis");
           stdout.push(inst.args.map((r) => formatRuntimeValue(unwrapBorrow(regs[r]))).join(" "));
           break;
         }

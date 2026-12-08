@@ -193,16 +193,16 @@ const SYNTAX_GUIDES: SyntaxGuideSection[] = [
     id: "bitonal",
     category: "abuya",
     title: "9. Phase 1 Morphological Semantics: Explicit Ownership & Linguistic Metadata",
-    dholuoKeywords: "^value · &value · &!value · !{pure, mut, io, net, sys} · ATR & Tone Metadata",
-    grammar: "Morph ::= '^' | '&' | '&!'   |   Effect ::= '!{' ('pure'|'mut'|'io'|'net'|'sys'|'clock'|'unsafe'),* '}'",
+    dholuoKeywords: "^value · &value · &!value · !{ler, lok, nyis, neno, sim, mbui, kanyo, rieko} · ATR & Tone Metadata",
+    grammar: "Morph ::= '^' | '&' | '&!'   |   Effect ::= '!{' ('ler'|'lok'|'nyis'|'neno'|'sim'|'mbui'|'kanyo'|'rieko'|'sawa'|'piny'|'keth'),* '}'",
     summary: "Phase 1 separates genuine Dholuo ATR/tone linguistics from formal compiler semantics: ownership (^, &, &!) and effects (!{...}) are explicitly marked in syntax.",
     rules: [
       "ATR-positive and ATR-negative allomorphs resolve to the exact same canonical keyword and never silently alter mutability.",
       "Lexical tone is preserved as optional pronunciation/linguistic metadata only; parsing never depends on tone diacritics.",
       "^value transfers ownership (Owned); &value creates a shared immutable borrow; &!value creates an exclusive mutable borrow.",
-      "!{pure}, !{mut}, !{io}, !{net}, !{sys}, !{clock}, !{unsafe} declare explicit effect permissions checked statically.",
+      "!{ler}, !{lok}, !{nyis}, !{neno}, !{sim}, !{mbui}, !{kanyo}, !{rieko} declare explicit effect permissions checked statically.",
     ],
-    code: "type Result<T, E> = Yie(T) | Ketho(E);\n\nfunction check_id(&item: String) -> Result<I64, String> !{pure} {\n    chwech ^res = Yie(42);\n    dwoko nyiso res {\n        Yie(v) => v,\n        Ketho(err) => 0,\n    };\n}",
+    code: "kido Duoko<T, E> = Yie(T) | Ketho(E);\n\ntich check_id(&item: Wach) -> Duoko<Namba64, Wach> !{ler} {\n    chwech ^res = Yie(42);\n    dwoko nyiso res {\n        Yie(v) => v,\n        Ketho(err) => 0,\n    };\n}",
     target: "main",
   },
   {
@@ -1174,16 +1174,16 @@ async function runNdik(){
 
 const phase1Panel=document.getElementById('phase1-panel');
 const PHASE1_SAMPLE=[
-  'type Result<T, E> = Yie(T) | Ketho(E);',
+  'kido Duoko<T, E> = Yie(T) | Ketho(E);',
   '',
-  'function process(&input: String) -> Result<I64, String> !{pure} {',
-  '    chwech ^res: Result<I64, String> = Yie(42);',
+  'tich process(&input: Wach) -> Duoko<Namba64, Wach> !{ler} {',
+  '    chwech ^res: Duoko<Namba64, Wach> = Yie(42);',
   '    dwoko ^res;',
   '}',
   '',
-  'chwech ^data: List<I64> = [10, 20, 30];',
+  'chwech ^data: KanoGik<Namba64> = [10, 20, 30];',
   'chwech view = &data;',
-  'chwech ^outcome: Result<I64, String> = Yie(100);',
+  'chwech ^outcome: Duoko<Namba64, Wach> = Yie(100);',
   'nyiso outcome {',
   '    Yie(v) => v,',
   '    Ketho(e) => 0,',
@@ -2608,6 +2608,8 @@ app.use("/vendor/prism", express.static(path.join(ROOT, "node_modules", "prismjs
 app.use("/vendor/d3", express.static(path.join(ROOT, "node_modules", "d3", "dist")));
 app.use("/public", express.static(path.join(ROOT, "public")));
 
+app.use("/api/ide", express.json({ limit: "50mb" }), createIdeRouter(ROOT));
+
 app.use((req, res, next) => {
   const len = Number(req.headers["content-length"] || 0);
   if (len > 100_000) {
@@ -2630,8 +2632,6 @@ app.use((err: unknown, _req: express.Request, res: express.Response, next: expre
   }
   next(err);
 });
-
-app.use("/api/ide", createIdeRouter(ROOT));
 
 app.get("/legacy", (_req, res) => {
   const examples = loadExamples();
@@ -2712,7 +2712,7 @@ app.post("/api/abuya/run", (req, res) => {
       : "all";
   const capabilities = Array.isArray(req.body.capabilities)
     ? (req.body.capabilities as EffectKind[])
-    : (["pure", "mut", "io"] as EffectKind[]);
+    : (["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"] as EffectKind[]);
   const result = compileAndRunAbuya(req.body.code, {
     target,
     capabilities,

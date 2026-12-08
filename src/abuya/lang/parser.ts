@@ -79,9 +79,12 @@ export class AbuyaParser {
       this.advance();
       return { name: t.value, span: t.morph.sourceSpan };
     }
-    if (t.kind === "KW" && (t.value === "Yie" || t.value === "Ketho")) {
+    if (
+      t.kind === "KW" &&
+      (t.value === "Yie" || t.value === "Ketho" || t.value === "Nitie" || t.value === "Onge")
+    ) {
       this.advance();
-      return { name: t.value, span: t.morph.sourceSpan };
+      return { name: t.morph.normalizedLexeme === "onge" ? "Onge" : t.value, span: t.morph.sourceSpan };
     }
     throw { code: "E_PARSE_IDENT", message: `${msg}, found '${t.morph.lexeme || "EOF"}'`, span: t.morph.sourceSpan };
   }
@@ -111,7 +114,7 @@ export class AbuyaParser {
 
   private parseModuleItem(): ModuleItem {
     if (this.checkKw("Import")) return this.parseImport();
-    if (this.checkKw("Type")) return this.parseTypeDecl();
+    if (this.checkKw("Type") || this.checkKw("Struct")) return this.parseTypeDecl();
     if (this.checkKw("Function")) return this.parseFuncDecl(false);
     if (this.checkKw("Miyo")) return this.parseFuncDecl(true);
     return { kind: "Stmt", stmt: this.parseStmt() };
@@ -119,18 +122,18 @@ export class AbuyaParser {
 
   private parseImport(): ModuleItem {
     const start = this.advance().morph.sourceSpan;
-    const path: string[] = [this.expectIdent("expected module name after 'import'").name];
+    const path: string[] = [this.expectIdent("expected module name after 'kel'").name];
     while (this.matchVal(".")) {
       path.push(this.expectIdent("expected segment after '.'").name);
     }
-    const alias = this.matchKw("As") ? this.expectIdent("expected alias after 'as'").name : null;
-    this.expectVal(";", "expected ';' after import");
+    const alias = this.matchKw("As") ? this.expectIdent("expected alias after 'kaka'").name : null;
+    this.expectVal(";", "expected ';' after 'kel' import");
     return { kind: "Import", path, alias, span: start };
   }
 
   private parseTypeDecl(): ModuleItem {
     const start = this.advance().morph.sourceSpan;
-    const { name } = this.expectIdent("expected type name after 'type'");
+    const { name } = this.expectIdent("expected type name after 'kido'");
     const typeParams: string[] = [];
     if (this.matchVal("<")) {
       while (!this.checkVal(">") && !this.isEof()) {
@@ -139,7 +142,7 @@ export class AbuyaParser {
       }
       this.expectVal(">", "expected '>' closing generic type parameters");
     }
-    this.expectVal("=", "expected '=' in type declaration");
+    this.expectVal("=", "expected '=' in 'kido' type declaration");
     const variants: TypeVariantDecl[] = [];
     do {
       const v = this.expectIdent("expected variant name");
@@ -198,7 +201,7 @@ export class AbuyaParser {
     if (this.matchVal("->")) {
       returnType = this.parseTypeExpr();
     }
-    let effects: EffectKind[] = ["pure"];
+    let effects: EffectKind[] = ["ler"];
     let effectExplicit = false;
     let effectSpan = start;
     if (this.peek().kind === "EFFECT") {
@@ -208,7 +211,7 @@ export class AbuyaParser {
       effectSpan = effTok.morph.sourceSpan;
     }
     const effectAnnotation = createEffectAnnotation(
-      effects.length > 0 ? effects : ["pure"],
+      effects.length > 0 ? effects : ["ler"],
       effectExplicit,
       effectSpan,
     );
@@ -252,6 +255,19 @@ export class AbuyaParser {
     return { kind: "Block", effectAnnotation, stmts, span };
   }
 
+  private parseConditionalChain(span: SourceSpan): StmtNode {
+    const cond = this.parseExpr();
+    const thenBlock = this.parseBlock();
+    let elseBlock: StmtNode[] | null = null;
+    if (this.matchKw("Elif")) {
+      const elifSpan = this.peek().morph.sourceSpan;
+      elseBlock = [this.parseConditionalChain(elifSpan)];
+    } else if (this.matchKw("Else")) {
+      elseBlock = this.parseBlock();
+    }
+    return { kind: "Conditional", cond, thenBlock, elseBlock, span };
+  }
+
   private parseStmt(): StmtNode {
     if (this.peek().kind === "EFFECT" || this.checkVal("{")) {
       return this.parseBlockNode();
@@ -262,17 +278,17 @@ export class AbuyaParser {
       if (this.peek().kind === "OWN") {
         ownership = this.advance().morph.ownershipMarker;
       }
-      const { name } = this.expectIdent("expected identifier after 'chwech'");
+      const { name } = this.expectIdent("expected identifier after 'ket'/'chwech'");
       let ty: TypeExpr | null = null;
       if (this.matchVal(":")) {
         ty = this.parseTypeExpr();
       }
-      this.expectVal("=", "expected '=' in 'chwech' binding");
+      this.expectVal("=", "expected '=' in binding statement");
       const value = this.parseExpr();
       this.expectVal(";", "expected ';' after binding statement");
       return { kind: "Binding", ownership, name, ty, value, span };
     }
-    if (this.checkKw("Nyiso")) {
+    if (this.checkKw("Nyiso") || this.checkKw("Match")) {
       const span = this.advance().morph.sourceSpan;
       const subject = this.parseExpr();
       if (this.isMatchBlockAhead()) {
@@ -281,7 +297,13 @@ export class AbuyaParser {
         return { kind: "ExprStmt", expr: { kind: "Match", subject, arms, span }, span };
       }
       const thenBlock = this.parseBlock();
-      const elseBlock = this.matchKw("Else") ? this.parseBlock() : null;
+      let elseBlock: StmtNode[] | null = null;
+      if (this.matchKw("Elif")) {
+        const elifSpan = this.peek().morph.sourceSpan;
+        elseBlock = [this.parseConditionalChain(elifSpan)];
+      } else if (this.matchKw("Else")) {
+        elseBlock = this.parseBlock();
+      }
       return { kind: "Conditional", cond: subject, thenBlock, elseBlock, span };
     }
     if (this.checkKw("While")) {
@@ -292,9 +314,9 @@ export class AbuyaParser {
     }
     if (this.checkKw("For")) {
       const span = this.advance().morph.sourceSpan;
-      const { name: variable } = this.expectIdent("expected loop variable after 'for'");
+      const { name: variable } = this.expectIdent("expected loop variable after 'kuom'");
       if (!this.matchKw("In")) {
-        throw { code: "E_PARSE", message: "expected 'in' after loop variable", span };
+        throw { code: "E_PARSE", message: "expected 'e' after loop variable", span };
       }
       const iterable = this.parseExpr();
       const body = this.parseBlock();
@@ -304,7 +326,7 @@ export class AbuyaParser {
       const span = this.advance().morph.sourceSpan;
       const count = this.parseExpr();
       if (!this.matchKw("Times")) {
-        throw { code: "E_PARSE", message: "expected 'times' after repeat count", span };
+        throw { code: "E_PARSE", message: "expected 'sa' after repeat count", span };
       }
       const body = this.parseBlock();
       return { kind: "Repeat", count, body, span };
@@ -317,19 +339,19 @@ export class AbuyaParser {
           args.push(this.parseExpr());
         } while (this.matchVal(","));
       }
-      this.expectVal(";", "expected ';' after print statement");
-      return { kind: "ExprStmt", expr: { kind: "Call", callee: { kind: "Ident", name: "print", span }, args, span }, span };
+      this.expectVal(";", "expected ';' after 'nyis' statement");
+      return { kind: "ExprStmt", expr: { kind: "Call", callee: { kind: "Ident", name: "nyis", span }, args, span }, span };
     }
     if (this.checkKw("Dwoko")) {
       const span = this.advance().morph.sourceSpan;
       const value = this.checkVal(";") ? null : this.parseExpr();
-      this.expectVal(";", "expected ';' after 'dwoko'");
+      this.expectVal(";", "expected ';' after 'dok'/'dwoko'");
       return { kind: "Return", value, span };
     }
     if (this.checkKw("Yield")) {
       const span = this.advance().morph.sourceSpan;
       const value = this.parseExpr();
-      this.expectVal(";", "expected ';' after 'yield'");
+      this.expectVal(";", "expected ';' after 'chiw_achiel'");
       return { kind: "Yield", value, span };
     }
     const expr = this.parseExpr();
@@ -366,7 +388,7 @@ export class AbuyaParser {
     while (!this.checkVal("}") && !this.isEof()) {
       const span = this.peek().morph.sourceSpan;
       const pattern = this.parsePattern();
-      const guard = this.matchKw("If") ? this.parseExpr() : null;
+      const guard = this.matchKw("If") || this.matchKw("Nyiso") ? this.parseExpr() : null;
       this.expectVal("=>", "expected '=>' in match arm");
       const body = this.parseExpr();
       this.matchVal(",");
@@ -383,8 +405,12 @@ export class AbuyaParser {
     if (t.kind === "INT") return { kind: "IntLit", value: t.intVal ?? BigInt(t.value), span };
     if (t.kind === "STR") return { kind: "StrLit", value: t.value, span };
     if (t.kind === "BOOL") return { kind: "BoolLit", value: t.boolVal ?? true, span };
-    if (t.kind === "IDENT" || (t.kind === "KW" && (t.value === "Yie" || t.value === "Ketho"))) {
-      const name = t.value;
+    if (
+      t.kind === "IDENT" ||
+      (t.kind === "KW" &&
+        (t.value === "Yie" || t.value === "Ketho" || t.value === "Nitie" || t.value === "Onge"))
+    ) {
+      const name = t.value === "Onge" ? "Onge" : t.value;
       if (this.matchVal("(")) {
         const args: PatternNode[] = [];
         if (!this.checkVal(")")) {
@@ -509,7 +535,13 @@ export class AbuyaParser {
       const value = this.parseExpr();
       this.expectVal(")", "expected ')' after 'Ketho' value");
       expr = { kind: "ResultErr", value, span: t.morph.sourceSpan };
-    } else if (t.kind === "KW" && t.value === "Nyiso") {
+    } else if (t.kind === "KW" && t.value === "Nitie") {
+      this.advance();
+      expr = { kind: "Ident", name: "Nitie", span: t.morph.sourceSpan };
+    } else if (t.kind === "KW" && t.value === "Onge") {
+      this.advance();
+      expr = { kind: "Ident", name: "Onge", span: t.morph.sourceSpan };
+    } else if (t.kind === "KW" && (t.value === "Nyiso" || t.value === "Match")) {
       this.advance();
       const subject = this.parseExpr();
       const arms = this.parseMatchArms();

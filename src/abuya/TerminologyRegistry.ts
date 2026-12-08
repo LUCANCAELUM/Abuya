@@ -56,7 +56,7 @@ const DEFAULT_RECORDS: TerminologyRecord[] = [
     atrNotes: "Optional +ATR/-ATR allomorphs resolve to identical canonical Chwech token.",
     toneNotes: "Tone diacritics ignored by parser; stored as pronunciation metadata only.",
     reviewNotes: ["Approved native Dholuo keyword for lexical binding."],
-    example: "chwech ^count: I64 = 42;",
+    example: "chwech ^count: Namba64 = 42;",
     introducedIn: "0.1.0",
   },
   {
@@ -70,7 +70,7 @@ const DEFAULT_RECORDS: TerminologyRecord[] = [
     allomorphs: ["nyiso", "nyîso", "nyïso"],
     atrNotes: "ATR variants map to canonical Nyiso.",
     reviewNotes: ["Approved for both branch conditionals and exhaustive ADT matching."],
-    example: "nyiso result { Yie(v) => v, Ketho(e) => 0 }",
+    example: "nyiso duoko { Yie(v) => v, Ketho(e) => 0 }",
     introducedIn: "0.1.0",
   },
   {
@@ -96,8 +96,8 @@ const DEFAULT_RECORDS: TerminologyRecord[] = [
     validationStatus: "verified",
     linguisticOrigin: "Dholuo lexical standard ('to give / grant')",
     allomorphs: ["miyo", "mîyo", "mïyo"],
-    reviewNotes: ["Approved for lazy Stream<T> coroutines and structured actor generators."],
-    example: "miyo ticks() -> Stream<I64> !{pure} { yield 1; }",
+    reviewNotes: ["Approved for lazy Aora<T> coroutines and structured actor generators."],
+    example: "miyo ticks() -> Aora<Namba64> !{ler} { chiw_achiel 1; }",
     introducedIn: "0.1.0",
   },
   {
@@ -136,7 +136,7 @@ const DEFAULT_RECORDS: TerminologyRecord[] = [
     linguisticOrigin: "Dholuo lexical standard ('truth')",
     allomorphs: ["adiera", "adier"],
     reviewNotes: ["Approved canonical boolean true literal."],
-    example: "chwech ok: Bool = adiera;",
+    example: "chwech ok: AdierMiriambo = adiera;",
     introducedIn: "0.1.0",
   },
   {
@@ -149,7 +149,7 @@ const DEFAULT_RECORDS: TerminologyRecord[] = [
     linguisticOrigin: "Dholuo lexical standard ('that which is true')",
     allomorphs: ["ma adiera"],
     reviewNotes: ["Approved compound boolean truth literal."],
-    example: "nyiso flag == ma adiera { dwoko 1; }",
+    example: "nyiso kido == ma adiera { dwoko 1; }",
     introducedIn: "0.1.0",
   },
   {
@@ -162,7 +162,7 @@ const DEFAULT_RECORDS: TerminologyRecord[] = [
     linguisticOrigin: "Dholuo lexical standard ('falsehood')",
     allomorphs: ["miriambo"],
     reviewNotes: ["Approved canonical false boolean literal."],
-    example: "chwech fail: Bool = miriambo;",
+    example: "chwech ok_kare: AdierMiriambo = miriambo;",
     introducedIn: "0.1.0",
   },
   {
@@ -175,7 +175,7 @@ const DEFAULT_RECORDS: TerminologyRecord[] = [
     linguisticOrigin: "Explicit ABUYA compiler morphological marker (not a Dholuo affix claim)",
     allomorphs: ["^"],
     reviewNotes: ["Transfers ownership; invalidates previous owner unless Copy."],
-    example: "chwech ^x: String = ^input;",
+    example: "chwech ^x: Wach = ^wach_ni;",
     introducedIn: "0.1.0",
   },
   {
@@ -188,7 +188,7 @@ const DEFAULT_RECORDS: TerminologyRecord[] = [
     linguisticOrigin: "Explicit ABUYA compiler morphological marker",
     allomorphs: ["&"],
     reviewNotes: ["Multiple concurrent shared borrows allowed; mutation forbidden."],
-    example: "function len(&items: List<I64>) -> I64 !{pure}",
+    example: "tich kwan_chan(&gik: Chan<Namba64>) -> Namba64 !{ler}",
     introducedIn: "0.1.0",
   },
   {
@@ -201,20 +201,20 @@ const DEFAULT_RECORDS: TerminologyRecord[] = [
     linguisticOrigin: "Explicit ABUYA compiler morphological marker",
     allomorphs: ["&!"],
     reviewNotes: ["Exclusive mutable access; forbids concurrent & or &! borrows."],
-    example: "function push(&!items: List<I64>, v: I64) -> Unit !{mut}",
+    example: "tich med_chan(&!gik: Chan<Namba64>, v: Namba64) -> Onge !{lok}",
     introducedIn: "0.1.0",
   },
   {
     id: "morph.effect",
     surface: "!{...}",
     canonicalConcept: "effect_annotation",
-    proposedMeaning: "Explicit effect set declaration (pure, mut, io, net, sys, clock, unsafe)",
+    proposedMeaning: "Explicit effect set declaration (ler, lok, nyis, mbui, piny, sawa, keth, neno, sim, kanyo, rieko)",
     category: "effect_marker",
     validationStatus: "formal_convention",
     linguisticOrigin: "Explicit ABUYA compiler effect-system annotation",
-    allomorphs: ["!{pure}", "!{mut}", "!{io}", "!{net}", "!{sys}", "!{clock}", "!{unsafe}"],
+    allomorphs: ["!{ler}", "!{lok}", "!{nyis}", "!{mbui}", "!{piny}", "!{sawa}", "!{keth}", "!{neno}", "!{sim}", "!{kanyo}", "!{rieko}"],
     reviewNotes: ["Verified statically across call graph and runtime capability boundaries."],
-    example: "function read_cfg(&path: String) -> Result<String, String> !{io} { ... }",
+    example: "tich som_chan(&yo: Wach) -> Duoko<Wach, Wach> !{nyis} { ... }",
     introducedIn: "0.1.0",
   },
 ];
@@ -331,7 +331,7 @@ export class TerminologyRegistry {
 
   toJSON(): { specVersion: string; summary: ValidationSummary; records: TerminologyRecord[] } {
     return {
-      specVersion: "0.1.0",
+      specVersion: "0.2.0",
       summary: this.summary(),
       records: this.all(),
     };

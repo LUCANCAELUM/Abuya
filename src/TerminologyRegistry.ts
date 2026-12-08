@@ -38,21 +38,21 @@ export const INITIAL_LANGUAGE_TOKENS: LanguageToken[] = [
     dholuoEquivalent: "miyo (to give / grant)",
     status: TokenStatus.Approved,
     documentation:
-      "Approved coroutine and lightweight actor operation construct (`miyo gen() -> Stream<T> { yield v; }`). Official native Dholuo terminology in Abuya.",
+      "Approved coroutine and lightweight actor operation construct (`miyo gen() -> Aora<Namba64> !{ler} { chiw_achiel 1; }`). Official native Dholuo terminology in Abuya.",
   },
   {
     name: "Yie",
     dholuoEquivalent: "yie (agree / accept)",
     status: TokenStatus.Approved,
     documentation:
-      "Approved successful Result<T, E> constructor variant (`Yie(value)`). Official native Dholuo terminology in Abuya.",
+      "Approved successful Duoko<T, E> constructor variant (`Yie(value)`). Official native Dholuo terminology in Abuya.",
   },
   {
     name: "Ketho",
     dholuoEquivalent: "ketho (spoil / fault / error)",
     status: TokenStatus.Approved,
     documentation:
-      "Approved failure Result<T, E> constructor variant (`Ketho(error)`). Official native Dholuo terminology in Abuya.",
+      "Approved failure Duoko<T, E> constructor variant (`Ketho(error)`). Official native Dholuo terminology in Abuya.",
   },
 ];
 

@@ -147,8 +147,9 @@ function formatCodeFragment(code: string): string {
         return `!{${cleaned}}`;
       });
       seg = seg.replace(/\s+/g, " ").trim();
-      // Keep '} else {' crisp
-      seg = seg.replace(/\}\s*else\s*\{/g, "} else {");
+      // Keep '} to {' and '} to_ka' crisp
+      seg = seg.replace(/\}\s*to\s*\{/g, "} to {");
+      seg = seg.replace(/\}\s*to_ka\s+/g, "} to_ka ");
       // Avoid trailing space on standalone '{'
       seg = seg.replace(/\{\s+$/g, "{");
       parts.push(seg);

@@ -1,9 +1,13 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Archive,
+  Binary,
   ChevronRight,
   ChevronDown,
   FilePlus,
   FolderPlus,
+  FolderUp,
+  Image as ImageIcon,
   Pencil,
   Trash2,
   Folder,
@@ -22,6 +26,7 @@ interface FileExplorerProps {
   onCreateEntry: (parentDir: string, name: string, type: "file" | "folder") => Promise<void>;
   onRenameEntry: (oldPath: string, newName: string) => Promise<void>;
   onDeleteEntry: (path: string) => Promise<void>;
+  onImportLocalFiles: (files: FileList | File[], targetDir?: string) => Promise<void>;
   onRefresh: () => void;
   revealFolderRequest?: { path: string; seq: number } | null;
 }
@@ -44,10 +49,36 @@ function filterTree(nodes: FileTreeNode[], query: string): FileTreeNode[] {
 }
 
 function getFileIcon(name: string) {
-  if (name.endsWith(".aby") || name.endsWith(".abu")) {
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".zip") || lower.endsWith(".tar") || lower.endsWith(".gz") || lower.endsWith(".7z")) {
+    return <Archive className="w-3.5 h-3.5 shrink-0 text-[var(--accent-primary)]" />;
+  }
+  if (
+    lower.endsWith(".png") ||
+    lower.endsWith(".jpg") ||
+    lower.endsWith(".jpeg") ||
+    lower.endsWith(".gif") ||
+    lower.endsWith(".webp") ||
+    lower.endsWith(".ico")
+  ) {
+    return <ImageIcon className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" />;
+  }
+  if (
+    lower.endsWith(".wasm") ||
+    lower.endsWith(".abyc") ||
+    lower.endsWith(".o") ||
+    lower.endsWith(".so") ||
+    lower.endsWith(".dll") ||
+    lower.endsWith(".exe") ||
+    lower.endsWith(".bin") ||
+    lower.endsWith(".pdf")
+  ) {
+    return <Binary className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" />;
+  }
+  if (lower.endsWith(".aby") || lower.endsWith(".abu")) {
     return <FileCode2 className="w-3.5 h-3.5 shrink-0 text-[var(--accent-primary)]" />;
   }
-  if (name.endsWith(".toml") || name.endsWith(".json") || name.endsWith(".ts") || name.endsWith(".tsx")) {
+  if (lower.endsWith(".toml") || lower.endsWith(".json") || lower.endsWith(".ts") || lower.endsWith(".tsx")) {
     return <FileCode2 className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" />;
   }
   return <FileText className="w-3.5 h-3.5 shrink-0 text-[var(--text-muted)]" />;
@@ -62,6 +93,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   onCreateEntry,
   onRenameEntry,
   onDeleteEntry,
+  onImportLocalFiles,
   onRefresh,
   revealFolderRequest,
 }) => {
@@ -71,6 +103,9 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   const [createValue, setCreateValue] = useState("");
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [dropFolderTarget, setDropFolderTarget] = useState<string | null>(null);
+  const localFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!revealFolderRequest) return;
@@ -187,10 +222,32 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
         <div key={node.path}>
           <div
             onClick={() => (isFolder ? toggleFolder(node.path) : onOpenFile(node.path))}
+            onDragOver={(e) => {
+              if (!isFolder || !e.dataTransfer.types.includes("Files")) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setDropFolderTarget(node.path);
+            }}
+            onDragLeave={() => {
+              if (dropFolderTarget === node.path) setDropFolderTarget(null);
+            }}
+            onDrop={(e) => {
+              if (!isFolder || !e.dataTransfer.files?.length) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setIsDraggingFiles(false);
+              setDropFolderTarget(null);
+              void onImportLocalFiles(e.dataTransfer.files, node.path);
+            }}
             className="group flex items-center justify-between h-[26px] pr-2 cursor-pointer transition-colors select-none"
             style={{
               paddingLeft: `${depth * 12 + 8}px`,
-              backgroundColor: isActive ? "var(--bg-surface-3)" : "transparent",
+              backgroundColor:
+                dropFolderTarget === node.path
+                  ? "var(--accent-subtle)"
+                  : isActive
+                    ? "var(--bg-surface-3)"
+                    : "transparent",
               color: isActive ? "var(--text-primary)" : "var(--text-secondary)",
             }}
           >
@@ -286,13 +343,55 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-full">
+    <div
+      className="flex flex-col h-full relative"
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        setIsDraggingFiles(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) {
+          setIsDraggingFiles(false);
+        }
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files?.length) return;
+        e.preventDefault();
+        setIsDraggingFiles(false);
+        setDropFolderTarget(null);
+        void onImportLocalFiles(e.dataTransfer.files, "");
+      }}
+    >
+      <input
+        ref={localFileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const files = e.target.files;
+          if (files && files.length > 0) {
+            void onImportLocalFiles(files, "");
+          }
+          e.target.value = "";
+        }}
+      />
+
       <div
         className="h-[34px] px-3 flex items-center justify-between border-b shrink-0"
         style={{ borderColor: "var(--border-hairline)" }}
       >
-        <span className="text-[11px] font-semibold tracking-wider text-[var(--text-secondary)]">EXPLORER</span>
+        <span className="text-[11px] font-semibold tracking-wider text-[var(--text-secondary)]">FAYIL (EXPLORER)</span>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => localFileInputRef.current?.click()}
+            className="p-1 rounded hover:bg-[var(--bg-surface-3)] text-[var(--text-secondary)] hover:text-[var(--accent-primary)] cursor-pointer"
+            title="Yaw Fayil, Binary, kata .zip (Ctrl+O)"
+            aria-label="Yaw Fayil kata Zip"
+          >
+            <FolderUp className="w-3.5 h-3.5" />
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -300,7 +399,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
               setCreateValue("");
             }}
             className="p-1 rounded hover:bg-[var(--bg-surface-3)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            title="New File"
+            title="Fayil Manyien (New File)"
           >
             <FilePlus className="w-3.5 h-3.5" />
           </button>
@@ -311,7 +410,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
               setCreateValue("");
             }}
             className="p-1 rounded hover:bg-[var(--bg-surface-3)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            title="New Folder"
+            title="Kano Manyien (New Folder)"
           >
             <FolderPlus className="w-3.5 h-3.5" />
           </button>
@@ -319,7 +418,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
             type="button"
             onClick={onRefresh}
             className="p-1 rounded hover:bg-[var(--bg-surface-3)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-            title="Refresh Workspace"
+            title="Kwed Manyien (Refresh)"
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
@@ -331,7 +430,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
           type="search"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filter files..."
+          placeholder="Many fayil (Filter)..."
           className="w-full h-[26px] px-2 rounded border text-xs focus:outline-none"
           style={{
             backgroundColor: "var(--bg-canvas)",
@@ -345,6 +444,23 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({
         {creating?.parentDir === "" && renderCreateInput(0)}
         {renderNodes(visibleTree)}
       </div>
+
+      {isDraggingFiles && (
+        <div
+          className="absolute inset-1 rounded border-2 border-dashed flex flex-col items-center justify-center gap-1.5 pointer-events-none z-20"
+          style={{
+            borderColor: "var(--accent-primary)",
+            backgroundColor: "rgba(9, 14, 18, 0.85)",
+            color: "var(--text-primary)",
+          }}
+        >
+          <FolderUp className="w-6 h-6 text-[var(--accent-primary)]" />
+          <span className="text-xs font-medium">Ket fayil, binary kata .zip ka</span>
+          <span className="text-[11px] text-[var(--text-muted)]">
+            {dropFolderTarget ? `Ei kano mar ${dropFolderTarget}/` : "Ei mwandu mar kom (Workspace root)"}
+          </span>
+        </div>
+      )}
     </div>
   );
 };

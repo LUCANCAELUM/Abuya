@@ -133,14 +133,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 executeItem(selectedIndex);
               }
             }}
-            placeholder="Type > for commands or search files by name..."
+            placeholder="Ndik > mar chik, kata many fayil (Commands & Files)..."
             className="w-full bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none font-mono-code"
           />
         </div>
 
         <div className="max-h-[340px] overflow-y-auto py-1">
           {items.length === 0 ? (
-            <div className="px-4 py-6 text-center text-xs text-[var(--text-muted)]">No matching commands or files.</div>
+            <div className="px-4 py-6 text-center text-xs text-[var(--text-muted)]">Onge chik kata fayil moromo.</div>
           ) : (
             items.map((item, idx) => {
               const selected = idx === selectedIndex;

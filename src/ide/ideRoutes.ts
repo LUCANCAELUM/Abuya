@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import express, { type Router } from "express";
+import JSZip from "jszip";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
   compileMirToBytecode,
@@ -141,8 +142,129 @@ function walkFiles(rootDir: string, currentDir = rootDir, out: string[] = []): s
   return out;
 }
 
+const BINARY_EXTENSIONS = new Set([
+  ".zip",
+  ".tar",
+  ".gz",
+  ".tgz",
+  ".bz2",
+  ".xz",
+  ".7z",
+  ".rar",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".ico",
+  ".bmp",
+  ".tiff",
+  ".pdf",
+  ".wasm",
+  ".abyc",
+  ".rlib",
+  ".rmeta",
+  ".o",
+  ".a",
+  ".so",
+  ".dylib",
+  ".dll",
+  ".exe",
+  ".bin",
+  ".dat",
+  ".woff",
+  ".woff2",
+  ".ttf",
+  ".otf",
+  ".eot",
+  ".mp3",
+  ".wav",
+  ".ogg",
+  ".flac",
+  ".mp4",
+  ".webm",
+  ".mov",
+  ".sqlite",
+  ".db",
+]);
+
+const MIME_BY_EXT: Record<string, string> = {
+  ".zip": "application/zip",
+  ".gz": "application/gzip",
+  ".tar": "application/x-tar",
+  ".7z": "application/x-7z-compressed",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".bmp": "image/bmp",
+  ".pdf": "application/pdf",
+  ".wasm": "application/wasm",
+  ".abyc": "application/vnd.abuya.bytecode",
+  ".json": "application/json",
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".ts": "text/typescript; charset=utf-8",
+  ".tsx": "text/typescript; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".aby": "text/x-abuya; charset=utf-8",
+  ".abu": "text/x-abuya; charset=utf-8",
+  ".toml": "application/toml; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+};
+
+function detectBinaryBuffer(buf: Buffer, relPath?: string): boolean {
+  const ext = relPath ? path.extname(relPath).toLowerCase() : "";
+  if (ext && BINARY_EXTENSIONS.has(ext)) return true;
+
+  if (buf.length >= 4) {
+    // ZIP (PK), PNG, GIF, PDF, WASM, ELF
+    if (buf[0] === 0x50 && buf[1] === 0x4b && (buf[2] === 0x03 || buf[2] === 0x05)) return true;
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true;
+    if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return true;
+    if (buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46) return true;
+    if (buf[0] === 0x00 && buf[1] === 0x61 && buf[2] === 0x73 && buf[3] === 0x6d) return true;
+    if (buf[0] === 0x7f && buf[1] === 0x45 && buf[2] === 0x4c && buf[3] === 0x46) return true;
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
+  if (buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) return true;
+
+  const sampleLen = Math.min(buf.length, 8192);
+  if (sampleLen === 0) return false;
+  let suspicious = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    const b = buf[i];
+    if (b === 0) return true;
+    if (b < 32 && b !== 9 && b !== 10 && b !== 13 && b !== 12 && b !== 8) {
+      suspicious += 1;
+    }
+  }
+  return suspicious / sampleLen > 0.1;
+}
+
+function isZipFile(buf: Buffer, relPath: string): boolean {
+  if (relPath.toLowerCase().endsWith(".zip")) return true;
+  return buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && (buf[2] === 0x03 || buf[2] === 0x05);
+}
+
+function inferMimeType(relPath: string, isBinary: boolean, isZip: boolean): string {
+  const ext = path.extname(relPath).toLowerCase();
+  if (MIME_BY_EXT[ext]) return MIME_BY_EXT[ext];
+  if (isZip) return "application/zip";
+  return isBinary ? "application/octet-stream" : "text/plain; charset=utf-8";
+}
+
 function isLikelyTextFile(relPath: string): boolean {
   const ext = path.extname(relPath).toLowerCase();
+  if (BINARY_EXTENSIONS.has(ext)) return false;
   const textExts = new Set([
     ".aby",
     ".abu",
@@ -415,11 +537,301 @@ export function createIdeRouter(rootDir: string): Router {
       res.status(404).json({ error: "File not found" });
       return;
     }
-    const content = fs.readFileSync(abs, "utf-8");
+    const buf = fs.readFileSync(abs);
+    const isBinary = detectBinaryBuffer(buf, relPath);
+    const isZip = isZipFile(buf, relPath);
+    const mimeType = inferMimeType(relPath, isBinary, isZip);
+    const sizeBytes = buf.length;
+
+    if (isBinary) {
+      const previewSlice = buf.subarray(0, 65536);
+      res.json({
+        path: relPath,
+        isBinary: true,
+        isZip,
+        mimeType,
+        sizeBytes,
+        content: "",
+        base64Preview: previewSlice.toString("base64"),
+      });
+      return;
+    }
+
+    const content = buf.toString("utf-8");
     if (!baselineSnapshots.has(relPath)) {
       baselineSnapshots.set(relPath, content);
     }
-    res.json({ path: relPath, content });
+    res.json({
+      path: relPath,
+      isBinary: false,
+      isZip: false,
+      mimeType,
+      sizeBytes,
+      content,
+    });
+  });
+
+  router.get("/file/raw", (req, res) => {
+    const relPath = typeof req.query.path === "string" ? req.query.path : "";
+    const abs = resolveSafePath(rootDir, relPath);
+    if (!abs || !fs.existsSync(abs) || fs.statSync(abs).isDirectory()) {
+      res.status(404).json({ error: "File not found" });
+      return;
+    }
+    const buf = fs.readFileSync(abs);
+    const isBinary = detectBinaryBuffer(buf, relPath);
+    const isZip = isZipFile(buf, relPath);
+    const mimeType = inferMimeType(relPath, isBinary, isZip);
+    const fileName = path.basename(abs).replace(/["\r\n]/g, "_");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Type", mimeType);
+    if (req.query.download === "1") {
+      res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
+    }
+    res.send(buf);
+  });
+
+  router.post("/upload", (req, res) => {
+    const { targetDir, files } = req.body ?? {};
+    if (!Array.isArray(files) || files.length === 0 || files.length > 50) {
+      res.status(400).json({ error: "Expected 1 to 50 uploaded files" });
+      return;
+    }
+    const cleanTargetDir = typeof targetDir === "string" ? targetDir.trim() : "";
+    const destRoot = cleanTargetDir ? resolveSafePath(rootDir, cleanTargetDir) : rootDir;
+    if (!destRoot) {
+      res.status(403).json({ error: "Forbidden target directory" });
+      return;
+    }
+
+    const uploaded: Array<{
+      path: string;
+      isBinary: boolean;
+      isZip: boolean;
+      mimeType: string;
+      sizeBytes: number;
+    }> = [];
+
+    for (const item of files) {
+      if (!item || typeof item.name !== "string" || typeof item.base64 !== "string") continue;
+      const sanitizedRel = item.name
+        .replace(/\\/g, "/")
+        .split("/")
+        .filter((seg: string) => seg && seg !== "." && seg !== "..")
+        .join("/");
+      if (!sanitizedRel) continue;
+      const absTarget = resolveSafePath(destRoot, sanitizedRel);
+      if (!absTarget || absTarget === rootDir) continue;
+
+      const buf = Buffer.from(item.base64, "base64");
+      fs.mkdirSync(path.dirname(absTarget), { recursive: true });
+      fs.writeFileSync(absTarget, buf);
+
+      const relOut = path.relative(rootDir, absTarget).replace(/\\/g, "/");
+      const isBinary = detectBinaryBuffer(buf, relOut);
+      const isZip = isZipFile(buf, relOut);
+      const mimeType = inferMimeType(relOut, isBinary, isZip);
+      if (!isBinary) {
+        baselineSnapshots.set(relOut, buf.toString("utf-8"));
+      }
+      uploaded.push({
+        path: relOut,
+        isBinary,
+        isZip,
+        mimeType,
+        sizeBytes: buf.length,
+      });
+    }
+
+    if (uploaded.length === 0) {
+      res.status(400).json({ error: "No valid files in upload payload" });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      uploaded,
+      tree: buildFileTree(rootDir),
+    });
+  });
+
+  router.post("/zip/inspect", async (req, res) => {
+    const relPath = typeof req.body?.path === "string" ? req.body.path : "";
+    const abs = resolveSafePath(rootDir, relPath);
+    if (!abs || !fs.existsSync(abs) || fs.statSync(abs).isDirectory()) {
+      res.status(404).json({ error: "Zip file not found" });
+      return;
+    }
+    try {
+      const buf = fs.readFileSync(abs);
+      const zip = await JSZip.loadAsync(buf);
+      const entries: Array<{
+        name: string;
+        isDir: boolean;
+        compressedSize: number;
+        uncompressedSize: number;
+        date: string;
+      }> = [];
+      let fileCount = 0;
+      let dirCount = 0;
+      let totalUncompressedBytes = 0;
+
+      for (const [name, entry] of Object.entries(zip.files)) {
+        const meta = (entry as unknown as { _data?: { compressedSize?: number; uncompressedSize?: number } })._data;
+        const uncompressedSize = Number(meta?.uncompressedSize ?? 0) || 0;
+        const compressedSize = Number(meta?.compressedSize ?? 0) || 0;
+        if (entry.dir) dirCount += 1;
+        else {
+          fileCount += 1;
+          totalUncompressedBytes += uncompressedSize;
+        }
+        entries.push({
+          name,
+          isDir: entry.dir,
+          compressedSize,
+          uncompressedSize,
+          date: entry.date ? entry.date.toISOString() : "",
+        });
+      }
+
+      entries.sort((a, b) => {
+        if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
+
+      res.json({
+        path: relPath,
+        sizeBytes: buf.length,
+        totalEntries: entries.length,
+        fileCount,
+        dirCount,
+        totalUncompressedBytes,
+        entries,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "Invalid zip archive" });
+    }
+  });
+
+  router.post("/zip/entry", async (req, res) => {
+    const relPath = typeof req.body?.path === "string" ? req.body.path : "";
+    const entryName = typeof req.body?.entryName === "string" ? req.body.entryName : "";
+    const abs = resolveSafePath(rootDir, relPath);
+    if (!abs || !fs.existsSync(abs) || fs.statSync(abs).isDirectory()) {
+      res.status(404).json({ error: "Zip file not found" });
+      return;
+    }
+    try {
+      const zip = await JSZip.loadAsync(fs.readFileSync(abs));
+      const entry = zip.file(entryName);
+      if (!entry || entry.dir) {
+        res.status(404).json({ error: "Archive entry not found" });
+        return;
+      }
+      const entryBuf = await entry.async("nodebuffer");
+      const isBinary = detectBinaryBuffer(entryBuf, entryName);
+      const mimeType = inferMimeType(entryName, isBinary, entryName.toLowerCase().endsWith(".zip"));
+      if (isBinary) {
+        res.json({
+          name: entryName,
+          isBinary: true,
+          mimeType,
+          sizeBytes: entryBuf.length,
+          content: "",
+          truncated: entryBuf.length > 65536,
+          base64Preview: entryBuf.subarray(0, 65536).toString("base64"),
+        });
+        return;
+      }
+      const text = entryBuf.toString("utf-8");
+      const maxChars = 200_000;
+      res.json({
+        name: entryName,
+        isBinary: false,
+        mimeType,
+        sizeBytes: entryBuf.length,
+        content: text.slice(0, maxChars),
+        truncated: text.length > maxChars,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "Failed to read archive entry" });
+    }
+  });
+
+  router.post("/zip/extract", async (req, res) => {
+    const relPath = typeof req.body?.path === "string" ? req.body.path : "";
+    const requestedDest = typeof req.body?.destDir === "string" ? req.body.destDir.trim() : "";
+    const absZip = resolveSafePath(rootDir, relPath);
+    if (!absZip || !fs.existsSync(absZip) || fs.statSync(absZip).isDirectory()) {
+      res.status(404).json({ error: "Zip file not found" });
+      return;
+    }
+
+    const parentDir = path.posix.dirname(relPath.replace(/\\/g, "/"));
+    const zipBase = path.basename(relPath, path.extname(relPath)) || "extracted";
+    const defaultDest = parentDir && parentDir !== "." ? `${parentDir}/${zipBase}` : zipBase;
+    const cleanDestRel = (requestedDest || defaultDest).replace(/\\/g, "/").replace(/^[/]+/, "");
+    const absDest = resolveSafePath(rootDir, cleanDestRel);
+    if (!absDest) {
+      res.status(403).json({ error: "Forbidden destination directory" });
+      return;
+    }
+
+    try {
+      const zip = await JSZip.loadAsync(fs.readFileSync(absZip));
+      fs.mkdirSync(absDest, { recursive: true });
+
+      const extractedFiles: string[] = [];
+      let skippedUnsafe = 0;
+
+      for (const [rawName, entry] of Object.entries(zip.files)) {
+        const normalized = rawName.replace(/\\/g, "/");
+        if (
+          !normalized ||
+          normalized.startsWith("/") ||
+          /^[a-zA-Z]:/.test(normalized) ||
+          normalized.split("/").some((seg) => seg === "..")
+        ) {
+          skippedUnsafe += 1;
+          continue;
+        }
+        const targetAbs = path.resolve(absDest, normalized);
+        if (targetAbs !== absDest && !targetAbs.startsWith(absDest + path.sep)) {
+          skippedUnsafe += 1;
+          continue;
+        }
+        // Extra safety: ensure it stays inside workspace root too
+        if (targetAbs !== rootDir && !targetAbs.startsWith(rootDir + path.sep)) {
+          skippedUnsafe += 1;
+          continue;
+        }
+
+        if (entry.dir) {
+          fs.mkdirSync(targetAbs, { recursive: true });
+        } else {
+          fs.mkdirSync(path.dirname(targetAbs), { recursive: true });
+          const contentBuf = await entry.async("nodebuffer");
+          fs.writeFileSync(targetAbs, contentBuf);
+          const relExtracted = path.relative(rootDir, targetAbs).replace(/\\/g, "/");
+          extractedFiles.push(relExtracted);
+          if (!detectBinaryBuffer(contentBuf, relExtracted)) {
+            baselineSnapshots.set(relExtracted, contentBuf.toString("utf-8"));
+          }
+        }
+      }
+
+      const finalDestRel = path.relative(rootDir, absDest).replace(/\\/g, "/");
+      res.json({
+        ok: true,
+        destDir: finalDestRel,
+        extractedCount: extractedFiles.length,
+        skippedUnsafe,
+        extractedFiles,
+        tree: buildFileTree(rootDir),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "Failed to extract archive" });
+    }
   });
 
   router.put("/file", (req, res) => {
@@ -643,7 +1055,7 @@ export function createIdeRouter(rootDir: string): Router {
     const fileLabel = typeof filePath === "string" && filePath ? filePath : "main.aby";
     const caps: EffectKind[] = Array.isArray(capabilities)
       ? (capabilities as EffectKind[])
-      : ["pure", "mut", "io"];
+      : ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"];
     const startMs = performance.now();
 
     // Handle .abu Dholuo scripting pipeline cleanly as well
@@ -926,7 +1338,7 @@ export function createIdeRouter(rootDir: string): Router {
             if (fn.isCoroutine) memoryHint = `Stream region · ${registers} regs`;
             else if (dropCount > 0) memoryHint = `${dropCount} deterministic Drop(s) · zero GC`;
             else if (borrowCount > 0) memoryHint = `Zero-copy borrow (${borrowCount})`;
-            else if (fn.effects.includes("pure")) memoryHint = `Pure stack frame · ${registers} regs`;
+            else if (fn.effects.includes("ler")) memoryHint = `Pure stack frame · ${registers} regs`;
 
             codeLenses.push({
               name: fn.name,
@@ -955,6 +1367,7 @@ export function createIdeRouter(rootDir: string): Router {
               error: vmRes.error,
               returnValue: formatRuntimeValue(vmRes.returnValue),
               abycBytes: abycBytes.length,
+              appPreview: vmRes.appPreview,
             };
           }
         }

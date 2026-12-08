@@ -633,7 +633,7 @@ class SsaFnBuilder {
         this.emit({ op: "ConstInt", dest: zero, value: 0n, line: this.currentLine });
         this.emit({ op: "ConstInt", dest: one, value: 1n, line: this.currentLine });
         this.emit({ op: "Copy", dest: idxInit, src: zero, line: this.currentLine });
-        this.emit({ op: "Call", dest: lenTmp, callee: "len", args: [iter], line: this.currentLine });
+        this.emit({ op: "Call", dest: lenTmp, callee: "kwan", args: [iter], line: this.currentLine });
 
         const preEntry = this.cur;
         const preSnap = this.snapshot();
@@ -746,7 +746,7 @@ class SsaFnBuilder {
 export function lowerAstToSsa(program: ProgramAst): AbuyaSsaModule {
   const functions: AbuyaSsaFunction[] = [];
   const adtDeclarations: Array<{ name: string; variants: string[] }> = [];
-  const mainBuilder = new SsaFnBuilder("__main__", [], ["pure"], false);
+  const mainBuilder = new SsaFnBuilder("__main__", [], ["ler"], false);
 
   for (const item of program.items) {
     if (item.kind === "TypeDecl") {
@@ -755,7 +755,7 @@ export function lowerAstToSsa(program: ProgramAst): AbuyaSsaModule {
       const fb = new SsaFnBuilder(
         item.name,
         item.params.map((p) => p.name),
-        item.effectAnnotation.effects.length > 0 ? item.effectAnnotation.effects : ["pure"],
+        item.effectAnnotation.effects.length > 0 ? item.effectAnnotation.effects : ["ler"],
         item.isCoroutine,
       );
       for (const s of item.body) fb.lowerStmt(s);

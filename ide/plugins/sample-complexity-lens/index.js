@@ -3,7 +3,7 @@
 
 function analyzeSource(source) {
   const lines = source.split(/\r?\n/);
-  const fnMatches = source.match(/\b(tich|miyo|function)\s+[\p{L}_][\p{L}\p{N}_]*/gu) || [];
+  const fnMatches = source.match(/\b(tich|miyo)\s+[\p{L}_][\p{L}\p{N}_]*/gu) || [];
   const ownedMoves = (source.match(/\^[A-Za-z_]/g) || []).length;
   const exclusiveBorrows = (source.match(/&![A-Za-z_]/g) || []).length;
   const sharedBorrows = (source.match(/&(?!\s*!)[A-Za-z_]/g) || []).length;
@@ -70,15 +70,15 @@ export function activate(api) {
 
   api.onBeforeCompile(({ filePath, code }) => {
     updateSidebar(code, filePath);
-    if (/\bunsafe\b|\bketh\b/.test(code) && /!\{[^}]*(unsafe|keth)/.test(code)) {
+    if (/\bketh\b/.test(code) && /!\{[^}]*keth/.test(code)) {
       return {
         diagnostics: [
           {
             line: 1,
             col: 1,
-            code: "W_PLUGIN_UNSAFE",
+            code: "W_PLUGIN_KETH",
             severity: "warning",
-            message: "Plugin audit: !{unsafe} capability block detected in file.",
+            message: "Plugin audit: !{keth} capability block detected in file.",
           },
         ],
       };

@@ -7,10 +7,10 @@ import { renderSsaGraphDot } from "../src/abuya/lang/visualizer.js";
 
 test("21. Copy Propagation eliminates redundant register-to-register moves and DOT export serializes CFG with phi nodes", () => {
   const source = `
-tich test_copy_prop(x: I64, cond: Bool) -> I64 !{pure} {
-    chwech y: I64 = x; // redundant copy
-    chwech z: I64 = y; // redundant chained copy
-    chwech w: I64 = z + 1;
+tich test_copy_prop(x: Namba64, cond: AdierMiriambo) -> Namba64 !{ler} {
+    chwech y: Namba64 = x; // redundant copy
+    chwech z: Namba64 = y; // redundant chained copy
+    chwech w: Namba64 = z + 1;
     nyiso cond {
         w = w + 10;
     } to {
@@ -37,8 +37,8 @@ tich test_copy_prop(x: I64, cond: Bool) -> I64 !{pure} {
 
 test("22. Pure Dholuo vocabulary program execution and compilation", () => {
   const source = `
-tich dholuo_test(n: I64) -> I64 !{pure} {
-    ket res: I64 = n;
+tich dholuo_test(n: Namba64) -> Namba64 !{ler} {
+    ket res: Namba64 = n;
     ka n moloyo 10 {
         res = res + 100;
     } to {
@@ -194,18 +194,18 @@ test("25. Pure Dholuo program calling C builtins and stdlib compiles and runs on
   const { compileAndRunAbuya } = await import("../src/abuya/lang/pkg.js");
 
   const source = `
-tich __main__() -> I64 !{io, pure} {
+tich __main__() -> Namba64 !{nyis, ler, piny} {
     nyis_luor("Dholuo formatted: %d\\n", 100);
-    ket ptr: I64 = lany_piny(128);
-    ket len: I64 = kar_wach("Luo language");
-    nyis "Luo length:", len;
+    ket ptr: Namba64 = lany_piny(128);
+    ket bor_wach: Namba64 = kar_wach("Luo language");
+    nyis "Luo length:", bor_wach;
     gol_piny(ptr);
-    dok len;
+    dok bor_wach;
 }
 `;
 
   const res = compileAndRunAbuya(source, {
-    capabilities: ["io", "pure", "mut", "sys", "clock"],
+    capabilities: ["nyis", "ler", "lok", "piny", "sawa"],
   });
 
   assert.strictEqual(res.ok, true, `Pipeline execution failed: ${JSON.stringify(res.semanticDiagnostics)}`);
@@ -241,21 +241,59 @@ test("27. Pure Dholuo native type annotations and effects compile cleanly", asyn
   const { compileAndRunAbuya } = await import("../src/abuya/lang/pkg.js");
 
   const source = `
-tich __main__() -> namba_lilo !{ler, nyis} {
-    ket num: namba_lilo = 42;
-    ket msg: wach = "Dholuo is authentic";
-    ket is_valid: adier_miriambo = adier;
+tich __main__() -> Namba64 !{ler, nyis} {
+    ket num: Namba64 = 42;
+    ket msg: Wach = "Dholuo is authentic";
+    ket is_valid: AdierMiriambo = adier;
     nyis msg, num, is_valid;
     dok num;
 }
 `;
 
   const res = compileAndRunAbuya(source, {
-    capabilities: ["pure", "io", "mut", "sys", "clock"],
+    capabilities: ["ler", "nyis", "lok", "piny", "sawa"],
   });
 
   assert.strictEqual(res.ok, true, `Pure Dholuo compilation failed: ${JSON.stringify(res.semanticDiagnostics)}`);
   assert.ok(res.execution?.stdout.some((line) => line.includes("Dholuo is authentic 42 adiera")));
+});
+
+test("28. Multi-Domain capabilities: Mobile UI, sensors, HTTP, DB, and AI execute cleanly", async () => {
+  const { compileAndRunAbuya } = await import("../src/abuya/lang/pkg.js");
+
+  const source = `
+tich __main__() -> Namba64 !{ler, nyis, neno, sim, mbui, kanyo, rieko} {
+    neno_skirin("Abuya Mobile Hub", "otieno");
+    neno_wach("Ber, Joma Abuya!");
+    neno_kad("System Check", "100% Pure Dholuo runtime");
+    neno_pimo("Teko", 95);
+    
+    sim_nyis_ot("Giko Tich", "App ochako maber");
+    ket bat: Namba64 = sim_betri();
+    
+    kanyo_ket("mwandu", "user_1", "LuoDev");
+    ket dbVal: Yiero = kanyo_yud("mwandu", "user_1");
+    
+    mbui_yo("GET", "/api/status", "online");
+    
+    ket simScore: Ratong64 = rieko_machiegni([1, 2, 3], [1, 2, 3]);
+    
+    nyis "Sim score:", simScore, "Battery:", bat;
+    dok bat;
+}
+`;
+
+  const res = compileAndRunAbuya(source, {
+    capabilities: ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"],
+  });
+
+  assert.strictEqual(res.ok, true, `Multi-domain pipeline failed: ${JSON.stringify(res.semanticDiagnostics)}`);
+  assert.ok(res.execution?.stdout.some((line) => line.includes("Battery: 87")));
+  assert.ok(res.execution?.appPreview.screens.length === 1);
+  assert.ok(res.execution?.appPreview.mobileEvents.length >= 2);
+  assert.strictEqual(res.execution?.appPreview.dbTables["mwandu"]?.["user_1"], "LuoDev");
+  assert.ok(res.execution?.appPreview.httpRoutes.length === 1);
+  assert.ok(res.execution?.appPreview.aiOutputs.length === 1);
 });
 
 

@@ -40,10 +40,23 @@ export interface SemaResult {
 }
 
 const COPY_PRIMITIVES = new Set([
-  "I8", "I16", "I32", "I64", "I128",
-  "U8", "U16", "U32", "U64", "U128",
-  "F32", "F64", "Bool", "Char", "Unit", "Never",
+  "Namba8", "Namba16", "Namba32", "Namba64", "Namba128",
+  "Kwan8", "Kwan16", "Kwan32", "Kwan64", "Kwan128",
+  "Ratong32", "Ratong64", "AdierMiriambo", "Nukta", "Onge", "OkBi",
 ]);
+
+const DHO_PRIMITIVE_LIST = [
+  "Namba8", "Namba16", "Namba32", "Namba64", "Namba128",
+  "Kwan8", "Kwan16", "Kwan32", "Kwan64", "Kwan128",
+  "Ratong32", "Ratong64",
+  "AdierMiriambo", "Nukta", "Wach", "Onge", "OkBi",
+];
+
+const DHO_COMPOUND_LIST = [
+  "Chok", "Ngado", "Chan", "KarLoko", "Kanyakla",
+  "Riw", "Yiero", "Duoko", "Aora", "Jatich",
+  "Neno", "WangNeno", "MbuiDuoko", "KanyoKar", "PimSim", "RiekoVekta",
+];
 
 export function formatAbuyaType(t: AbuyaType): string {
   switch (t.kind) {
@@ -66,23 +79,17 @@ export function isCopyType(t: AbuyaType): boolean {
 export function resolveTypeExpr(te: TypeExpr): AbuyaType {
   const args = te.genericArgs.map(resolveTypeExpr);
   let name = te.name;
-  if (name === "namba_lilo") name = "I64";
-  else if (name === "ratong") name = "F64";
-  else if (name === "wach") name = "String";
-  else if (name === "adier_miriambo") name = "Bool";
-  else if (name === "onge") name = "Unit";
-  else if (name === "jolist") name = "List";
-  else if (name === "mep") name = "Map";
-  else if (name === "kanyakla") name = "Set";
+  if (name === "namba_lilo") name = "Namba64";
+  else if (name === "ratong" || name === "Ratong") name = "Ratong64";
+  else if (name === "wach") name = "Wach";
+  else if (name === "adier_miriambo") name = "AdierMiriambo";
+  else if (name === "onge" || name === "nonro_onge") name = "Onge";
+  else if (name === "kanyakla") name = "Kanyakla";
 
-  if (
-    ["I8", "I16", "I32", "I64", "I128", "U8", "U16", "U32", "U64", "U128", "F32", "F64", "Bool", "Char", "String", "Unit", "Never"].includes(
-      name,
-    )
-  ) {
+  if (DHO_PRIMITIVE_LIST.includes(name)) {
     return { kind: "Prim", name };
   }
-  if (["Array", "Slice", "List", "Map", "Set", "Tuple", "Option", "Result", "Stream", "Actor"].includes(name)) {
+  if (DHO_COMPOUND_LIST.includes(name)) {
     return { kind: "Compound", name, args };
   }
   return { kind: "Adt", name, args };
@@ -120,9 +127,9 @@ export type EffectSet = Set<EffectKind>;
 export class EffectScopeStack {
   private readonly stack: EffectSet[];
 
-  constructor(initialEffects: Iterable<EffectKind> = ["pure", "mut", "io"]) {
+  constructor(initialEffects: Iterable<EffectKind> = ["ler", "lok", "nyis"]) {
     const base = new Set<EffectKind>(initialEffects);
-    base.add("pure");
+    base.add("ler");
     this.stack = [base];
   }
 
@@ -141,7 +148,7 @@ export class EffectScopeStack {
   }
 
   current(): EffectSet {
-    return this.stack[this.stack.length - 1] ?? new Set<EffectKind>(["pure"]);
+    return this.stack[this.stack.length - 1] ?? new Set<EffectKind>(["ler"]);
   }
 
   has(capability: EffectKind): boolean {
@@ -160,8 +167,8 @@ export class EffectScopeStack {
 export class AbuyaSemanticAnalyzer {
   private scopes: Array<Map<string, BindingRecord>> = [new Map()];
   private adtVariants = new Map<string, string[]>([
-    ["Result", ["Yie", "Ketho"]],
-    ["Option", ["Some", "None"]],
+    ["Duoko", ["Yie", "Ketho"]],
+    ["Yiero", ["Nitie", "Onge"]],
   ]);
   private diagnostics: SemanticDiagnostic[] = [];
   private readonly effectScopeStack: EffectScopeStack;
@@ -170,7 +177,7 @@ export class AbuyaSemanticAnalyzer {
 
   constructor(
     extraBuiltins?: Record<string, { params: AbuyaType[]; ret: AbuyaType; effects: EffectKind[] }>,
-    topLevelEffects: EffectKind[] = ["pure", "mut", "io"],
+    topLevelEffects: EffectKind[] = ["ler", "lok", "nyis"],
   ) {
     this.effectScopeStack = new EffectScopeStack(topLevelEffects);
     const builtins = this.scopes[0];
@@ -185,15 +192,20 @@ export class AbuyaSemanticAnalyzer {
         span: ZERO_SPAN,
       });
     };
-    seed("print", [{ kind: "Unknown" }], { kind: "Prim", name: "Unit" }, ["io"]);
-    seed("println", [{ kind: "Unknown" }], { kind: "Prim", name: "Unit" }, ["io"]);
-    seed("nyis", [{ kind: "Unknown" }], { kind: "Prim", name: "Unit" }, ["io"]);
-    seed("len", [{ kind: "Unknown" }], { kind: "Prim", name: "I64" }, ["pure"]);
-    seed("abs", [{ kind: "Prim", name: "I64" }], { kind: "Prim", name: "I64" }, ["pure"]);
-    seed("sqrt", [{ kind: "Prim", name: "F64" }], { kind: "Prim", name: "F64" }, ["pure"]);
-    seed("range", [{ kind: "Prim", name: "I64" }], { kind: "Compound", name: "List", args: [{ kind: "Prim", name: "I64" }] }, ["pure"]);
-    seed("Some", [{ kind: "Unknown" }], { kind: "Compound", name: "Option", args: [{ kind: "Unknown" }] }, ["pure"]);
-    seed("None", [], { kind: "Compound", name: "Option", args: [{ kind: "Unknown" }] }, ["pure"]);
+    seed("nyis", [{ kind: "Unknown" }], { kind: "Prim", name: "Onge" }, ["nyis"]);
+    seed("kwan", [{ kind: "Unknown" }], { kind: "Prim", name: "Namba64" }, ["ler"]);
+    seed("kwano", [{ kind: "Prim", name: "Namba64" }], { kind: "Compound", name: "Chan", args: [{ kind: "Prim", name: "Namba64" }] }, ["ler"]);
+    seed("medi", [{ kind: "Unknown" }, { kind: "Unknown" }], { kind: "Unknown" }, ["lok"]);
+    seed("gol", [{ kind: "Unknown" }], { kind: "Unknown" }, ["lok"]);
+    seed("chan_maber", [{ kind: "Unknown" }], { kind: "Unknown" }, ["ler"]);
+    seed("lok_chien", [{ kind: "Unknown" }], { kind: "Unknown" }, ["ler"]);
+    seed("achiel_kende", [{ kind: "Unknown" }], { kind: "Unknown" }, ["ler"]);
+    seed("elo", [{ kind: "Unknown" }], { kind: "Unknown" }, ["ler"]);
+    seed("elo_kata", [{ kind: "Unknown" }, { kind: "Unknown" }], { kind: "Unknown" }, ["ler"]);
+    seed("Nitie", [{ kind: "Unknown" }], { kind: "Compound", name: "Yiero", args: [{ kind: "Unknown" }] }, ["ler"]);
+    seed("Onge", [], { kind: "Compound", name: "Yiero", args: [{ kind: "Unknown" }] }, ["ler"]);
+    seed("Yie", [{ kind: "Unknown" }], { kind: "Compound", name: "Duoko", args: [{ kind: "Unknown" }, { kind: "Unknown" }] }, ["ler"]);
+    seed("Ketho", [{ kind: "Unknown" }], { kind: "Compound", name: "Duoko", args: [{ kind: "Unknown" }, { kind: "Unknown" }] }, ["ler"]);
 
     // Automatically seed all functions from FfiRegistry
     const ffiRegistry = new FfiRegistry(true);
@@ -258,11 +270,11 @@ export class AbuyaSemanticAnalyzer {
         );
       } else if (item.kind === "FuncDecl") {
         const declEffects: EffectKind[] =
-          item.effectAnnotation.effects.length > 0 ? item.effectAnnotation.effects : ["pure"];
+          item.effectAnnotation.effects.length > 0 ? item.effectAnnotation.effects : ["ler"];
         const ty: AbuyaType = {
           kind: "Func",
           params: item.params.map((p) => ({ ownership: p.ownership, ty: resolveTypeExpr(p.ty) })),
-          ret: item.returnType ? resolveTypeExpr(item.returnType) : { kind: "Prim", name: "Unit" },
+          ret: item.returnType ? resolveTypeExpr(item.returnType) : { kind: "Prim", name: "Onge" },
           effects: declEffects,
         };
         this.scopes[0].set(item.name, {
@@ -299,7 +311,7 @@ export class AbuyaSemanticAnalyzer {
   private checkItem(item: ModuleItem): void {
     if (item.kind === "FuncDecl") {
       const effects: EffectKind[] =
-        item.effectAnnotation.effects.length > 0 ? item.effectAnnotation.effects : ["pure"];
+        item.effectAnnotation.effects.length > 0 ? item.effectAnnotation.effects : ["ler"];
       this.pushEffectSet(effects);
       this.functionDepth += 1;
       this.scopes.push(new Map());
@@ -365,8 +377,8 @@ export class AbuyaSemanticAnalyzer {
       }
       case "Conditional": {
         const cty = this.checkExpr(stmt.cond);
-        if (cty.kind !== "Unknown" && !(cty.kind === "Prim" && cty.name === "Bool")) {
-          this.error("E_COND_BOOL", `condition must be Bool, found ${formatAbuyaType(cty)}`, stmt.cond.span);
+        if (cty.kind !== "Unknown" && !(cty.kind === "Prim" && cty.name === "AdierMiriambo")) {
+          this.error("E_COND_BOOL", `condition must be AdierMiriambo, found ${formatAbuyaType(cty)}`, stmt.cond.span);
         }
         this.pushScope();
         for (const s of stmt.thenBlock) this.checkStmt(s);
@@ -435,11 +447,11 @@ export class AbuyaSemanticAnalyzer {
       case "Block": {
         const effAnn = stmt.effectAnnotation;
         if (effAnn.explicit) {
-          const blockEffects: EffectKind[] = effAnn.effects.length > 0 ? effAnn.effects : ["pure"];
+          const blockEffects: EffectKind[] = effAnn.effects.length > 0 ? effAnn.effects : ["ler"];
           if (this.functionDepth > 0) {
             const enclosing = this.currentEffectSet();
             for (const eff of blockEffects) {
-              if (eff !== "pure" && !enclosing.has(eff)) {
+              if (eff !== "ler" && !enclosing.has(eff)) {
                 this.error(
                   "E_EFFECT_BLOCK",
                   `block effect '!{${eff}}' exceeds enclosing scope ${this.effectScopeStack.formatCurrent()}`,
@@ -472,14 +484,17 @@ export class AbuyaSemanticAnalyzer {
   private inferExpr(expr: ExprNode): AbuyaType {
     switch (expr.kind) {
       case "Int":
-        return { kind: "Prim", name: "I64" };
+        return { kind: "Prim", name: "Namba64" };
       case "Float":
-        return { kind: "Prim", name: "F64" };
+        return { kind: "Prim", name: "Ratong64" };
       case "Str":
-        return { kind: "Prim", name: "String" };
+        return { kind: "Prim", name: "Wach" };
       case "Bool":
-        return { kind: "Prim", name: "Bool" };
+        return { kind: "Prim", name: "AdierMiriambo" };
       case "Ident": {
+        if (expr.name === "Onge") {
+          return { kind: "Compound", name: "Yiero", args: [{ kind: "Unknown" }] };
+        }
         const info = this.lookup(expr.name);
         if (!info) return { kind: "Unknown" };
         if (info.ownership === "Moved") {
@@ -544,24 +559,24 @@ export class AbuyaSemanticAnalyzer {
       case "Array": {
         let elem: AbuyaType = { kind: "Unknown" };
         for (const it of expr.items) elem = this.checkExpr(it);
-        return { kind: "Compound", name: "List", args: [elem] };
+        return { kind: "Compound", name: "Chan", args: [elem] };
       }
       case "Unary": {
         const inner = this.checkExpr(expr.expr);
-        return expr.op === "not" ? { kind: "Prim", name: "Bool" } : inner;
+        return expr.op === "not" ? { kind: "Prim", name: "AdierMiriambo" } : inner;
       }
       case "Binary": {
         const lt = this.checkExpr(expr.left);
         this.checkExpr(expr.right);
         if (["==", "!=", "<", ">", "<=", ">=", "and", "or"].includes(expr.op)) {
-          return { kind: "Prim", name: "Bool" };
+          return { kind: "Prim", name: "AdierMiriambo" };
         }
         return lt;
       }
       case "Assign": {
         this.checkIdentifierMutation(expr.target, expr.span);
         this.checkExpr(expr.value);
-        return { kind: "Prim", name: "Unit" };
+        return { kind: "Prim", name: "Onge" };
       }
       case "Pipe": {
         this.checkExpr(expr.left);
@@ -574,7 +589,7 @@ export class AbuyaSemanticAnalyzer {
           if (info && info.ty.kind === "Func") {
             const curEff = this.currentEffectSet();
             for (const eff of info.ty.effects) {
-              if (eff !== "pure" && !curEff.has(eff)) {
+              if (eff !== "ler" && !curEff.has(eff)) {
                 this.error(
                   "E_EFFECT_CALL",
                   `!{${Array.from(curEff).join(", ")}} context cannot call '${expr.callee.name}' requiring !{${eff}}`,
@@ -595,9 +610,9 @@ export class AbuyaSemanticAnalyzer {
         this.checkExpr(expr.index);
         return { kind: "Unknown" };
       case "ResultOk":
-        return { kind: "Compound", name: "Result", args: [this.checkExpr(expr.value), { kind: "Unknown" }] };
+        return { kind: "Compound", name: "Duoko", args: [this.checkExpr(expr.value), { kind: "Unknown" }] };
       case "ResultErr":
-        return { kind: "Compound", name: "Result", args: [{ kind: "Unknown" }, this.checkExpr(expr.value)] };
+        return { kind: "Compound", name: "Duoko", args: [{ kind: "Unknown" }, this.checkExpr(expr.value)] };
       case "Match": {
         const subjTy = this.checkExpr(expr.subject);
         const covered = new Set<string>();
@@ -608,15 +623,18 @@ export class AbuyaSemanticAnalyzer {
           const depth = this.scopes.length - 1;
           this.bindPattern(arm.pattern, depth, covered, arm.guard !== null);
           if (arm.pattern.kind === "Wildcard" && !arm.guard) hasWildcard = true;
-          if (arm.pattern.kind === "Ident" && !arm.guard) hasWildcard = true;
+          if (arm.pattern.kind === "Ident" && !arm.guard) {
+            if (arm.pattern.name === "Onge") covered.add("Onge");
+            else hasWildcard = true;
+          }
           if (arm.guard) this.checkExpr(arm.guard);
           resultTy = this.checkExpr(arm.body);
           this.popScope();
         }
         if (!hasWildcard) {
           let expected: string[] | undefined;
-          if (subjTy.kind === "Compound" && subjTy.name === "Result") expected = ["Yie", "Ketho"];
-          else if (subjTy.kind === "Compound" && subjTy.name === "Option") expected = ["Some", "None"];
+          if (subjTy.kind === "Compound" && subjTy.name === "Duoko") expected = ["Yie", "Ketho"];
+          else if (subjTy.kind === "Compound" && subjTy.name === "Yiero") expected = ["Nitie", "Onge"];
           else if (subjTy.kind === "Adt") expected = this.adtVariants.get(subjTy.name);
           if (expected) {
             const missing = expected.filter((v) => !covered.has(v));
@@ -657,14 +675,14 @@ export class AbuyaSemanticAnalyzer {
   }
 
   private checkIdentifierMutation(target: ExprNode, span: SourceSpan): void {
-    if (!this.effectScopeStack.has("mut")) {
+    if (!this.effectScopeStack.has("lok")) {
       const curEff = this.effectScopeStack.current();
       const targetName = target.kind === "Ident" ? `'${target.name}'` : "target";
       this.error(
-        curEff.has("pure") ? "E_EFFECT_PURE" : "E_EFFECT_MUT",
-        `assignment to ${targetName} requires '!{mut}' capability (active scope has ${this.effectScopeStack.formatCurrent()})`,
+        curEff.has("ler") ? "E_EFFECT_PURE" : "E_EFFECT_MUT",
+        `assignment to ${targetName} requires '!{lok}' capability (active scope has ${this.effectScopeStack.formatCurrent()})`,
         span,
-        "Add '!{mut}' to the enclosing function's effect annotation.",
+        "Add '!{lok}' to the enclosing function's effect annotation.",
       );
     }
     if (target.kind === "Ident") {

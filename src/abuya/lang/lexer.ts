@@ -23,14 +23,19 @@ export type Keyword =
   | "Miyo"
   | "Yie"
   | "Ketho"
+  | "Nitie"
+  | "Onge"
   | "Adiera"
   | "MaAdiera"
   | "Miriambo"
   | "Import"
+  | "Export"
   | "As"
   | "Function"
   | "Type"
+  | "Struct"
   | "Else"
+  | "Elif"
   | "While"
   | "For"
   | "In"
@@ -97,16 +102,17 @@ export interface LexError {
 }
 
 export const FORBIDDEN_ENGLISH_KEYWORDS: Record<string, string> = {
+  // Control flow & declarations
   function: "tich",
   def: "tich",
   fn: "tich",
   func: "tich",
-  let: "ket",
+  let: "ket (kata chwech)",
   var: "ket",
   const: "chik",
   if: "ka (kata nyiso)",
   else: "to",
-  elif: "ka_kendo",
+  elif: "to_ka",
   while: "kinde",
   for: "kuom",
   in: "e",
@@ -114,7 +120,7 @@ export const FORBIDDEN_ENGLISH_KEYWORDS: Record<string, string> = {
   times: "sa",
   loop: "kendo",
   return: "dok (kata dwoko)",
-  yield: "chiw (kata miyo)",
+  yield: "chiw_achiel (kata miyo)",
   print: "nyis",
   println: "nyis",
   echo: "nyis",
@@ -124,12 +130,16 @@ export const FORBIDDEN_ENGLISH_KEYWORDS: Record<string, string> = {
   false: "miriambo",
   null: "onge",
   nil: "onge",
-  none: "onge",
-  undefined: "onge",
+  none: "Onge",
+  None: "Onge",
+  Some: "Nitie",
+  some: "Nitie",
+  undefined: "Onge",
   and: "kod",
   or: "kata",
   not: "ok",
   import: "kel",
+  as: "kaka",
   export: "chiw_oko",
   type: "kido",
   class: "kido_gik",
@@ -138,7 +148,7 @@ export const FORBIDDEN_ENGLISH_KEYWORDS: Record<string, string> = {
   trait: "kido_chwech",
   impl: "kido_tim",
   enum: "kido_nyisi",
-  match: "pimo",
+  match: "nyiso (kata pimo)",
   switch: "pimo",
   case: "kaka_ni",
   default: "moromore",
@@ -148,6 +158,92 @@ export const FORBIDDEN_ENGLISH_KEYWORDS: Record<string, string> = {
   finally: "gikone",
   async: "tich_machiegni",
   await: "rit_nyaka",
+
+  // English & loanword type names (strictly forbidden -> use pure Dholuo)
+  I8: "Namba8",
+  i8: "Namba8",
+  I16: "Namba16",
+  i16: "Namba16",
+  I32: "Namba32",
+  i32: "Namba32",
+  I64: "Namba64 (kata namba_lilo)",
+  i64: "Namba64 (kata namba_lilo)",
+  I128: "Namba128",
+  i128: "Namba128",
+  U8: "Kwan8",
+  u8: "Kwan8",
+  U16: "Kwan16",
+  u16: "Kwan16",
+  U32: "Kwan32",
+  u32: "Kwan32",
+  U64: "Kwan64",
+  u64: "Kwan64",
+  U128: "Kwan128",
+  u128: "Kwan128",
+  F32: "Ratong32",
+  f32: "Ratong32",
+  F64: "Ratong64 (kata ratong)",
+  f64: "Ratong64 (kata ratong)",
+  Int: "Namba64",
+  int: "Namba64",
+  Float: "Ratong64",
+  float: "Ratong64",
+  Bool: "AdierMiriambo (kata adier_miriambo)",
+  bool: "AdierMiriambo (kata adier_miriambo)",
+  Char: "Nukta",
+  char: "Nukta",
+  String: "Wach (kata wach)",
+  string: "Wach (kata wach)",
+  str: "Wach",
+  Unit: "Onge (kata nonro_onge)",
+  unit: "Onge",
+  Void: "Onge",
+  void: "Onge",
+  Never: "OkBi",
+  never: "OkBi",
+  Array: "Chok",
+  array: "Chok",
+  Slice: "Ngado",
+  slice: "Ngado",
+  List: "Chan",
+  list: "Chan",
+  jolist: "Chan",
+  Map: "KarLoko",
+  map: "KarLoko",
+  mep: "KarLoko",
+  Set: "Kanyakla",
+  set: "Kanyakla",
+  Tuple: "Riw",
+  tuple: "Riw",
+  tup: "Riw",
+  Option: "Yiero",
+  option: "Yiero",
+  Result: "Duoko",
+  result: "Duoko",
+  Stream: "Aora",
+  stream: "Aora",
+  Actor: "Jatich",
+  actor: "Jatich",
+
+  // English stdlib helper names
+  len: "kwan",
+  range: "kwano",
+  unwrap: "elo",
+  unwrap_or: "elo_kata",
+};
+
+export const FORBIDDEN_ENGLISH_EFFECTS: Record<string, string> = {
+  pure: "ler",
+  mut: "lok",
+  io: "nyis",
+  net: "mbui",
+  sys: "piny",
+  clock: "sawa",
+  unsafe: "keth",
+  ui: "neno",
+  mobile: "sim",
+  db: "kanyo",
+  ai: "rieko",
 };
 
 const KEYWORD_MAP: Record<string, Keyword> = {
@@ -167,6 +263,7 @@ const KEYWORD_MAP: Record<string, Keyword> = {
   // Conditional Branching
   ka: "Nyiso",
   to: "Else",
+  to_ka: "Elif",
 
   // Functions & Return
   tich: "Function",
@@ -181,12 +278,17 @@ const KEYWORD_MAP: Record<string, Keyword> = {
   "mïyo": "Miyo",
   chiw: "Throw",
   chiw_achiel: "Yield",
+  chiw_oko: "Export",
 
-  // Result ADT Constructors
+  // Algebraic Result & Option Constructors
   Yie: "Yie",
   yie: "Yie",
   Ketho: "Ketho",
   ketho: "Ketho",
+  Nitie: "Nitie",
+  nitie: "Nitie",
+  Onge: "Onge",
+  onge: "Onge",
 
   // Boolean Literals
   adiera: "Adiera",
@@ -195,8 +297,8 @@ const KEYWORD_MAP: Record<string, Keyword> = {
 
   // Types & Modules
   kido: "Type",
+  kido_kit: "Struct",
   kel: "Import",
-  as: "As",
   kaka: "As",
 
   // Loops & Iteration
@@ -229,7 +331,19 @@ const KEYWORD_MAP: Record<string, Keyword> = {
   rit_nyaka: "Await",
 };
 
-const VALID_EFFECTS = new Set<EffectKind>(["pure", "mut", "io", "net", "sys", "clock", "unsafe"]);
+const VALID_EFFECTS = new Set<EffectKind>([
+  "ler",
+  "lok",
+  "nyis",
+  "mbui",
+  "piny",
+  "sawa",
+  "keth",
+  "neno",
+  "sim",
+  "kanyo",
+  "rieko",
+]);
 
 function detectAtrClass(nfc: string): AtrClass | null {
   const nfd = nfc.normalize("NFD");
@@ -504,29 +618,18 @@ export function tokenizeAbuya(
       if (!closed) {
         errors.push({ code: "E_LEX_EFFECT", message: "unterminated effect annotation '!{...}'", span: sp });
       }
-      const EFFECT_ALIAS_MAP: Record<string, EffectKind> = {
-        pure: "pure",
-        ler: "pure",
-        mut: "mut",
-        lok: "mut",
-        io: "io",
-        nyis: "io",
-        net: "net",
-        mbui: "net",
-        sys: "sys",
-        piny: "sys",
-        clock: "clock",
-        sawa: "clock",
-        unsafe: "unsafe",
-        keth: "unsafe",
-      };
       const effects: EffectKind[] = [];
       for (const part of body.split(",").map((s) => s.trim()).filter(Boolean)) {
-        const canonicalEffect = EFFECT_ALIAS_MAP[part];
-        if (canonicalEffect) {
-          effects.push(canonicalEffect);
+        if (FORBIDDEN_ENGLISH_EFFECTS[part]) {
+          errors.push({
+            code: "E_PURE_DHOLUO",
+            message: `English effect '${part}' is strictly forbidden in Abuya. Use authentic Dholuo effect '!{${FORBIDDEN_ENGLISH_EFFECTS[part]}}' instead.`,
+            span: sp,
+          });
+        } else if (VALID_EFFECTS.has(part as EffectKind)) {
+          effects.push(part as EffectKind);
         } else {
-          errors.push({ code: "E_UNKNOWN_EFFECT", message: `unknown effect '${part}'`, span: sp });
+          errors.push({ code: "E_UNKNOWN_EFFECT", message: `unknown Dholuo effect '${part}'`, span: sp });
         }
       }
       const lex = src.slice(start16, i);

@@ -239,7 +239,7 @@ class MirBuilder {
         this.emit({ op: "ConstInt", dest: zero, value: 0n });
         this.emit({ op: "ConstInt", dest: one, value: 1n });
         this.emit({ op: "Copy", dest: idxVar, src: zero });
-        this.emit({ op: "Call", dest: lenTemp, callee: "len", args: [iter] });
+        this.emit({ op: "Call", dest: lenTemp, callee: "kwan", args: [iter] });
 
         const hdrBb = this.newBlock("for_hdr");
         const bodyBb = this.newBlock("for_body");
@@ -365,7 +365,7 @@ class MirBuilder {
       case "Call": {
         const args = expr.args.map((a) => this.lowerExpr(a));
         if (expr.callee.kind === "Ident") {
-          if (expr.callee.name === "print") {
+          if (expr.callee.name === "nyis" || expr.callee.name === "print") {
             this.emit({ op: "Print", args });
             const u = this.newTemp();
             this.emit({ op: "ConstUnit", dest: u });
@@ -470,7 +470,7 @@ export function lowerAstToMir(program: ProgramAst): MirModule {
       functions.push({
         name: item.name,
         params: item.params.map((p) => p.name),
-        effects: item.effectAnnotation.effects.length > 0 ? item.effectAnnotation.effects : ["pure"],
+        effects: item.effectAnnotation.effects.length > 0 ? item.effectAnnotation.effects : ["ler"],
         isCoroutine: item.isCoroutine,
         blocks: fb.finish(true),
       });
@@ -482,7 +482,7 @@ export function lowerAstToMir(program: ProgramAst): MirModule {
   functions.unshift({
     name: "__main__",
     params: [],
-    effects: ["pure"],
+    effects: ["ler"],
     isCoroutine: false,
     blocks: mainBuilder.finish(true),
   });

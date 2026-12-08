@@ -182,7 +182,7 @@ class Parser {
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean) as A.EffectKind[];
-      return A.makeLegacyEffectAnnotation(effs.length > 0 ? effs : ["pure"], true, tok.line, tok.col);
+      return A.makeLegacyEffectAnnotation(effs.length > 0 ? effs : ["ler"], true, tok.line, tok.col);
     }
     return A.makeLegacyEffectAnnotation([], false, line, col);
   }

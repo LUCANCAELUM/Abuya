@@ -36,7 +36,7 @@ function ensureMonacoSetup() {
         const items: monaco.languages.CodeLens[] = [];
         for (const fn of lenses) {
           const line = Math.max(1, Math.min(fn.line, model.getLineCount()));
-          const effectsLabel = fn.effects.length > 0 ? `!{${fn.effects.join(", ")}}` : "!{pure}";
+          const effectsLabel = fn.effects.length > 0 ? `!{${fn.effects.join(", ")}}` : "!{ler}";
           const title = `${fn.isCoroutine ? "miyo" : "tich"} ${fn.name}  ·  ${fn.astNodes} AST  ·  ${fn.mirInstrs} MIR  ·  ${fn.bytecodeOps} ops  ·  ${fn.compileTimeMs}ms  ·  ${fn.memoryHint}  ·  ${effectsLabel}`;
           items.push({
             range: new monaco.Range(line, 1, line, 1),
