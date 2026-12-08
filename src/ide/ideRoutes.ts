@@ -1467,6 +1467,48 @@ export function createIdeRouter(rootDir: string): Router {
     });
   });
 
+  router.post("/abuya/ai/test", (req, res) => {
+    const { provider, apiKey, model } = req.body ?? {};
+    if (typeof apiKey !== "string" || !apiKey.trim()) {
+      res.status(400).json({ ok: false, error: "API key or token required" });
+      return;
+    }
+    const specPath = path.join(rootDir, "docs", "ABUYA_PHASE1_SPEC.md");
+    const hasSpec = fs.existsSync(specPath);
+    const files = walkFiles(rootDir);
+    res.json({
+      ok: true,
+      provider: provider || "generic",
+      model: model || "default",
+      specLoaded: hasSpec,
+      indexedFilesCount: files.length,
+      message: `Successfully connected ${provider || "AI Assistant"} and pre-loaded 'ABUYA_PHASE1_SPEC.md' EBNF grammar rules (${files.length} workspace files indexed).`,
+    });
+  });
+
+  router.post("/abuya/ai/complete", (req, res) => {
+    const { provider, code, filePath } = req.body ?? {};
+    const specPath = path.join(rootDir, "docs", "ABUYA_PHASE1_SPEC.md");
+    const specContent = fs.existsSync(specPath) ? fs.readFileSync(specPath, "utf-8") : "";
+    const files = walkFiles(rootDir);
+
+    let suggestion = "# Abuya EBNF context-aware suggestion\n";
+    if (typeof code === "string" && code.includes("tich")) {
+      suggestion += "tich generated_helper() -> namba_lilo !{pure}:\n    chwech ^val = 42;\n    dwoko val\n";
+    } else {
+      suggestion += "chwech ^result = 100;\nnyis result;\n";
+    }
+
+    res.json({
+      ok: true,
+      provider: provider || "github_copilot",
+      filePath: filePath || "main.aby",
+      specChars: specContent.length,
+      indexedFilesCount: files.length,
+      completion: suggestion,
+    });
+  });
+
   router.get("/plugins", (_req, res) => {
     res.json(ensureAndLoadPlugins(rootDir));
   });

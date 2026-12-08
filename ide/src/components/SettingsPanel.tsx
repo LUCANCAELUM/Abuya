@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Keyboard, RotateCcw, Search, X, AlertTriangle, Check, Map as MapIcon } from "lucide-react";
+import { Keyboard, RotateCcw, Search, X, AlertTriangle, Check, Map as MapIcon, Bot } from "lucide-react";
 import type { PaletteCommand } from "./CommandPalette";
 import type { ThemeId } from "../types";
+import { CustomAiSettings } from "./CustomAiSettings";
 import {
   DEFAULT_COMMAND_SHORTCUTS,
   formatKeyboardEvent,
@@ -19,6 +20,7 @@ interface SettingsPanelProps {
   onSelectTheme: (t: ThemeId) => void;
   minimapEnabled: boolean;
   onToggleMinimap: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
@@ -32,7 +34,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onSelectTheme,
   minimapEnabled,
   onToggleMinimap,
+  onNotify = () => {},
 }) => {
+  const [activeTab, setActiveTab] = useState<"shortcuts" | "ai">("shortcuts");
   const [query, setQuery] = useState("");
   const [recordingId, setRecordingId] = useState<string | null>(null);
   const [recordingNote, setRecordingNote] = useState<string | null>(null);

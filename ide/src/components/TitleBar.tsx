@@ -9,6 +9,7 @@ import {
   Sparkles,
   PanelBottom,
   FlaskConical,
+  Download,
 } from "lucide-react";
 import type { AbuyaTomlInfo, CompileTargetOption } from "../types";
 import { AbuyaHyper3DLogo } from "./three/AbuyaHyper3DLogo";
@@ -31,6 +32,7 @@ interface TitleBarProps {
   onToggleBottom: () => void;
   onOpenCommandPalette: () => void;
   onOpenLogoShowcase: () => void;
+  onOpenInstallModal?: () => void;
   logoFinish: AbuyaLogoFinish;
   telemetryStatus: AbuyaTelemetryStatus;
   complexity: number;
@@ -57,6 +59,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
   onToggleBottom,
   onOpenCommandPalette,
   onOpenLogoShowcase,
+  onOpenInstallModal,
   logoFinish,
   telemetryStatus,
   complexity,
@@ -226,6 +229,23 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           <FlaskConical className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Playground</span>
         </button>
+
+        {onOpenInstallModal && (
+          <button
+            type="button"
+            onClick={onOpenInstallModal}
+            className="h-[26px] px-2 rounded border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            style={{
+              backgroundColor: "var(--bg-surface-2)",
+              borderColor: "var(--border-hairline)",
+              color: "var(--text-secondary)",
+            }}
+            title="Install Abuya Studio on Windows, MacBook, or Linux laptop"
+          >
+            <Download className="w-3.5 h-3.5 text-[var(--accent-primary)]" />
+            <span className="hidden md:inline">Install App</span>
+          </button>
+        )}
 
         <button
           type="button"

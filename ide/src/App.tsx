@@ -14,6 +14,7 @@ import { SettingsPanel } from "./components/SettingsPanel";
 import { EducationalHub } from "./components/EducationalHub";
 import { PlaygroundView } from "./components/PlaygroundView";
 import { AbuyaLogoShowcaseModal } from "./components/AbuyaLogoShowcaseModal";
+import { PWAInstallModal } from "./components/PWAInstallModal";
 import type { AbuyaLogoFinish, AbuyaTelemetryStatus } from "./components/three/abuyaLogoGeometry";
 import {
   parseCompilerStderr,
@@ -123,6 +124,7 @@ export const App: React.FC = () => {
     loading: boolean;
   }>({ result: null, path: "playground.aby", loading: false });
   const [showcaseOpen, setShowcaseOpen] = useState(false);
+  const [installModalOpen, setInstallModalOpen] = useState(false);
   const [logoFinish, setLogoFinish] = useState<AbuyaLogoFinish>("obsidian-teal");
   const [keybindingOverrides, setKeybindingOverrides] = useState<Record<string, string>>(() =>
     loadKeybindingOverrides(),
@@ -841,6 +843,7 @@ export const App: React.FC = () => {
         playgroundOpen={playgroundOpen}
         onTogglePlayground={() => setPlaygroundOpen((v) => !v)}
         isBusy={isBusy}
+        onOpenInstallModal={() => setInstallModalOpen(true)}
       />
 
       {/* Main Workbench Area */}
@@ -1168,6 +1171,11 @@ export const App: React.FC = () => {
         complexity={logoComplexity}
         finish={logoFinish}
         onChangeFinish={setLogoFinish}
+      />
+
+      <PWAInstallModal
+        isOpen={installModalOpen}
+        onClose={() => setInstallModalOpen(false)}
       />
     </div>
   );
