@@ -6,11 +6,18 @@ import { debugSource } from "./abuya/debugger.js";
 import { AbuyaError } from "./abuya/errors.js";
 import { runSource } from "./abuya/interpreter.js";
 import { tokenize, VOCAB_PATH } from "./abuya/lexer.js";
+import { analyzePhase1Source } from "./abuya/morphological.js";
 import { lintDholuo } from "./abuya/ndik.js";
 import { parse } from "./abuya/parser.js";
 import { Analyzer } from "./abuya/semantic.js";
 import { runTestSuite } from "./abuya/testing.js";
 import { runBytecode } from "./abuya/vm.js";
+import { defaultTerminologyRegistry, type ValidationStatus } from "./abuya/TerminologyRegistry.js";
+import { AbuyaDebuggerProfiler } from "./abuya/lang/debugger.js";
+import { formatAbuya } from "./abuya/lang/formatter.js";
+import { AbuyaLspServer } from "./abuya/lang/lsp.js";
+import { buildAbuyaProject, compileAndRunAbuya, createDefaultManifest, serializeAbuyaToml } from "./abuya/lang/pkg.js";
+import { ABUYA_LANGUAGE_IDENTITY, FORMAL_EBNF_GRAMMAR, PRATT_PRECEDENCE_TABLE, type EffectKind } from "./abuya/lang/spec.js";
 
 const ROOT = process.cwd();
 const EXAMPLES_DIR = path.join(ROOT, "examples");
@@ -181,17 +188,17 @@ const SYNTAX_GUIDES: SyntaxGuideSection[] = [
   {
     id: "bitonal",
     category: "abuya",
-    title: "9. Bi-Tonal Tone & ±ATR Vowel Harmony Morphology (B)",
-    dholuoKeywords: "High Tone (á,é,í,ó,ú) · +ATR (ê,î,ô,û,ē,ī,ō,ū) · Low Tone (à,è,ì,ò,ù) · -ATR (ë,ï,ö,ü,ɛ,ɔ) · kit_dwol",
-    grammar: "Tone ::= \\u0301 (High/Immutable/Pure) | \\u0300 (Low/Mutable/Effectful)   |   ATR ::= [+ATR Close] | [-ATR Open]",
-    summary: "Encodes mutability, ownership, and effect purity directly inside identifier orthography via NFD Unicode normalization at compile time.",
+    title: "9. Phase 1 Morphological Semantics: Explicit Ownership & Linguistic Metadata",
+    dholuoKeywords: "^value · &value · &!value · !{pure, mut, io, net, sys} · ATR & Tone Metadata",
+    grammar: "Morph ::= '^' | '&' | '&!'   |   Effect ::= '!{' ('pure'|'mut'|'io'|'net'|'sys'|'clock'|'unsafe'),* '}'",
+    summary: "Phase 1 separates genuine Dholuo ATR/tone linguistics from formal compiler semantics: ownership (^, &, &!) and effects (!{...}) are explicitly marked in syntax.",
     rules: [
-      "High tone (acute \\u0301) or +ATR close vowels (ˆ, ¯) mark variables as IMMUTABLE_OWNED (reassignment is a compile error, even with 'ket').",
-      "High tone / +ATR functions are strictly PURE: calling 'nyis', mutating enclosing outer variables, or spawning tasks/actors inside them is rejected at compile time.",
-      "Low tone (grave \\u0300) or -ATR open vowels (¨, ɛ, ɔ, ɩ, ʋ) mark MUTABLE_SHARED / EFFECTFUL bindings and cannot be declared with 'chik'.",
-      "Combining High + Low tone OR mixing +ATR and -ATR vowels in the same identifier is a compile-time clash error. Inspect live profiles via kit_dwol(name).",
+      "ATR-positive and ATR-negative allomorphs resolve to the exact same canonical keyword and never silently alter mutability.",
+      "Lexical tone is preserved as optional pronunciation/linguistic metadata only; parsing never depends on tone diacritics.",
+      "^value transfers ownership (Owned); &value creates a shared immutable borrow; &!value creates an exclusive mutable borrow.",
+      "!{pure}, !{mut}, !{io}, !{net}, !{sys}, !{clock}, !{unsafe} declare explicit effect permissions checked statically.",
     ],
-    code: "# Pure +ATR / high-tone function & immutable binding\ntich géno(x):\n    ket nêngo = x * x\n    dok nêngo\n\nket dàk = 10\ndàk = dàk + géno(4)\nnyis dàk, kit_dwol(\"géno\"), kit_dwol(\"dàk\")",
+    code: "type Result<T, E> = Yie(T) | Ketho(E);\n\nfunction check_id(&item: String) -> Result<I64, String> !{pure} {\n    chwech ^res = Yie(42);\n    dwoko nyiso res {\n        Yie(v) => v,\n        Ketho(err) => 0,\n    };\n}",
     target: "main",
   },
   {
@@ -347,6 +354,7 @@ function loadDocsPayload() {
     entries: Array<Record<string, unknown>>;
     builtins?: Array<Record<string, unknown>>;
     stdlib_terms?: Array<Record<string, unknown>>;
+    phase1_spec_registry?: Record<string, unknown>;
   };
   const entries = raw.entries ?? [];
   const builtins = raw.builtins ?? [];
@@ -365,6 +373,7 @@ function loadDocsPayload() {
     entries,
     builtins,
     stdlib_terms,
+    phase1_spec_registry: raw.phase1_spec_registry ?? null,
     syntaxGuides: SYNTAX_GUIDES,
   };
 }
@@ -604,9 +613,11 @@ const PAGE = `<!doctype html>
   <button id=debug-start class="dbg-btn" type="button">Debug</button>
   <button id=nyis-btn class="nyis-btn" type="button" title="Nyis: Picha mar lokruok mar gik gi D3.js">Nyis (D3)</button>
   <button id=ndik-btn class="ndik-btn" type="button" title="Ndik: Nono chike mag Dholuo">Ndik</button>
+  <button id=phase1-btn class="subtle" type="button" title="Phase 1 Morphological & Ownership Analyzer (MorphologicalToken, ^, &, &!, !{...})">Phase 1 Check</button>
   <button id=run-tests class="test-btn">Run Tests</button>
   <span class="hint" id="hint"></span>
 </div>
+<div id="phase1-panel" class="ndik-panel" aria-live="polite"></div>
 <section id="nyis-panel" class="nyis-panel" aria-label="Nyis Picha mar Lokruok">
   <div class="nyis-head">
     <div class="nyis-title-wrap">
@@ -689,6 +700,7 @@ const PAGE = `<!doctype html>
   <div class="docs-body" id="docs-body">
     <div class="docs-tabs" role="tablist" aria-label="Reference sections">
       <button type="button" class="docs-tab active" data-tab="syntax" role="tab" aria-selected="true">Syntax Guide</button>
+      <button type="button" class="docs-tab" data-tab="phase1" role="tab" aria-selected="false">Phase 1 Spec</button>
       <button type="button" class="docs-tab" data-tab="vocab" role="tab" aria-selected="false">Dholuo Vocabulary</button>
       <button type="button" class="docs-tab" data-tab="builtins" role="tab" aria-selected="false">Built-in Functions</button>
       <button type="button" class="docs-tab" data-tab="stdlib" role="tab" aria-selected="false">Standard Library</button>
@@ -1049,6 +1061,108 @@ async function runNdik(){
     ndikPanel.appendChild(ul);
   }
 }
+
+const phase1Panel=document.getElementById('phase1-panel');
+const PHASE1_SAMPLE=[
+  'type Result<T, E> = Yie(T) | Ketho(E);',
+  '',
+  'function process(&input: String) -> Result<I64, String> !{pure} {',
+  '    chwech ^res = Yie(42);',
+  '    dwoko res;',
+  '}',
+  '',
+  'chwech ^data: List<I64> = [10, 20, 30];',
+  'chwech view = &data;',
+  'nyiso data {',
+  '    Yie(v) => v,',
+  '    Ketho(e) => 0,',
+  '}'
+].join('\\n');
+
+async function runPhase1Check(){
+  const r=await fetch('/api/phase1/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:getCode()})});
+  const j=await r.json();
+  const diags=(Array.isArray(j.diagnostics)?j.diagnostics:[]).map(d=>({
+    kind:'phase1',
+    severity:d.level==='warning'?'warning':'error',
+    message:'['+d.code+'] '+d.message,
+    hint:d.hint,
+    line:d.span?d.span.line:1,
+    col:d.span?d.span.col:1
+  }));
+  applyMarkers(editor,diags);
+  phase1Panel.replaceChildren();
+  phase1Panel.className='ndik-panel visible';
+  const head=document.createElement('div');
+  head.className='ndik-head '+(j.ok?'pass':'fail');
+  const title=document.createElement('span');
+  const s=j.summary||{};
+  const own=s.ownershipMarkers||{owned:0,sharedBorrow:0,exclusiveBorrow:0};
+  title.textContent='PHASE 1 (v'+(j.specVersion||'0.1.0')+') · '+(j.ok?'Valid':'Errors: '+diags.length)+
+    ' · Tokens: '+(s.tokenCount||0)+
+    ' · ^:'+own.owned+' &:'+own.sharedBorrow+' &!:'+own.exclusiveBorrow+
+    ' · Effects: '+((s.effectAnnotations&&s.effectAnnotations.length)?s.effectAnnotations.join(','):'none');
+  const btns=document.createElement('div');
+  btns.style.display='flex';
+  btns.style.gap='.4rem';
+  const sampleBtn=document.createElement('button');
+  sampleBtn.type='button';
+  sampleBtn.className='subtle';
+  sampleBtn.textContent='Load Phase 1 Sample';
+  sampleBtn.onclick=()=>{setCode(PHASE1_SAMPLE);runPhase1Check();};
+  const closeBtn=document.createElement('button');
+  closeBtn.type='button';
+  closeBtn.className='subtle';
+  closeBtn.textContent='Close';
+  closeBtn.onclick=()=>{phase1Panel.className='ndik-panel';};
+  btns.appendChild(sampleBtn);
+  btns.appendChild(closeBtn);
+  head.appendChild(title);
+  head.appendChild(btns);
+  phase1Panel.appendChild(head);
+
+  if(diags.length>0){
+    const ul=document.createElement('ul');
+    ul.className='ndik-list';
+    for(const d of j.diagnostics){
+      const li=document.createElement('li');
+      li.className='ndik-item';
+      li.onclick=()=>focusLocation('main',d.span?d.span.line:1,d.span?d.span.col:1);
+      const meta=document.createElement('span');
+      meta.className='ndik-meta';
+      meta.textContent='['+d.code+' · line '+(d.span?d.span.line:1)+':'+(d.span?d.span.col:1)+' byte '+((d.span&&d.span.byte_start)||0)+'..'+(d.span?d.span.byte_end:0)+']';
+      const msg=document.createElement('span');
+      msg.textContent=d.message;
+      li.appendChild(meta);
+      li.appendChild(msg);
+      if(d.hint){
+        const sug=document.createElement('div');
+        sug.className='ndik-sug';
+        sug.textContent='Hint: '+d.hint;
+        li.appendChild(sug);
+      }
+      ul.appendChild(li);
+    }
+    phase1Panel.appendChild(ul);
+  }
+  const tokPreview=document.createElement('pre');
+  tokPreview.className='syntax-code';
+  tokPreview.style.margin='0';
+  tokPreview.style.border='none';
+  tokPreview.style.maxHeight='12rem';
+  tokPreview.style.overflow='auto';
+  const sampleToks=(j.tokens||[]).slice(0,24).map(t=>
+    t.lexeme+' -> '+t.canonical_keyword+
+    (t.ownership_marker?' ['+t.ownership_marker+']':'')+
+    (t.effect_marker?' [!{'+t.effect_marker.join(',')+'}]':'')+
+    (t.atr_class?' [ATR:'+t.atr_class+']':'')+
+    (t.tone_metadata?' [Tone:'+t.tone_metadata+']':'')+
+    ' @b'+t.source_span.byte_start+'..'+t.source_span.byte_end
+  );
+  tokPreview.textContent=sampleToks.length?sampleToks.join('\\n'):'No tokens.';
+  phase1Panel.appendChild(tokPreview);
+}
+document.getElementById('phase1-btn').onclick=runPhase1Check;
 
 async function runTests(){
   stopDebugger();
@@ -2202,6 +2316,76 @@ function renderDocs(){
     return;
   }
 
+  if(docsTab==='phase1'){
+    docsControlsEl.style.display='none';
+    const reg=DOCS_DATA.phase1_spec_registry;
+    if(!reg){
+      const empty=document.createElement('div');
+      empty.className='docs-empty';
+      empty.textContent='Phase 1 specification registry unavailable.';
+      docsContentEl.appendChild(empty);
+      return;
+    }
+    const policy=document.createElement('p');
+    policy.className='syntax-desc';
+    policy.style.marginBottom='.75rem';
+    policy.textContent=reg.linguistic_policy||'';
+    docsContentEl.appendChild(policy);
+
+    const h3c=document.createElement('h3');
+    h3c.textContent='Proposed Native Constructs & Validation Status (Phase 1 v'+(reg.spec_version||'0.1.0')+')';
+    h3c.style.margin='0 0 .5rem';
+    h3c.style.fontSize='14px';
+    docsContentEl.appendChild(h3c);
+
+    const wrap1=document.createElement('div');
+    wrap1.className='vocab-table-wrap';
+    wrap1.style.marginBottom='1rem';
+    const tbl1=document.createElement('table');
+    tbl1.className='vocab-table';
+    tbl1.innerHTML='<thead><tr><th>Construct</th><th>Proposed Meaning</th><th>Validation</th><th>Linguistic Origin</th><th>Example</th></tr></thead>';
+    const tb1=document.createElement('tbody');
+    for(const c of (reg.constructs||[])){
+      const tr=document.createElement('tr');
+      const td1=document.createElement('td');td1.innerHTML='<span class="term-dholuo"></span>';td1.firstChild.textContent=c.construct;
+      const td2=document.createElement('td');td2.textContent=c.proposed_meaning;
+      const td3=document.createElement('td');td3.className='term-status-prop';td3.textContent=String(c.validation_status||'pending').toUpperCase();
+      const td4=document.createElement('td');td4.className='term-meta';td4.textContent=c.linguistic_origin||'';
+      const td5=document.createElement('td');td5.className='term-example';td5.textContent=c.example||'';
+      tr.append(td1,td2,td3,td4,td5);
+      tb1.appendChild(tr);
+    }
+    tbl1.appendChild(tb1);
+    wrap1.appendChild(tbl1);
+    docsContentEl.appendChild(wrap1);
+
+    const h3m=document.createElement('h3');
+    h3m.textContent='Explicit Morphological Markers (Ownership & Effects)';
+    h3m.style.margin='0 0 .5rem';
+    h3m.style.fontSize='14px';
+    docsContentEl.appendChild(h3m);
+
+    const wrap2=document.createElement('div');
+    wrap2.className='vocab-table-wrap';
+    const tbl2=document.createElement('table');
+    tbl2.className='vocab-table';
+    tbl2.innerHTML='<thead><tr><th>Marker</th><th>Semantic Role</th><th>Status</th><th>Specification Note</th></tr></thead>';
+    const tb2=document.createElement('tbody');
+    for(const m of (reg.morphological_markers||[])){
+      const tr=document.createElement('tr');
+      const td1=document.createElement('td');td1.innerHTML='<span class="term-dholuo"></span>';td1.firstChild.textContent=m.marker;
+      const td2=document.createElement('td');td2.textContent=m.meaning;
+      const td3=document.createElement('td');td3.className='term-status-impl';td3.textContent=String(m.validation_status||'formal_convention');
+      const td4=document.createElement('td');td4.className='term-meta';td4.textContent=m.note||'';
+      tr.append(td1,td2,td3,td4);
+      tb2.appendChild(tr);
+    }
+    tbl2.appendChild(tb2);
+    wrap2.appendChild(tbl2);
+    docsContentEl.appendChild(wrap2);
+    return;
+  }
+
   if(docsTab==='stdlib'){
     renderFilterButtons([
       ['all','All Stdlib ('+DOCS_DATA.stdlib_terms.length+')'],
@@ -2295,6 +2479,148 @@ app.get("/", (_req, res) => {
 
 app.get("/api/docs", (_req, res) => {
   res.status(200).json(loadDocsPayload());
+});
+
+app.post("/api/phase1/analyze", (req, res) => {
+  if (!req.body || typeof req.body.code !== "string") {
+    res.status(400).json({ error: "bad request" });
+    return;
+  }
+  res.status(200).json(analyzePhase1Source(req.body.code));
+});
+
+const abuyaLsp = new AbuyaLspServer(defaultTerminologyRegistry);
+
+function toJsonSafe(value: unknown): unknown {
+  return JSON.parse(JSON.stringify(value, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
+}
+
+app.get("/api/terminology", (_req, res) => {
+  res.status(200).json(defaultTerminologyRegistry.toJSON());
+});
+
+app.post("/api/terminology/status", (req, res) => {
+  const { surfaceOrId, status, note } = req.body ?? {};
+  const validStatuses = ["pending", "provisional", "verified", "rejected", "formal_convention"];
+  if (typeof surfaceOrId !== "string" || typeof status !== "string" || !validStatuses.includes(status)) {
+    res.status(400).json({ error: "invalid surfaceOrId or status" });
+    return;
+  }
+  const updated = defaultTerminologyRegistry.setValidationStatus(
+    surfaceOrId,
+    status as ValidationStatus,
+    typeof note === "string" ? note : undefined,
+  );
+  if (!updated) {
+    res.status(404).json({ error: "terminology construct not found" });
+    return;
+  }
+  res.status(200).json(defaultTerminologyRegistry.toJSON());
+});
+
+app.get("/api/abuya/spec", (_req, res) => {
+  res.status(200).json({
+    identity: ABUYA_LANGUAGE_IDENTITY,
+    precedence: PRATT_PRECEDENCE_TABLE,
+    ebnf: FORMAL_EBNF_GRAMMAR,
+  });
+});
+
+app.post("/api/abuya/run", (req, res) => {
+  if (!req.body || typeof req.body.code !== "string") {
+    res.status(400).json({ error: "bad request" });
+    return;
+  }
+  const target =
+    req.body.target === "wasm" || req.body.target === "llvm" || req.body.target === "all"
+      ? req.body.target
+      : "all";
+  const capabilities = Array.isArray(req.body.capabilities)
+    ? (req.body.capabilities as EffectKind[])
+    : (["pure", "mut", "io"] as EffectKind[]);
+  const result = compileAndRunAbuya(req.body.code, {
+    target,
+    capabilities,
+    optimize: req.body.optimize !== false,
+  });
+  res.status(200).json(
+    toJsonSafe({
+      ok: result.ok,
+      stageFailed: result.stageFailed,
+      lexErrors: result.lexErrors,
+      parseErrors: result.parseErrors,
+      semanticDiagnostics: result.semanticDiagnostics,
+      mirText: result.mirText,
+      optimizationStats: result.mir?.optimizationStats,
+      disassembly: result.disassembly,
+      abycBytesLength: result.abycBytes?.length ?? 0,
+      wasmWat: result.wasm?.wat,
+      wasmBytesBase64: result.wasm ? Buffer.from(result.wasm.bytes).toString("base64") : undefined,
+      llvmIr: result.llvm?.ir,
+      execution: result.execution,
+    }),
+  );
+});
+
+app.post("/api/abuya/format", (req, res) => {
+  if (!req.body || typeof req.body.code !== "string") {
+    res.status(400).json({ error: "bad request" });
+    return;
+  }
+  res.status(200).json({ formatted: formatAbuya(req.body.code) });
+});
+
+app.post("/api/abuya/lsp", (req, res) => {
+  if (!req.body || typeof req.body.code !== "string") {
+    res.status(400).json({ error: "bad request" });
+    return;
+  }
+  const uri = typeof req.body.uri === "string" ? req.body.uri : "file:///main.aby";
+  const diagnostics = abuyaLsp.didOpen(uri, req.body.code, 1);
+  const line = typeof req.body.line === "number" ? req.body.line : 1;
+  const col = typeof req.body.col === "number" ? req.body.col : 1;
+  res.status(200).json({
+    diagnostics,
+    symbols: abuyaLsp.getDocumentSymbols(uri),
+    hover: abuyaLsp.hover(uri, line, col),
+    completion: abuyaLsp.completion(uri, typeof req.body.prefix === "string" ? req.body.prefix : ""),
+  });
+});
+
+app.post("/api/abuya/debug", (req, res) => {
+  if (!req.body || typeof req.body.code !== "string") {
+    res.status(400).json({ error: "bad request" });
+    return;
+  }
+  const compiled = compileAndRunAbuya(req.body.code, { target: "vm" });
+  if (!compiled.ok || !compiled.bytecode) {
+    res.status(200).json(toJsonSafe(compiled));
+    return;
+  }
+  const profiler = new AbuyaDebuggerProfiler();
+  const traced = profiler.runWithTrace(compiled.bytecode);
+  res.status(200).json(toJsonSafe({ ok: traced.execution.ok, ...traced }));
+});
+
+app.post("/api/abuya/build", (req, res) => {
+  if (!req.body || typeof req.body.code !== "string") {
+    res.status(400).json({ error: "bad request" });
+    return;
+  }
+  const manifestToml =
+    typeof req.body.manifest === "string"
+      ? req.body.manifest
+      : serializeAbuyaToml(createDefaultManifest("abuya-playground"));
+  const artifact = buildAbuyaProject(manifestToml, req.body.code);
+  res.status(200).json(
+    toJsonSafe({
+      ok: artifact.ok,
+      manifest: artifact.manifest,
+      lockfile: artifact.lockfile,
+      sourceSha256: artifact.sourceSha256,
+      execution: artifact.pipeline.execution,
+    }),
+  );
 });
 
 app.post("/run", async (req, res) => {

@@ -6,4 +6,5 @@ edition = "2021"
 [dependencies]
 abuya-hir = { path = "../abuya-hir" }
 abuya-lexer = { path = "../abuya-lexer" }
+abuya-parser = { path = "../abuya-parser" }
 serde = { version = "1.0", features = ["derive"] }

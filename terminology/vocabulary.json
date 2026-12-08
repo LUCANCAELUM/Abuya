@@ -4150,5 +4150,106 @@
       "implementation_status": "implemented",
       "example": "nyis arch.capabilities()"
     }
-  ]
+  ],
+  "phase1_spec_registry": {
+    "spec_version": "0.1.0",
+    "phase": "PHASE 1",
+    "linguistic_policy": "The compiler distinguishes genuine Dholuo linguistic properties (ATR vowel harmony and lexical tone metadata) from formal computational conventions. Tone and ATR never alter mutability or identifier resolution; explicit ownership (^, &, &!) and effect (!{...}) markers govern static semantics.",
+    "constructs": [
+      {
+        "construct": "chwech",
+        "proposed_meaning": "Binding / declaration",
+        "category": "declaration",
+        "validation_status": "pending",
+        "linguistic_origin": "Dholuo lexical proposal (unverified for binding semantics)",
+        "example": "chwech ^x: I64 = 42;"
+      },
+      {
+        "construct": "nyiso",
+        "proposed_meaning": "Conditional / pattern selection",
+        "category": "conditional_match",
+        "validation_status": "pending",
+        "linguistic_origin": "Dholuo lexical proposal ('show/indicate')",
+        "example": "nyiso res { Yie(v) => v, Ketho(e) => 0 }"
+      },
+      {
+        "construct": "dwoko",
+        "proposed_meaning": "Return",
+        "category": "control",
+        "validation_status": "pending",
+        "linguistic_origin": "Dholuo lexical proposal ('return/send back')",
+        "example": "dwoko ^result;"
+      },
+      {
+        "construct": "miyo",
+        "proposed_meaning": "Coroutine / actor operation",
+        "category": "coroutine",
+        "validation_status": "pending",
+        "linguistic_origin": "Dholuo lexical proposal ('give/grant')",
+        "example": "miyo stream_ids() -> Stream<I64> !{pure} { yield 1; }"
+      },
+      {
+        "construct": "Yie",
+        "proposed_meaning": "Successful result constructor",
+        "category": "result_constructor",
+        "validation_status": "pending",
+        "linguistic_origin": "Dholuo lexical proposal ('agree/accept')",
+        "example": "Yie(42)"
+      },
+      {
+        "construct": "Ketho",
+        "proposed_meaning": "Error / failure result constructor",
+        "category": "result_constructor",
+        "validation_status": "pending",
+        "linguistic_origin": "Dholuo lexical proposal ('spoil/error')",
+        "example": "Ketho(\"invalid input\")"
+      },
+      {
+        "construct": "adiera",
+        "proposed_meaning": "Boolean true (provisional)",
+        "category": "boolean_literal",
+        "validation_status": "provisional",
+        "linguistic_origin": "Dholuo lexical proposal ('truth')",
+        "example": "adiera"
+      },
+      {
+        "construct": "ma adiera",
+        "proposed_meaning": "Boolean compound / truth assertion (provisional)",
+        "category": "boolean_literal",
+        "validation_status": "provisional",
+        "linguistic_origin": "Dholuo lexical proposal (pending boolean review)",
+        "example": "ma adiera"
+      }
+    ],
+    "morphological_markers": [
+      {
+        "marker": "^",
+        "meaning": "Owned value / ownership transfer",
+        "kind": "ownership",
+        "validation_status": "formal_convention",
+        "note": "Explicit compiler-level marker; not a claim about traditional Dholuo affixes."
+      },
+      {
+        "marker": "&",
+        "meaning": "Shared immutable borrow",
+        "kind": "ownership",
+        "validation_status": "formal_convention",
+        "note": "Explicit compiler-level marker; multiple shared borrows may coexist."
+      },
+      {
+        "marker": "&!",
+        "meaning": "Exclusive mutable borrow",
+        "kind": "ownership",
+        "validation_status": "formal_convention",
+        "note": "Explicit compiler-level marker; precludes concurrent & or &! borrows."
+      },
+      {
+        "marker": "!{pure|mut|io|net|sys|clock|unsafe}",
+        "meaning": "Explicit effect declaration",
+        "kind": "effect",
+        "validation_status": "formal_convention",
+        "note": "Explicit effect annotation checked against function body and call graph."
+      }
+    ]
+  }
 }

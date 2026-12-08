@@ -13,6 +13,10 @@ import { parse } from "./abuya/parser.js";
 import { Analyzer } from "./abuya/semantic.js";
 import { runTestSuite } from "./abuya/testing.js";
 import { compileToBytecode, disassemble, runBytecode } from "./abuya/vm.js";
+import { defaultTerminologyRegistry } from "./abuya/TerminologyRegistry.js";
+import { formatAbuya } from "./abuya/lang/formatter.js";
+import { compileAndRunAbuya } from "./abuya/lang/pkg.js";
+import { formatRuntimeValue } from "./abuya/lang/runtime.js";
 
 const VERSION = "0.2.0-dholuo";
 
@@ -117,6 +121,11 @@ async function main(): Promise<number> {
     return 0;
   }
 
+  if (cmd === "aby-terminology") {
+    process.stdout.write(defaultTerminologyRegistry.toMarkdownReport() + "\n");
+    return 0;
+  }
+
   const file = positional[1];
   if (!file) {
     process.stderr.write(`ketho: nying' FAYIL.abu orem ni tich '${cmd}'\n`);
@@ -133,6 +142,17 @@ async function main(): Promise<number> {
   }
 
   if (cmd === "rang" || cmd === "check") {
+    if (file.endsWith(".aby")) {
+      const res = compileAndRunAbuya(src, { target: "vm" });
+      if (!res.ok) {
+        for (const e of [...res.lexErrors, ...res.parseErrors, ...res.semanticDiagnostics]) {
+          process.stderr.write(`${file}:${e.span.line}:${e.span.col} [${e.code}] ${e.message}\n`);
+        }
+        return 1;
+      }
+      process.stdout.write(`${file}: Ber (0 errors, MIR functions: ${res.mir?.functions.length ?? 0})\n`);
+      return 0;
+    }
     try {
       const prog = parse(tokenize(src));
       const an = new Analyzer();
@@ -151,6 +171,16 @@ async function main(): Promise<number> {
   }
 
   if (cmd === "chan" || cmd === "fmt") {
+    if (file.endsWith(".aby")) {
+      const out = formatAbuya(src);
+      if (flags.has("--write") || flags.has("--ndiko")) {
+        fs.writeFileSync(file, out, "utf-8");
+        process.stdout.write(`${file}: formatted (.aby)\n`);
+      } else {
+        process.stdout.write(out);
+      }
+      return 0;
+    }
     try {
       const out = formatSource(src);
       if (flags.has("--check") || flags.has("--rang")) {
@@ -222,6 +252,27 @@ async function main(): Promise<number> {
   }
 
   if (cmd === "ger" || cmd === "build") {
+    if (file.endsWith(".aby")) {
+      const res = compileAndRunAbuya(src, { target: "all" });
+      if (!res.ok) {
+        for (const e of [...res.lexErrors, ...res.parseErrors, ...res.semanticDiagnostics]) {
+          process.stderr.write(`${file}:${e.span.line}:${e.span.col} [${e.code}] ${e.message}\n`);
+        }
+        return 1;
+      }
+      if (target === "wasm" && res.wasm) {
+        const dest = outFile ?? file.replace(/\.aby$/, "") + ".wasm";
+        fs.writeFileSync(dest, res.wasm.bytes);
+        process.stdout.write(`Built WASM: ${dest} (${res.wasm.bytes.length} bytes)\n`);
+      } else if (target === "llvm" && res.llvm) {
+        process.stdout.write(res.llvm.ir);
+      } else if (res.abycBytes) {
+        const dest = outFile ?? file.replace(/\.aby$/, "") + ".abyc";
+        fs.writeFileSync(dest, res.abycBytes);
+        process.stdout.write(`Built .abyc bytecode: ${dest} (${res.abycBytes.length} bytes)\n`);
+      }
+      return 0;
+    }
     try {
       const prog = parse(tokenize(src));
       const an = new Analyzer();
@@ -288,6 +339,21 @@ async function main(): Promise<number> {
   }
 
   if (cmd === "ring" || cmd === "run") {
+    if (file.endsWith(".aby")) {
+      const res = compileAndRunAbuya(src, { target: "vm" });
+      if (!res.ok) {
+        for (const e of [...res.lexErrors, ...res.parseErrors, ...res.semanticDiagnostics]) {
+          process.stderr.write(`${file}:${e.span.line}:${e.span.col} [${e.code}] ${e.message}\n`);
+        }
+        if (res.execution?.error) process.stderr.write(res.execution.error + "\n");
+        return 1;
+      }
+      for (const line of res.execution?.stdout ?? []) process.stdout.write(line + "\n");
+      if (res.execution && res.execution.returnValue.kind !== "Unit") {
+        process.stdout.write(`=> ${formatRuntimeValue(res.execution.returnValue)}\n`);
+      }
+      return 0;
+    }
     const permissions = collectPerms(flags);
     const res = flags.has("--vm")
       ? await runBytecode(src, {

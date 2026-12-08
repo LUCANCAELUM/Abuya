@@ -1,0 +1,308 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { TerminologyRegistry } from "../src/abuya/TerminologyRegistry.js";
+import { deserializeAbyc, disassembleBytecode } from "../src/abuya/lang/codegen.js";
+import { AbuyaDebuggerProfiler } from "../src/abuya/lang/debugger.js";
+import { formatAbuya } from "../src/abuya/lang/formatter.js";
+import { tokenizeAbuya } from "../src/abuya/lang/lexer.js";
+import { AbuyaLspServer } from "../src/abuya/lang/lsp.js";
+import { formatMirText } from "../src/abuya/lang/mir.js";
+import { AbuyaParser } from "../src/abuya/lang/parser.js";
+import {
+  buildAbuyaProject,
+  compileAndRunAbuya,
+  createDefaultManifest,
+  generateAbuyaLockfile,
+  parseAbuyaToml,
+  serializeAbuyaToml,
+  verifyAbuyaLockfile,
+} from "../src/abuya/lang/pkg.js";
+import { CapabilitySet, CapabilityViolationError, formatRuntimeValue, RegionMemoryManager } from "../src/abuya/lang/runtime.js";
+import { AbuyaSemanticAnalyzer } from "../src/abuya/lang/sema.js";
+import { ABUYA_LANGUAGE_IDENTITY, FORMAL_EBNF_GRAMMAR, PRATT_PRECEDENCE_TABLE } from "../src/abuya/lang/spec.js";
+import { FfiRegistry } from "../src/abuya/lang/stdlib_ffi.js";
+
+test("0. TerminologyRegistry tracks validation statuses, allomorphs, and updates", () => {
+  const reg = TerminologyRegistry.fromVocabularyFile();
+  const chwech = reg.lookupBySurface("chwech");
+  assert.ok(chwech);
+  assert.equal(chwech.validationStatus, "pending");
+  assert.equal(reg.lookupBySurface("chwɛch")?.id, "kw.chwech");
+  assert.equal(reg.lookupBySurface("^")?.validationStatus, "formal_convention");
+  assert.equal(reg.lookupBySurface("adiera")?.validationStatus, "provisional");
+
+  assert.equal(reg.setValidationStatus("kw.chwech", "verified", "Confirmed by speaker panel"), true);
+  assert.equal(reg.get("kw.chwech")?.validationStatus, "verified");
+  assert.ok(reg.summary().verifiedTerms.includes("chwech"));
+  assert.ok(reg.toMarkdownReport().includes("`chwech`"));
+});
+
+test("1. Language Specification defines identity, precedence table, and EBNF", () => {
+  assert.equal(ABUYA_LANGUAGE_IDENTITY.sourceExtension, ".aby");
+  assert.equal(ABUYA_LANGUAGE_IDENTITY.bytecodeExtension, ".abyc");
+  assert.equal(ABUYA_LANGUAGE_IDENTITY.manifestFile, "Abuya.toml");
+  assert.equal(PRATT_PRECEDENCE_TABLE.length, 10);
+  assert.ok(FORMAL_EBNF_GRAMMAR.includes("match_expression"));
+});
+
+test("2. Lexer handles UTF-8, NFC normalization, ATR allomorphs, multi-unit spans, and 'ma adiera'", () => {
+  const src = 'chwech ^x: String = "a\\u{1}" + "cafe\u0301"; nyiso x == ma adiera {}';
+  // Test NFD identifier normalized to NFC while string literal stays intact
+  const nfdIdentSrc = 'chwech cafe\u0301: String = "keep_e\u0301";\nnyiso ma adiera { dwoko 1; }';
+  const { tokens, errors } = tokenizeAbuya(nfdIdentSrc);
+  assert.equal(errors.length, 0);
+
+  const identTok = tokens.find((t) => t.kind === "IDENT");
+  assert.equal(identTok?.value, "café"); // NFC normalized
+
+  const strTok = tokens.find((t) => t.kind === "STR");
+  assert.equal(strTok?.value, "keep_e\u0301"); // string literal preserves NFD codepoints
+
+  const maAdieraTok = tokens.find((t) => t.kind === "BOOL" && t.value === "MaAdiera");
+  assert.ok(maAdieraTok);
+
+  // ATR allomorph equivalence
+  const atrLex = tokenizeAbuya("chwêch ^a: I64 = 1; chwɛch ^b: I64 = 2;");
+  const chwechs = atrLex.tokens.filter((t) => t.kind === "KW" && t.value === "Chwech");
+  assert.equal(chwechs.length, 2);
+  assert.equal(chwechs[0].morph.atrClass, "Positive");
+  assert.equal(chwechs[1].morph.atrClass, "Negative");
+});
+
+test("3. Pratt Parser builds ADTs, functions with effects, coroutines, pipelines, and nyiso matches", () => {
+  const src = `
+type Result<T, E> = Yie(T) | Ketho(E);
+
+function double(n: I64) -> I64 !{pure} {
+    dwoko n * 2;
+}
+
+function main() -> I64 !{io} {
+    chwech ^res: Result<I64, String> = Yie(21);
+    chwech v: I64 = nyiso res {
+        Yie(x) => x |> double(),
+        Ketho(e) => 0
+    };
+    print(v);
+    dwoko v;
+}
+`;
+  const { tokens, errors: lexErrors } = tokenizeAbuya(src);
+  assert.equal(lexErrors.length, 0);
+  const { program, errors: parseErrors } = new AbuyaParser(tokens).parseProgram();
+  assert.equal(parseErrors.length, 0);
+  assert.equal(program.items.length, 3);
+});
+
+test("4. Semantic Analyzer catches use-after-move, conflicting borrows, effect leaks, and non-exhaustive match", () => {
+  // Use-after-move on non-Copy String
+  const moveSrc = `
+function bad_move() -> Unit !{pure} {
+    chwech ^s: String = "hello";
+    chwech ^t: String = ^s;
+    chwech ^u: String = ^s;
+}
+`;
+  const r1 = compileAndRunAbuya(moveSrc);
+  assert.equal(r1.ok, false);
+  assert.equal(r1.stageFailed, "sema");
+  assert.ok(r1.semanticDiagnostics.some((d) => d.code === "E_DOUBLE_MOVE" || d.code === "E_USE_AFTER_MOVE"));
+
+  // Exclusive borrow while shared borrow active
+  const borrowSrc = `
+function bad_borrow() -> Unit !{pure} {
+    chwech ^s: String = "hello";
+    chwech r1 = &s;
+    chwech r2 = &!s;
+}
+`;
+  const r2 = compileAndRunAbuya(borrowSrc);
+  assert.equal(r2.ok, false);
+  assert.ok(r2.semanticDiagnostics.some((d) => d.code === "E_CONFLICT_BORROW"));
+
+  // Pure function calling !{io} print
+  const pureSrc = `
+function nope() -> Unit !{pure} {
+    print("illegal");
+}
+`;
+  const r3 = compileAndRunAbuya(pureSrc);
+  assert.equal(r3.ok, false);
+  assert.ok(r3.semanticDiagnostics.some((d) => d.code === "E_EFFECT_CALL"));
+
+  // Non-exhaustive nyiso on Result<T, E>
+  const matchSrc = `
+function partial(r: Result<I64, String>) -> I64 !{pure} {
+    dwoko nyiso r {
+        Yie(v) => v
+    };
+}
+`;
+  const r4 = compileAndRunAbuya(matchSrc);
+  assert.equal(r4.ok, false);
+  assert.ok(r4.semanticDiagnostics.some((d) => d.code === "E_NON_EXHAUSTIVE"));
+});
+
+test("5-6. MIR Optimizer, Register Bytecode (.abyc), WASM, LLVM IR, and Register VM execute single source of truth", () => {
+  const src = `
+function compute(x: I64) -> I64 !{pure} {
+    chwech a: I64 = 10 + 5 * 2;
+    dwoko a + x;
+}
+
+chwech ^res: Result<I64, String> = Yie(22);
+chwech out: I64 = nyiso res {
+    Yie(v) => v |> compute(),
+    Ketho(e) => 0
+};
+print(out);
+`;
+  const res = compileAndRunAbuya(src, { target: "all", capabilities: ["pure", "mut", "io"] });
+  assert.equal(res.ok, true);
+  assert.ok(res.mir);
+  assert.ok((res.mir?.optimizationStats.foldedConstants ?? 0) >= 2);
+  assert.ok(formatMirText(res.mir!).includes("ABUYA MIR"));
+
+  // .abyc binary round-trip
+  assert.ok(res.abycBytes);
+  const decoded = deserializeAbyc(res.abycBytes!);
+  assert.equal(decoded.magic, "ABYC");
+  assert.ok(disassembleBytecode(decoded).includes("compute"));
+
+  // WASM and LLVM IR emitted from the same MIR
+  assert.ok(res.wasm);
+  assert.deepEqual(Array.from(res.wasm!.bytes.slice(0, 4)), [0x00, 0x61, 0x73, 0x6d]);
+  assert.ok(res.wasm!.wat.includes("(func $compute"));
+  assert.ok(res.llvm?.ir.includes("define i64 @compute"));
+
+  // VM output
+  assert.deepEqual(res.execution?.stdout, ["42"]);
+  assert.equal(res.execution?.memory.liveHandles, 0);
+  assert.ok((res.execution?.memory.totalDropped ?? 0) >= 1);
+});
+
+test("7-8. Runtime Memory Manager, Capabilities, Coroutines, and Stdlib/FFI enforcement", () => {
+  const mem = new RegionMemoryManager();
+  mem.allocate("buf", { kind: "Str", value: "abuya" }, 1, 1);
+  assert.equal(mem.stats().liveHandles, 1);
+  mem.dropScope(1, 2);
+  assert.equal(mem.stats().liveHandles, 0);
+  assert.equal(mem.dropBinding("buf", 3), false);
+
+  const ffi = new FfiRegistry(true);
+  ffi.register({
+    name: "native_sum",
+    module: "ffi",
+    effects: ["pure"],
+    arity: 2,
+    description: "Add two I64 values",
+    impl: ([a, b]) => ({
+      kind: "Int",
+      value: (a.kind === "Int" ? a.value : 0n) + (b.kind === "Int" ? b.value : 0n),
+    }),
+  });
+
+  const caps = new CapabilitySet(["pure"]);
+  assert.throws(() => ffi.invoke("clock_ms", [], { capabilities: caps, stdout: [] }), CapabilityViolationError);
+
+  const coroSrc = `
+miyo ticks() -> Stream<I64> !{pure} {
+    yield 10;
+    yield 20;
+    yield 30;
+}
+chwech xs = ticks();
+print(len(xs), native_sum(4, 5));
+`;
+  const tokensRes = tokenizeAbuya(coroSrc);
+  const { program } = new AbuyaParser(tokensRes.tokens).parseProgram();
+  const sema = new AbuyaSemanticAnalyzer({
+    native_sum: {
+      params: [{ kind: "Prim", name: "I64" }, { kind: "Prim", name: "I64" }],
+      ret: { kind: "Prim", name: "I64" },
+      effects: ["pure"],
+    },
+  }).analyze(program);
+  assert.equal(sema.ok, true);
+
+  const run = compileAndRunAbuya(
+    `
+miyo ticks() -> Stream<I64> !{pure} {
+    yield 10;
+    yield 20;
+    yield 30;
+}
+chwech xs = ticks();
+print(len(xs));
+`,
+    { target: "vm", ffi },
+  );
+  assert.equal(run.ok, true);
+  assert.deepEqual(run.execution?.stdout, ["3"]);
+  assert.equal(run.execution?.coroutines[0]?.yielded.map(formatRuntimeValue).join(","), "10,20,30");
+});
+
+test("9. Package Manager generates and verifies Abuya.toml & Abuya.lock", () => {
+  const manifest = createDefaultManifest("dholuo-demo");
+  manifest.dependencies["core-math"] = { version: "0.1.0", source: "registry+abuya" };
+  const toml = serializeAbuyaToml(manifest);
+  const parsed = parseAbuyaToml(toml);
+  assert.equal(parsed.package.name, "dholuo-demo");
+  assert.equal(parsed.dependencies["core-math"].version, "0.1.0");
+
+  const lock = generateAbuyaLockfile(parsed);
+  assert.equal(verifyAbuyaLockfile(parsed, lock).valid, true);
+
+  const built = buildAbuyaProject(toml, 'chwech msg: String = "Ber"; print(msg);', lock);
+  assert.equal(built.ok, true);
+  assert.deepEqual(built.pipeline.execution?.stdout, ["Ber"]);
+});
+
+test("10. Formatter and Language Server (LSP) provide diagnostics, hover, symbols, and completion", () => {
+  const raw = 'function   demo(  & x : I64 )->I64  !{ pure }{\ndwoko x+1;\n}';
+  const formatted = formatAbuya(raw);
+  assert.ok(formatted.includes("&x: I64"));
+  assert.ok(formatted.includes("-> I64"));
+
+  const lsp = new AbuyaLspServer();
+  const code = `chwech ^n: I64 = 7;\nfunction id(x: I64) -> I64 !{pure} { dwoko x; }`;
+  const diags = lsp.didOpen("file:///main.aby", code, 1);
+  assert.equal(diags.length, 0);
+
+  const hover = lsp.hover("file:///main.aby", 1, 1);
+  assert.ok(hover?.contents.includes("Chwech"));
+  assert.equal(hover?.validationStatus, "pending");
+
+  const syms = lsp.getDocumentSymbols("file:///main.aby");
+  assert.ok(syms.some((s) => s.name === "id" && s.kind === "function"));
+
+  const completions = lsp.completion("file:///main.aby", "chw");
+  assert.ok(completions.some((c) => c.label === "chwech"));
+});
+
+test("11. Debugger & Profiler capture snapshots, breakpoints, opcode counts, and drop telemetry", () => {
+  const res = compileAndRunAbuya(
+    `
+function add(a: I64, b: I64) -> I64 !{pure} {
+    dwoko a + b;
+}
+chwech ^x: I64 = add(3, 4);
+print(x);
+`,
+    { target: "vm" },
+  );
+  assert.ok(res.bytecode);
+
+  const profiler = new AbuyaDebuggerProfiler();
+  const traced = profiler.runWithTrace(res.bytecode!);
+  assert.equal(traced.execution.ok, true);
+  assert.ok(traced.profile.totalSteps > 0);
+  assert.ok(traced.profile.callCounts["add"] === 1);
+  assert.ok(traced.profile.dropCount >= 1);
+  assert.ok(profiler.getSnapshotAt(1));
+
+  // Breakpoint pause test
+  profiler.addBreakpoint("add", 0);
+  const paused = profiler.runWithTrace(res.bytecode!);
+  assert.equal(paused.execution.pausedAtBreakpoint, true);
+});
