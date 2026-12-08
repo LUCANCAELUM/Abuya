@@ -1,6 +1,6 @@
 {
   "version": "0.2.0-dholuo",
-  "timestamp": "2026-12-08T13:39:15.025Z",
+  "timestamp": "2026-12-08T13:56:48.639Z",
   "status": "BOOTSTRAPPED_VERIFIED",
   "sourceRoot": "/app/applet/bootstrap",
   "files": [
@@ -46,7 +46,7 @@
       "sha256": "f9353c9965827be3778f49ba37c2d2e12e42531018260ea53da994dfb4cab7cd",
       "instructionsCount": 324,
       "functionsCount": 8,
-      "durationMs": 65,
+      "durationMs": 56,
       "stdout": [
         "=================================================",
         "  ABUYA BOOTSTRAP COMPILER - STAGE 1 (PURE DHOLUO)",
@@ -69,7 +69,7 @@
       "sha256": "f9353c9965827be3778f49ba37c2d2e12e42531018260ea53da994dfb4cab7cd",
       "instructionsCount": 324,
       "functionsCount": 8,
-      "durationMs": 31,
+      "durationMs": 21,
       "stdout": [
         "=================================================",
         "  ABUYA BOOTSTRAP COMPILER - STAGE 1 (PURE DHOLUO)",
