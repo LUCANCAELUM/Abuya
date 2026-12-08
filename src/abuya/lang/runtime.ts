@@ -8,6 +8,7 @@ export type RuntimeValue =
   | { kind: "Str"; value: string }
   | { kind: "Unit" }
   | { kind: "Array"; items: RuntimeValue[] }
+  | { kind: "Map"; entries: Map<string, RuntimeValue> }
   | { kind: "Adt"; tag: string; fields: RuntimeValue[] }
   | { kind: "Borrow"; targetName: string; mode: OwnershipMarker; value: RuntimeValue }
   | { kind: "Coroutine"; id: number };
@@ -26,6 +27,8 @@ export function formatRuntimeValue(v: RuntimeValue): string {
       return "()";
     case "Array":
       return `[${v.items.map(formatRuntimeValue).join(", ")}]`;
+    case "Map":
+      return `<KarLoko#${v.entries.size}>`;
     case "Adt":
       return v.fields.length > 0
         ? `${v.tag}(${v.fields.map(formatRuntimeValue).join(", ")})`
@@ -81,6 +84,8 @@ export function isTruthy(v: RuntimeValue): boolean {
       return false;
     case "Array":
       return v.items.length > 0;
+    case "Map":
+      return v.entries.size > 0;
     case "Adt":
       return v.tag === "Yie" || v.tag === "Nitie";
     case "Borrow":
@@ -163,13 +168,22 @@ function estimateValueBytes(v: RuntimeValue): number {
     case "Coroutine":
       return 8;
     case "Str":
-      return 16 + Buffer.byteLength(v.value, "utf8");
+      return 16 + v.value.length;
     case "Borrow":
       return 8;
-    case "Array":
-      return 24 + v.items.reduce((acc, it) => acc + estimateValueBytes(it), 0);
+    case "Array": {
+      const len = v.items.length;
+      if (len <= 16) {
+        let sum = 24;
+        for (let i = 0; i < len; i++) sum += estimateValueBytes(v.items[i]);
+        return sum;
+      }
+      return 24 + len * 16;
+    }
+    case "Map":
+      return 48 + v.entries.size * 32;
     case "Adt":
-      return 16 + v.fields.reduce((acc, it) => acc + estimateValueBytes(it), 0);
+      return 16 + v.fields.length * 16;
   }
 }
 
@@ -179,6 +193,7 @@ export class RegionMemoryManager {
   private bindingToHandle = new Map<string, number>();
   private totalAllocated = 0;
   private totalDropped = 0;
+  private liveHandlesCount = 0;
   private liveBytes = 0;
   private peakBytes = 0;
   private doubleDropsPrevented = 0;
@@ -201,6 +216,7 @@ export class RegionMemoryManager {
     });
     this.bindingToHandle.set(bindingName, handleId);
     this.totalAllocated += 1;
+    this.liveHandlesCount += 1;
     this.liveBytes += sizeBytes;
     if (this.liveBytes > this.peakBytes) {
       this.peakBytes = this.liveBytes;
@@ -220,8 +236,13 @@ export class RegionMemoryManager {
     rec.dropped = true;
     rec.droppedAtStep = step;
     this.totalDropped += 1;
+    this.liveHandlesCount = Math.max(0, this.liveHandlesCount - 1);
     this.liveBytes = Math.max(0, this.liveBytes - rec.sizeBytes);
     this.bindingToHandle.delete(bindingName);
+    this.records.delete(handleId);
+    if (this.dropEvents.length >= 2048) {
+      this.dropEvents.shift();
+    }
     this.dropEvents.push({ bindingName, handleId, step });
     return true;
   }
@@ -242,14 +263,10 @@ export class RegionMemoryManager {
   }
 
   stats(): MemoryStats {
-    let liveHandles = 0;
-    for (const rec of this.records.values()) {
-      if (!rec.dropped) liveHandles += 1;
-    }
     return {
       totalAllocated: this.totalAllocated,
       totalDropped: this.totalDropped,
-      liveHandles,
+      liveHandles: this.liveHandlesCount,
       liveBytes: this.liveBytes,
       peakBytes: this.peakBytes,
       doubleDropsPrevented: this.doubleDropsPrevented,

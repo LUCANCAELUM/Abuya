@@ -441,6 +441,9 @@ export class AbuyaSemanticAnalyzer {
       case "Yield":
         this.checkExpr(stmt.value);
         break;
+      case "Break":
+      case "Continue":
+        break;
       case "ExprStmt":
         this.checkExpr(stmt.expr);
         break;

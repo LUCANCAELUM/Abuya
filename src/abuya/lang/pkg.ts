@@ -51,6 +51,7 @@ export interface AbuyaCompileRunOptions {
   capabilities?: EffectKind[];
   optimize?: boolean;
   maxSteps?: number;
+  args?: string[];
   ffi?: FfiRegistry;
   traceHook?: VmTraceHook;
 }
@@ -149,6 +150,7 @@ export function compileAndRunAbuya(source: string, opts: AbuyaCompileRunOptions 
     execution = vm.run({
       capabilities: opts.capabilities,
       maxSteps: opts.maxSteps,
+      args: opts.args,
       traceHook: opts.traceHook,
     });
     if (!execution.ok) {

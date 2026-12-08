@@ -480,6 +480,7 @@ export function tokenizeAbuya(
           if (esc === "n") val += "\n";
           else if (esc === "t") val += "\t";
           else if (esc === "r") val += "\r";
+          else if (esc === "0") val += "\0";
           else val += esc;
           i += 2;
           col += 2;

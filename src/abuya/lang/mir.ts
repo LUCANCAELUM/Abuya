@@ -56,6 +56,7 @@ class MirBuilder {
   private blocks: MirBasicBlock[] = [];
   private current: MirBasicBlock;
   private scopeBindings: string[][] = [[]];
+  private loopStack: Array<{ breakBb: string; continueBb: string; scopeDepth: number }> = [];
   private currentLine = 1;
 
   constructor(label = "entry") {
@@ -97,6 +98,15 @@ class MirBuilder {
     const names = this.scopeBindings.pop() ?? [];
     for (let i = names.length - 1; i >= 0; i--) {
       this.emit({ op: "Drop", target: names[i] });
+    }
+  }
+
+  private emitDropsDownTo(targetDepth: number): void {
+    for (let d = this.scopeBindings.length - 1; d >= targetDepth; d--) {
+      const names = this.scopeBindings[d] ?? [];
+      for (let i = names.length - 1; i >= 0; i--) {
+        this.emit({ op: "Drop", target: names[i] });
+      }
     }
   }
 
@@ -184,7 +194,9 @@ class MirBuilder {
 
         this.switchTo(bodyBb);
         this.pushScope();
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: hdrBb.label, scopeDepth: this.scopeBindings.length - 1 });
         for (const s of stmt.body) this.lowerStmt(s);
+        this.loopStack.pop();
         if (!this.hasTerminator()) {
           this.popScopeAndDrop();
           this.emit({ op: "Jump", targetBb: hdrBb.label });
@@ -206,6 +218,7 @@ class MirBuilder {
 
         const hdrBb = this.newBlock("rep_hdr");
         const bodyBb = this.newBlock("rep_body");
+        const stepBb = this.newBlock("rep_step");
         const exitBb = this.newBlock("rep_exit");
         this.emit({ op: "Jump", targetBb: hdrBb.label });
 
@@ -216,16 +229,21 @@ class MirBuilder {
 
         this.switchTo(bodyBb);
         this.pushScope();
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: stepBb.label, scopeDepth: this.scopeBindings.length - 1 });
         for (const s of stmt.body) this.lowerStmt(s);
+        this.loopStack.pop();
         if (!this.hasTerminator()) {
           this.popScopeAndDrop();
-          const nextIdx = this.newTemp();
-          this.emit({ op: "BinOp", dest: nextIdx, binOp: "+", left: idxVar, right: one });
-          this.emit({ op: "Copy", dest: idxVar, src: nextIdx });
-          this.emit({ op: "Jump", targetBb: hdrBb.label });
+          this.emit({ op: "Jump", targetBb: stepBb.label });
         } else {
           this.scopeBindings.pop();
         }
+
+        this.switchTo(stepBb);
+        const nextIdx = this.newTemp();
+        this.emit({ op: "BinOp", dest: nextIdx, binOp: "+", left: idxVar, right: one });
+        this.emit({ op: "Copy", dest: idxVar, src: nextIdx });
+        this.emit({ op: "Jump", targetBb: hdrBb.label });
 
         this.switchTo(exitBb);
         break;
@@ -243,6 +261,7 @@ class MirBuilder {
 
         const hdrBb = this.newBlock("for_hdr");
         const bodyBb = this.newBlock("for_body");
+        const stepBb = this.newBlock("for_step");
         const exitBb = this.newBlock("for_exit");
         this.emit({ op: "Jump", targetBb: hdrBb.label });
 
@@ -255,16 +274,21 @@ class MirBuilder {
         this.pushScope();
         this.emit({ op: "Call", dest: stmt.variable, callee: "__index", args: [iter, idxVar] });
         this.trackBinding(stmt.variable);
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: stepBb.label, scopeDepth: this.scopeBindings.length - 1 });
         for (const s of stmt.body) this.lowerStmt(s);
+        this.loopStack.pop();
         if (!this.hasTerminator()) {
           this.popScopeAndDrop();
-          const nextIdx = this.newTemp();
-          this.emit({ op: "BinOp", dest: nextIdx, binOp: "+", left: idxVar, right: one });
-          this.emit({ op: "Copy", dest: idxVar, src: nextIdx });
-          this.emit({ op: "Jump", targetBb: hdrBb.label });
+          this.emit({ op: "Jump", targetBb: stepBb.label });
         } else {
           this.scopeBindings.pop();
         }
+
+        this.switchTo(stepBb);
+        const nextIdx = this.newTemp();
+        this.emit({ op: "BinOp", dest: nextIdx, binOp: "+", left: idxVar, right: one });
+        this.emit({ op: "Copy", dest: idxVar, src: nextIdx });
+        this.emit({ op: "Jump", targetBb: hdrBb.label });
 
         this.switchTo(exitBb);
         break;
@@ -277,6 +301,22 @@ class MirBuilder {
       case "Yield": {
         const val = this.lowerExpr(stmt.value);
         this.emit({ op: "Yield", src: val });
+        break;
+      }
+      case "Break": {
+        const top = this.loopStack[this.loopStack.length - 1];
+        if (top) {
+          this.emitDropsDownTo(top.scopeDepth);
+          this.emit({ op: "Jump", targetBb: top.breakBb });
+        }
+        break;
+      }
+      case "Continue": {
+        const top = this.loopStack[this.loopStack.length - 1];
+        if (top) {
+          this.emitDropsDownTo(top.scopeDepth);
+          this.emit({ op: "Jump", targetBb: top.continueBb });
+        }
         break;
       }
       case "ExprStmt":

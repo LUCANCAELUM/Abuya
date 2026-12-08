@@ -21,7 +21,8 @@ typedef enum {
     ABY_BOOL = 3,
     ABY_STR = 4,
     ABY_ARRAY = 5,
-    ABY_ADT = 6
+    ABY_ADT = 6,
+    ABY_MAP = 7
 } AbyKind;
 
 typedef struct AbyVal AbyVal;
@@ -38,6 +39,18 @@ typedef struct {
     AbyVal *fields;
 } AbyAdt;
 
+typedef struct {
+    char *key;
+    AbyVal *val;
+    int used;
+} AbyMapSlot;
+
+typedef struct {
+    size_t len;
+    size_t cap;
+    AbyMapSlot *slots;
+} AbyMap;
+
 struct AbyVal {
     AbyKind kind;
     union {
@@ -47,6 +60,7 @@ struct AbyVal {
         char *s;
         AbyArray *arr;
         AbyAdt *adt;
+        AbyMap *map;
     } as;
 };
 
@@ -68,9 +82,11 @@ AbyVal aby_int(int64_t v);
 AbyVal aby_float(double v);
 AbyVal aby_bool(int v);
 AbyVal aby_str(const char *s);
+AbyVal aby_str_n(const char *s, size_t len);
 AbyVal aby_borrow(AbyVal v);
 AbyVal aby_make_array(size_t count, const AbyVal *items);
 AbyVal aby_make_adt(const char *tag, AbyVal payload);
+AbyVal aby_make_map(void);
 
 /* Ownership / drop & inspection */
 void aby_drop(AbyVal *slot, const char *name);

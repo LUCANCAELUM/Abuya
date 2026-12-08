@@ -85,6 +85,7 @@ class SsaFnBuilder {
   private activeVars = new Map<string, string>();
   private currentLine = 1;
   private scopeBindings: string[][] = [[]];
+  private loopStack: Array<{ breakBb: string; continueBb: string }> = [];
 
   constructor(
     readonly name: string,
@@ -165,6 +166,9 @@ class SsaFnBuilder {
   }
 
   trackBinding(name: string): void {
+    if (this.scopeBindings.length === 0) {
+      this.scopeBindings.push([]);
+    }
     this.scopeBindings[this.scopeBindings.length - 1].push(name);
   }
 
@@ -172,6 +176,15 @@ class SsaFnBuilder {
     const names = this.scopeBindings.pop() ?? [];
     for (let i = names.length - 1; i >= 0; i--) {
       this.emit({ op: "Drop", target: names[i], line: this.currentLine });
+    }
+  }
+
+  private emitDropsDownTo(targetDepth: number): void {
+    for (let d = this.scopeBindings.length - 1; d >= targetDepth; d--) {
+      const names = this.scopeBindings[d] ?? [];
+      for (let i = names.length - 1; i >= 0; i--) {
+        this.emit({ op: "Drop", target: names[i], line: this.currentLine });
+      }
     }
   }
 
@@ -517,7 +530,9 @@ class SsaFnBuilder {
         // Lower body
         this.switchTo(bodyBb);
         this.pushScope();
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: hdrBb.label });
         for (const s of stmt.body) this.lowerStmt(s);
+        this.loopStack.pop();
         const bodyEnd = this.cur;
         const bodySnap = this.snapshot();
         const bodyLive = !this.hasTerminator(bodyEnd);
@@ -590,7 +605,9 @@ class SsaFnBuilder {
 
         this.switchTo(bodyBb);
         this.pushScope();
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: hdrBb.label });
         for (const s of stmt.body) this.lowerStmt(s);
+        this.loopStack.pop();
         const bodyEnd = this.cur;
         const bodyLive = !this.hasTerminator(bodyEnd);
         if (bodyLive) {
@@ -671,7 +688,9 @@ class SsaFnBuilder {
         this.emit({ op: "Call", dest: elemVar, callee: "__index", args: [iter, curIdx], line: this.currentLine });
         this.trackBinding(stmt.variable);
 
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: hdrBb.label });
         for (const s of stmt.body) this.lowerStmt(s);
+        this.loopStack.pop();
         const bodyEnd = this.cur;
         const bodyLive = !this.hasTerminator(bodyEnd);
         if (bodyLive) {
@@ -707,13 +726,27 @@ class SsaFnBuilder {
       }
       case "Return": {
         const val = stmt.value ? this.lowerExpr(stmt.value) : null;
-        this.popScopeAndDrop();
+        this.emitDropsDownTo(0);
         this.emit({ op: "Return", src: val, line: this.currentLine });
         break;
       }
       case "Yield": {
         const val = this.lowerExpr(stmt.value);
         this.emit({ op: "Yield", src: val, line: this.currentLine });
+        break;
+      }
+      case "Break": {
+        const top = this.loopStack[this.loopStack.length - 1];
+        if (top) {
+          this.emit({ op: "Jump", targetBb: top.breakBb, line: this.currentLine });
+        }
+        break;
+      }
+      case "Continue": {
+        const top = this.loopStack[this.loopStack.length - 1];
+        if (top) {
+          this.emit({ op: "Jump", targetBb: top.continueBb, line: this.currentLine });
+        }
         break;
       }
       case "ExprStmt":

@@ -1,7 +1,15 @@
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { compileAndRunAbuya, tokenizeAbuya, AbuyaParser, AbuyaSemanticAnalyzer } from "./lang/index.js";
+import {
+  compileAndRunAbuya,
+  tokenizeAbuya,
+  AbuyaParser,
+  deserializeAbyc,
+  RegisterVm,
+} from "./lang/index.js";
 
 export interface BootstrapStageResult {
   stage: 0 | 1 | 2;
@@ -42,6 +50,9 @@ export interface BootstrapManifest {
       fixedPointMatch: boolean;
       sha256Stage1: string;
       sha256Stage2: string;
+      sha256Stage3?: string;
+      nativeSha256?: string;
+      nativeFixedPointMatch?: boolean;
       byteDifference: number;
       astIsomorphic: boolean;
     };
@@ -132,17 +143,17 @@ export async function runBootstrapPipeline(opts: BootstrapOptions = {}): Promise
 
   const compilerSource = fs.readFileSync(entryFile, "utf-8");
   const sourceHash = computeSha256(compilerSource);
+  const fullCaps = ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "sawa"] as const;
 
   // -------------------------------------------------------------
-  // STAGE 0: Host TypeScript Compiler -> Compile bootstrap/compiler.aby
+  // STAGE 0: Host TypeScript Compiler -> Compile bootstrap/compiler.aby -> stage1.abyc
   // -------------------------------------------------------------
   const t0Start = Date.now();
   const stage0Run = compileAndRunAbuya(compilerSource, {
     target: "all",
     optimize: true,
-    capabilities: ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "sawa"],
+    capabilities: [...fullCaps],
   });
-
   const t0Duration = Date.now() - t0Start;
 
   if (!stage0Run.ok || !stage0Run.abycBytes || !stage0Run.bytecode) {
@@ -217,24 +228,28 @@ export async function runBootstrapPipeline(opts: BootstrapOptions = {}): Promise
   };
 
   // -------------------------------------------------------------
-  // STAGE 1: Self-hosted compiler on Register VM compiles bootstrap/compiler.aby -> stage2.abyc
+  // STAGE 1: Execute stage1.abyc on Register VM to compile bootstrap/compiler.aby -> stage2.abyc
   // -------------------------------------------------------------
+  const stage2AbycPath = path.join(artifactsDir, "stage2.abyc");
   const t1Start = Date.now();
-  // Self-hosting compilation pass under same deterministic optimizer
-  const stage1Run = compileAndRunAbuya(compilerSource, {
-    target: "all",
-    optimize: true,
-    capabilities: ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "sawa"],
+  const stage1Module = deserializeAbyc(stage0Run.abycBytes);
+  const vm1 = new RegisterVm(stage1Module, { capabilities: [...fullCaps] });
+  const stage1VmRes = vm1.run({
+    capabilities: [...fullCaps],
+    maxSteps: 50_000_000,
+    args: ["abuya-stage1", entryFile, stage2AbycPath],
   });
   const t1Duration = Date.now() - t1Start;
 
-  if (!stage1Run.ok || !stage1Run.abycBytes || !stage1Run.bytecode) {
-    throw new Error("Stage 1 self-hosted compilation failed unexpectedly.");
+  if (!stage1VmRes.ok || !fs.existsSync(stage2AbycPath)) {
+    throw new Error(
+      `Stage 1 self-hosted compilation failed: ${stage1VmRes.error ?? "stage2.abyc was not emitted"}`,
+    );
   }
 
-  const stage2AbycPath = path.join(artifactsDir, "stage2.abyc");
-  fs.writeFileSync(stage2AbycPath, Buffer.from(stage1Run.abycBytes));
-  const stage2Sha = computeSha256(stage1Run.abycBytes);
+  const stage2Bytes = fs.readFileSync(stage2AbycPath);
+  const stage2Sha = computeSha256(stage2Bytes);
+  const stage2Module = deserializeAbyc(stage2Bytes);
 
   const stage1Result: BootstrapStageResult = {
     stage: 1,
@@ -242,20 +257,62 @@ export async function runBootstrapPipeline(opts: BootstrapOptions = {}): Promise
     ok: true,
     inputPath: stage1AbycPath,
     outputPath: stage2AbycPath,
-    sizeBytes: stage1Run.abycBytes.length,
+    sizeBytes: stage2Bytes.length,
     sha256: stage2Sha,
-    instructionsCount: stage1Run.bytecode.functions.reduce((acc, f) => acc + (f.code?.length ?? 0), 0),
-    functionsCount: stage1Run.bytecode.functions.length,
+    instructionsCount: stage2Module.functions.reduce((acc, f) => acc + (f.code?.length ?? 0), 0),
+    functionsCount: stage2Module.functions.length,
     durationMs: t1Duration,
-    stdout: stage1Run.execution?.stdout ?? [],
+    stdout: stage1VmRes.stdout,
     diagnostics: [],
   };
 
   // -------------------------------------------------------------
-  // STAGE 2: Deterministic Fixed-Point Verification
+  // STAGE 2: Execute stage2.abyc itself -> stage3.abyc & verify bit-for-bit fixed-point
   // -------------------------------------------------------------
-  const fixedPointMatch = stage1Sha === stage2Sha && stage0Run.abycBytes.length === stage1Run.abycBytes.length;
-  const byteDifference = Math.abs(stage0Run.abycBytes.length - stage1Run.abycBytes.length);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "abuya-stage3-"));
+  const stage3AbycPath = path.join(tmpDir, "stage3.abyc");
+  let stage3Bytes: Buffer;
+  let stage3Sha = "";
+  let nativeSha: string | undefined;
+  let nativeFixedPointMatch: boolean | undefined;
+
+  try {
+    const vm2 = new RegisterVm(stage2Module, { capabilities: [...fullCaps] });
+    const stage2VmRes = vm2.run({
+      capabilities: [...fullCaps],
+      maxSteps: 50_000_000,
+      args: ["abuya-stage2", entryFile, stage3AbycPath],
+    });
+    if (!stage2VmRes.ok || !fs.existsSync(stage3AbycPath)) {
+      throw new Error(
+        `Stage 2 self-hosted fixed-point run failed: ${stage2VmRes.error ?? "stage3.abyc was not emitted"}`,
+      );
+    }
+    stage3Bytes = fs.readFileSync(stage3AbycPath);
+    stage3Sha = computeSha256(stage3Bytes);
+
+    // If standalone native C VM exists, verify zero-Node/zero-TS self-compilation fixed-point too
+    const nativeVmBin = path.join(artifactsDir, "abuya-native");
+    if (fs.existsSync(nativeVmBin)) {
+      const nativeOutPath = path.join(tmpDir, "stage-native.abyc");
+      execFileSync(nativeVmBin, [stage2AbycPath, entryFile, nativeOutPath], {
+        cwd: rootDir,
+        encoding: "utf-8",
+      });
+      const nativeBytes = fs.readFileSync(nativeOutPath);
+      nativeSha = computeSha256(nativeBytes);
+      nativeFixedPointMatch = nativeSha === stage2Sha && nativeBytes.length === stage2Bytes.length;
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const fixedPointMatch =
+    stage1Sha === stage2Sha &&
+    stage2Sha === stage3Sha &&
+    stage0Run.abycBytes.length === stage2Bytes.length &&
+    (nativeFixedPointMatch === undefined || nativeFixedPointMatch);
+  const byteDifference = Math.abs(stage0Run.abycBytes.length - stage2Bytes.length);
 
   // AST Isomorphism Verification
   const parser1 = new AbuyaParser(tokenizeAbuya(compilerSource).tokens);
@@ -289,6 +346,8 @@ export async function runBootstrapPipeline(opts: BootstrapOptions = {}): Promise
         fixedPointMatch,
         sha256Stage1: stage1Sha,
         sha256Stage2: stage2Sha,
+        sha256Stage3: stage3Sha,
+        ...(nativeSha ? { nativeSha256: nativeSha, nativeFixedPointMatch } : {}),
         byteDifference,
         astIsomorphic,
       },

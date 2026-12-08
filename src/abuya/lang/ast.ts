@@ -105,6 +105,8 @@ export type StmtNode =
   | { kind: "Repeat"; count: ExprNode; body: StmtNode[]; span: SourceSpan }
   | { kind: "Return"; value: ExprNode | null; span: SourceSpan }
   | { kind: "Yield"; value: ExprNode; span: SourceSpan }
+  | { kind: "Break"; span: SourceSpan }
+  | { kind: "Continue"; span: SourceSpan }
   | { kind: "ExprStmt"; expr: ExprNode; span: SourceSpan }
   | BlockNode;
 

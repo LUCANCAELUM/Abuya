@@ -354,6 +354,16 @@ export class AbuyaParser {
       this.expectVal(";", "expected ';' after 'chiw_achiel'");
       return { kind: "Yield", value, span };
     }
+    if (this.checkKw("Break")) {
+      const span = this.advance().morph.sourceSpan;
+      this.expectVal(";", "expected ';' after 'wuok'");
+      return { kind: "Break", span };
+    }
+    if (this.checkKw("Continue")) {
+      const span = this.advance().morph.sourceSpan;
+      this.expectVal(";", "expected ';' after 'dhi_nyime'");
+      return { kind: "Continue", span };
+    }
     const expr = this.parseExpr();
     this.expectVal(";", "expected ';' after statement");
     if (expr.kind === "Assign") {

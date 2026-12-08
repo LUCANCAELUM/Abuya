@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
 // src/cli.ts
-import fs10 from "node:fs";
-import path9 from "node:path";
+import fs11 from "node:fs";
+import path10 from "node:path";
 
 // src/abuya/compiler.ts
 import { execFileSync } from "node:child_process";
@@ -3209,6 +3209,8 @@ function tokenizeAbuya(input, registry = defaultTerminologyRegistry) {
             val += "\t";
           else if (esc === "r")
             val += "\r";
+          else if (esc === "0")
+            val += "\x00";
           else
             val += esc;
           i += 2;
@@ -13187,6 +13189,15 @@ function serializeAbyc(mod) {
   header.writeUInt32BE(payload.length, 8);
   return new Uint8Array(Buffer.concat([header, payload]));
 }
+function deserializeAbyc(bytes) {
+  const buf = Buffer.from(bytes);
+  if (buf.length < 12 || buf.toString("ascii", 0, 4) !== "ABYC") {
+    throw new Error("Invalid .abyc bytecode header (expected magic 'ABYC')");
+  }
+  const len = buf.readUInt32BE(8);
+  const payload = buf.subarray(12, 12 + len).toString("utf8");
+  return JSON.parse(payload);
+}
 function disassembleBytecode(mod) {
   const lines = [
     `; ABUYA Bytecode (.abyc) v${mod.specVersion} — constants=${mod.constants.length}`
@@ -13362,6 +13373,7 @@ class MirBuilder {
   blocks = [];
   current;
   scopeBindings = [[]];
+  loopStack = [];
   currentLine = 1;
   constructor(label = "entry") {
     this.current = { label, instructions: [], lines: [] };
@@ -13396,6 +13408,14 @@ class MirBuilder {
     const names = this.scopeBindings.pop() ?? [];
     for (let i = names.length - 1;i >= 0; i--) {
       this.emit({ op: "Drop", target: names[i] });
+    }
+  }
+  emitDropsDownTo(targetDepth) {
+    for (let d = this.scopeBindings.length - 1;d >= targetDepth; d--) {
+      const names = this.scopeBindings[d] ?? [];
+      for (let i = names.length - 1;i >= 0; i--) {
+        this.emit({ op: "Drop", target: names[i] });
+      }
     }
   }
   hasTerminator() {
@@ -13478,8 +13498,10 @@ class MirBuilder {
         this.emit({ op: "Branch", cond, thenBb: bodyBb.label, elseBb: exitBb.label });
         this.switchTo(bodyBb);
         this.pushScope();
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: hdrBb.label, scopeDepth: this.scopeBindings.length - 1 });
         for (const s of stmt.body)
           this.lowerStmt(s);
+        this.loopStack.pop();
         if (!this.hasTerminator()) {
           this.popScopeAndDrop();
           this.emit({ op: "Jump", targetBb: hdrBb.label });
@@ -13499,6 +13521,7 @@ class MirBuilder {
         this.emit({ op: "Copy", dest: idxVar, src: zero });
         const hdrBb = this.newBlock("rep_hdr");
         const bodyBb = this.newBlock("rep_body");
+        const stepBb = this.newBlock("rep_step");
         const exitBb = this.newBlock("rep_exit");
         this.emit({ op: "Jump", targetBb: hdrBb.label });
         this.switchTo(hdrBb);
@@ -13507,17 +13530,21 @@ class MirBuilder {
         this.emit({ op: "Branch", cond, thenBb: bodyBb.label, elseBb: exitBb.label });
         this.switchTo(bodyBb);
         this.pushScope();
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: stepBb.label, scopeDepth: this.scopeBindings.length - 1 });
         for (const s of stmt.body)
           this.lowerStmt(s);
+        this.loopStack.pop();
         if (!this.hasTerminator()) {
           this.popScopeAndDrop();
-          const nextIdx = this.newTemp();
-          this.emit({ op: "BinOp", dest: nextIdx, binOp: "+", left: idxVar, right: one });
-          this.emit({ op: "Copy", dest: idxVar, src: nextIdx });
-          this.emit({ op: "Jump", targetBb: hdrBb.label });
+          this.emit({ op: "Jump", targetBb: stepBb.label });
         } else {
           this.scopeBindings.pop();
         }
+        this.switchTo(stepBb);
+        const nextIdx = this.newTemp();
+        this.emit({ op: "BinOp", dest: nextIdx, binOp: "+", left: idxVar, right: one });
+        this.emit({ op: "Copy", dest: idxVar, src: nextIdx });
+        this.emit({ op: "Jump", targetBb: hdrBb.label });
         this.switchTo(exitBb);
         break;
       }
@@ -13533,6 +13560,7 @@ class MirBuilder {
         this.emit({ op: "Call", dest: lenTemp, callee: "kwan", args: [iter] });
         const hdrBb = this.newBlock("for_hdr");
         const bodyBb = this.newBlock("for_body");
+        const stepBb = this.newBlock("for_step");
         const exitBb = this.newBlock("for_exit");
         this.emit({ op: "Jump", targetBb: hdrBb.label });
         this.switchTo(hdrBb);
@@ -13543,17 +13571,21 @@ class MirBuilder {
         this.pushScope();
         this.emit({ op: "Call", dest: stmt.variable, callee: "__index", args: [iter, idxVar] });
         this.trackBinding(stmt.variable);
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: stepBb.label, scopeDepth: this.scopeBindings.length - 1 });
         for (const s of stmt.body)
           this.lowerStmt(s);
+        this.loopStack.pop();
         if (!this.hasTerminator()) {
           this.popScopeAndDrop();
-          const nextIdx = this.newTemp();
-          this.emit({ op: "BinOp", dest: nextIdx, binOp: "+", left: idxVar, right: one });
-          this.emit({ op: "Copy", dest: idxVar, src: nextIdx });
-          this.emit({ op: "Jump", targetBb: hdrBb.label });
+          this.emit({ op: "Jump", targetBb: stepBb.label });
         } else {
           this.scopeBindings.pop();
         }
+        this.switchTo(stepBb);
+        const nextIdx = this.newTemp();
+        this.emit({ op: "BinOp", dest: nextIdx, binOp: "+", left: idxVar, right: one });
+        this.emit({ op: "Copy", dest: idxVar, src: nextIdx });
+        this.emit({ op: "Jump", targetBb: hdrBb.label });
         this.switchTo(exitBb);
         break;
       }
@@ -13565,6 +13597,22 @@ class MirBuilder {
       case "Yield": {
         const val = this.lowerExpr(stmt.value);
         this.emit({ op: "Yield", src: val });
+        break;
+      }
+      case "Break": {
+        const top = this.loopStack[this.loopStack.length - 1];
+        if (top) {
+          this.emitDropsDownTo(top.scopeDepth);
+          this.emit({ op: "Jump", targetBb: top.breakBb });
+        }
+        break;
+      }
+      case "Continue": {
+        const top = this.loopStack[this.loopStack.length - 1];
+        if (top) {
+          this.emitDropsDownTo(top.scopeDepth);
+          this.emit({ op: "Jump", targetBb: top.continueBb });
+        }
         break;
       }
       case "ExprStmt":
@@ -14224,6 +14272,16 @@ class AbuyaParser {
       this.expectVal(";", "expected ';' after 'chiw_achiel'");
       return { kind: "Yield", value, span };
     }
+    if (this.checkKw("Break")) {
+      const span = this.advance().morph.sourceSpan;
+      this.expectVal(";", "expected ';' after 'wuok'");
+      return { kind: "Break", span };
+    }
+    if (this.checkKw("Continue")) {
+      const span = this.advance().morph.sourceSpan;
+      this.expectVal(";", "expected ';' after 'dhi_nyime'");
+      return { kind: "Continue", span };
+    }
     const expr = this.parseExpr();
     this.expectVal(";", "expected ';' after statement");
     if (expr.kind === "Assign") {
@@ -14473,6 +14531,8 @@ function formatRuntimeValue(v) {
       return "()";
     case "Array":
       return `[${v.items.map(formatRuntimeValue).join(", ")}]`;
+    case "Map":
+      return `<KarLoko#${v.entries.size}>`;
     case "Adt":
       return v.fields.length > 0 ? `${v.tag}(${v.fields.map(formatRuntimeValue).join(", ")})` : v.tag;
     case "Borrow":
@@ -14504,6 +14564,8 @@ function isTruthy(v) {
       return false;
     case "Array":
       return v.items.length > 0;
+    case "Map":
+      return v.entries.size > 0;
     case "Adt":
       return v.tag === "Yie" || v.tag === "Nitie";
     case "Borrow":
@@ -14560,13 +14622,23 @@ function estimateValueBytes(v) {
     case "Coroutine":
       return 8;
     case "Str":
-      return 16 + Buffer.byteLength(v.value, "utf8");
+      return 16 + v.value.length;
     case "Borrow":
       return 8;
-    case "Array":
-      return 24 + v.items.reduce((acc, it) => acc + estimateValueBytes(it), 0);
+    case "Array": {
+      const len = v.items.length;
+      if (len <= 16) {
+        let sum = 24;
+        for (let i = 0;i < len; i++)
+          sum += estimateValueBytes(v.items[i]);
+        return sum;
+      }
+      return 24 + len * 16;
+    }
+    case "Map":
+      return 48 + v.entries.size * 32;
     case "Adt":
-      return 16 + v.fields.reduce((acc, it) => acc + estimateValueBytes(it), 0);
+      return 16 + v.fields.length * 16;
   }
 }
 
@@ -14576,6 +14648,7 @@ class RegionMemoryManager {
   bindingToHandle = new Map;
   totalAllocated = 0;
   totalDropped = 0;
+  liveHandlesCount = 0;
   liveBytes = 0;
   peakBytes = 0;
   doubleDropsPrevented = 0;
@@ -14596,6 +14669,7 @@ class RegionMemoryManager {
     });
     this.bindingToHandle.set(bindingName, handleId);
     this.totalAllocated += 1;
+    this.liveHandlesCount += 1;
     this.liveBytes += sizeBytes;
     if (this.liveBytes > this.peakBytes) {
       this.peakBytes = this.liveBytes;
@@ -14616,8 +14690,13 @@ class RegionMemoryManager {
     rec.dropped = true;
     rec.droppedAtStep = step;
     this.totalDropped += 1;
+    this.liveHandlesCount = Math.max(0, this.liveHandlesCount - 1);
     this.liveBytes = Math.max(0, this.liveBytes - rec.sizeBytes);
     this.bindingToHandle.delete(bindingName);
+    this.records.delete(handleId);
+    if (this.dropEvents.length >= 2048) {
+      this.dropEvents.shift();
+    }
     this.dropEvents.push({ bindingName, handleId, step });
     return true;
   }
@@ -14637,15 +14716,10 @@ class RegionMemoryManager {
     return count;
   }
   stats() {
-    let liveHandles = 0;
-    for (const rec of this.records.values()) {
-      if (!rec.dropped)
-        liveHandles += 1;
-    }
     return {
       totalAllocated: this.totalAllocated,
       totalDropped: this.totalDropped,
-      liveHandles,
+      liveHandles: this.liveHandlesCount,
       liveBytes: this.liveBytes,
       peakBytes: this.peakBytes,
       doubleDropsPrevented: this.doubleDropsPrevented,
@@ -14696,6 +14770,44 @@ class ActorScheduler {
 }
 
 // src/abuya/lang/stdlib_ffi.ts
+import fs8 from "node:fs";
+import path7 from "node:path";
+var STRING_SCALAR_CACHE = [];
+function getStringScalarInfo(s) {
+  for (let i = 0;i < STRING_SCALAR_CACHE.length; i++) {
+    if (STRING_SCALAR_CACHE[i].str === s)
+      return STRING_SCALAR_CACHE[i];
+  }
+  let hasSurrogate = false;
+  for (let i = 0;i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code >= 55296 && code <= 57343) {
+      hasSurrogate = true;
+      break;
+    }
+  }
+  const chars = hasSurrogate ? [...s] : null;
+  const entry = {
+    str: s,
+    len: chars ? chars.length : s.length,
+    chars
+  };
+  if (STRING_SCALAR_CACHE.length >= 8)
+    STRING_SCALAR_CACHE.shift();
+  STRING_SCALAR_CACHE.push(entry);
+  return entry;
+}
+function fastStrLen(s) {
+  return getStringScalarInfo(s).len;
+}
+function fastCharAt(s, idx) {
+  if (idx < 0)
+    return "";
+  const info = getStringScalarInfo(s);
+  if (info.chars)
+    return info.chars[idx] ?? "";
+  return idx < s.length ? s[idx] : "";
+}
 function unwrapVal(v) {
   return v.kind === "Borrow" ? unwrapVal(v.value) : v;
 }
@@ -15455,7 +15567,7 @@ class FfiRegistry {
       effects: ["ler"],
       arity: 1,
       description: "Calculate length of string in bytes/characters.",
-      impl: ([s]) => ({ kind: "Int", value: BigInt([...toStr(s)].length) })
+      impl: ([s]) => ({ kind: "Int", value: BigInt(fastStrLen(toStr(s))) })
     });
     this.register({
       name: "kar_wach",
@@ -15651,11 +15763,7 @@ class FfiRegistry {
       effects: ["ler"],
       arity: 2,
       description: "Get character at Unicode index.",
-      impl: ([s, idx]) => {
-        const chars = [...toStr(s)];
-        const i = Number(toBigInt(idx));
-        return { kind: "Str", value: chars[i] ?? "" };
-      }
+      impl: ([s, idx]) => ({ kind: "Str", value: fastCharAt(toStr(s), Number(toBigInt(idx))) })
     });
     this.register({
       name: "code_point_at",
@@ -15664,7 +15772,8 @@ class FfiRegistry {
       arity: 2,
       description: "Get Unicode code point integer at index.",
       impl: ([s, idx]) => {
-        const cp = toStr(s).codePointAt(Number(toBigInt(idx))) ?? 0;
+        const ch = fastCharAt(toStr(s), Number(toBigInt(idx)));
+        const cp = ch ? ch.codePointAt(0) ?? 0 : 0;
         return { kind: "Int", value: BigInt(cp) };
       }
     });
@@ -15733,8 +15842,10 @@ class FfiRegistry {
         const u = unwrapVal(v);
         if (u.kind === "Array")
           return { kind: "Int", value: BigInt(u.items.length) };
+        if (u.kind === "Map")
+          return { kind: "Int", value: BigInt(u.entries.size) };
         if (u.kind === "Str")
-          return { kind: "Int", value: BigInt([...u.value].length) };
+          return { kind: "Int", value: BigInt(fastStrLen(u.value)) };
         return { kind: "Int", value: 0n };
       }
     });
@@ -15749,8 +15860,10 @@ class FfiRegistry {
         const i = Number(toBigInt(idx));
         if (u.kind === "Array")
           return u.items[i] ?? { kind: "Unit" };
+        if (u.kind === "Map")
+          return u.entries.get(toStr(idx)) ?? { kind: "Unit" };
         if (u.kind === "Str")
-          return { kind: "Str", value: [...u.value][i] ?? "" };
+          return { kind: "Str", value: fastCharAt(u.value, i) };
         return { kind: "Unit" };
       }
     });
@@ -16495,8 +16608,10 @@ class FfiRegistry {
         const u = unwrapVal(v);
         if (u.kind === "Array")
           return { kind: "Int", value: BigInt(u.items.length) };
+        if (u.kind === "Map")
+          return { kind: "Int", value: BigInt(u.entries.size) };
         if (u.kind === "Str")
-          return { kind: "Int", value: BigInt([...u.value].length) };
+          return { kind: "Int", value: BigInt(fastStrLen(u.value)) };
         return { kind: "Int", value: 0n };
       }
     });
@@ -17245,6 +17360,285 @@ class FfiRegistry {
         return msg ?? { kind: "Unit" };
       }
     });
+    this.register({
+      name: "kwan_wach",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Kwan bor mar Wach e O(1) (code unit length).",
+      impl: ([s]) => ({ kind: "Int", value: BigInt(toStr(s).length) })
+    });
+    this.register({
+      name: "wach_e",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 2,
+      description: "Kaw nukta achiel e kar Wach (O(1) charAt).",
+      impl: ([s, idx]) => {
+        const text = toStr(s);
+        const i = Number(toBigInt(idx));
+        return { kind: "Str", value: i >= 0 && i < text.length ? text[i] : "" };
+      }
+    });
+    this.register({
+      name: "sub_wach",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 3,
+      description: "Ngad Wach chakre kar start nyaka end.",
+      impl: ([s, startVal, endVal]) => {
+        const text = toStr(s);
+        const start = Math.max(0, Math.min(text.length, Number(toBigInt(startVal))));
+        const end = Math.max(start, Math.min(text.length, Number(toBigInt(endVal))));
+        return { kind: "Str", value: text.slice(start, end) };
+      }
+    });
+    this.register({
+      name: "nukta_namba",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok nukta mokwongo obed namba mar Unicode/ASCII.",
+      impl: ([s]) => {
+        const text = toStr(s);
+        return { kind: "Int", value: BigInt(text.length > 0 ? text.charCodeAt(0) : 0) };
+      }
+    });
+    this.register({
+      name: "namba_nukta",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok namba mar Unicode/ASCII obed Wach mar nukta achiel.",
+      impl: ([cp]) => {
+        const code = Number(toBigInt(cp));
+        return { kind: "Str", value: code > 0 ? String.fromCharCode(code) : "" };
+      }
+    });
+    this.register({
+      name: "wach",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok gi moro amora obed Wach.",
+      impl: ([v]) => ({ kind: "Str", value: toStr(v) })
+    });
+    this.register({
+      name: "kawo_wach",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok gi moro amora obed Wach.",
+      impl: ([v]) => ({ kind: "Str", value: toStr(v) })
+    });
+    this.register({
+      name: "namba",
+      module: "core.namba",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok gi moro amora obed Namba64.",
+      impl: ([v]) => ({ kind: "Int", value: toBigInt(v) })
+    });
+    this.register({
+      name: "kawo_namba",
+      module: "core.namba",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok gi moro amora obed Namba64.",
+      impl: ([v]) => ({ kind: "Int", value: toBigInt(v) })
+    });
+    this.register({
+      name: "kaw_e",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 2,
+      description: "Kaw gi man e kar idx mar Chan kata Wach.",
+      impl: ([col, idx]) => {
+        const u = unwrapVal(col);
+        const i = Number(toBigInt(idx));
+        if (u.kind === "Array")
+          return u.items[i] ?? { kind: "Unit" };
+        if (u.kind === "Str")
+          return { kind: "Str", value: i >= 0 && i < u.value.length ? u.value[i] : "" };
+        return { kind: "Unit" };
+      }
+    });
+    this.register({
+      name: "medo",
+      module: "core.chan",
+      effects: ["lok"],
+      arity: 2,
+      description: "Med gi e giko mar Chan.",
+      impl: ([col, item]) => {
+        const u = unwrapVal(col);
+        if (u.kind === "Array")
+          u.items.push(item);
+        return col;
+      }
+    });
+    this.register({
+      name: "ket_e",
+      module: "core.chan",
+      effects: ["lok"],
+      arity: 3,
+      description: "Ket gi manyien e kar idx mar Chan.",
+      impl: ([col, idx, val]) => {
+        const u = unwrapVal(col);
+        const i = Number(toBigInt(idx));
+        if (u.kind === "Array" && i >= 0 && i < u.items.length) {
+          u.items[i] = val;
+        }
+        return col;
+      }
+    });
+    this.register({
+      name: "karloko_los",
+      module: "core.chan",
+      effects: ["lok"],
+      arity: 0,
+      description: "Los KarLoko manyien (hash map).",
+      impl: () => ({ kind: "Map", entries: new Map })
+    });
+    this.register({
+      name: "karloko_ket",
+      module: "core.chan",
+      effects: ["lok"],
+      arity: 3,
+      description: "Ket nying kod gi e KarLoko.",
+      impl: ([m, k, v]) => {
+        const u = unwrapVal(m);
+        if (u.kind === "Map")
+          u.entries.set(toStr(k), v);
+        return m;
+      }
+    });
+    this.register({
+      name: "karloko_yud",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 3,
+      description: "Yud gi kuom KarLoko kata dwok fallback ka onge.",
+      impl: ([m, k, fallback]) => {
+        const u = unwrapVal(m);
+        if (u.kind === "Map")
+          return u.entries.get(toStr(k)) ?? fallback;
+        return fallback;
+      }
+    });
+    this.register({
+      name: "karloko_nitie",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 2,
+      description: "Non ka nying nitie e KarLoko.",
+      impl: ([m, k]) => {
+        const u = unwrapVal(m);
+        return { kind: "Bool", value: u.kind === "Map" && u.entries.has(toStr(k)) };
+      }
+    });
+    this.register({
+      name: "karloko_kwan",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 1,
+      description: "Kwan bor mar KarLoko.",
+      impl: ([m]) => {
+        const u = unwrapVal(m);
+        return { kind: "Int", value: BigInt(u.kind === "Map" ? u.entries.size : 0) };
+      }
+    });
+    this.register({
+      name: "fnv1a_wach",
+      module: "core.hash",
+      effects: ["ler"],
+      arity: 1,
+      description: "Kwan 32-bit FNV-1a hash mar Wach.",
+      impl: ([v]) => {
+        const buf = Buffer.from(toStr(v), "utf8");
+        let h = 2166136261;
+        for (let i = 0;i < buf.length; i++) {
+          h ^= buf[i];
+          h = Math.imul(h, 16777619) >>> 0;
+        }
+        return { kind: "Int", value: BigInt(h) };
+      }
+    });
+    this.register({
+      name: "piny_som",
+      module: "core.sys",
+      effects: ["nyis"],
+      arity: 1,
+      description: "Som fayil kuom piny (filesystem).",
+      impl: ([filePath]) => {
+        const p = toStr(filePath);
+        if (this.virtualFiles.has(p)) {
+          return { kind: "Str", value: this.virtualFiles.get(p) ?? "" };
+        }
+        try {
+          return { kind: "Str", value: fs8.readFileSync(p, "utf8") };
+        } catch {
+          return { kind: "Str", value: "" };
+        }
+      }
+    });
+    this.register({
+      name: "piny_ndik",
+      module: "core.sys",
+      effects: ["nyis"],
+      arity: 2,
+      description: "Ndik weche e fayil kuom piny (filesystem).",
+      impl: ([filePath, content]) => {
+        const p = toStr(filePath);
+        const data = toStr(content);
+        try {
+          fs8.mkdirSync(path7.dirname(p), { recursive: true });
+          fs8.writeFileSync(p, data, "utf8");
+          return { kind: "Bool", value: true };
+        } catch {
+          return { kind: "Bool", value: false };
+        }
+      }
+    });
+    this.register({
+      name: "piny_ndik_abyc",
+      module: "core.sys",
+      effects: ["nyis"],
+      arity: 2,
+      description: "Ndik fayil mar .abyc gi 12-byte ABYC header kod JSON payload.",
+      impl: ([filePath, jsonPayload]) => {
+        const p = toStr(filePath);
+        const payload = Buffer.from(toStr(jsonPayload), "utf8");
+        const header = Buffer.alloc(12);
+        header.write("ABYC", 0, "ascii");
+        header.writeUInt8(0, 4);
+        header.writeUInt8(1, 5);
+        header.writeUInt8(0, 6);
+        header.writeUInt8(0, 7);
+        header.writeUInt32BE(payload.length, 8);
+        try {
+          fs8.mkdirSync(path7.dirname(p), { recursive: true });
+          fs8.writeFileSync(p, Buffer.concat([header, payload]));
+          return { kind: "Bool", value: true };
+        } catch {
+          return { kind: "Bool", value: false };
+        }
+      }
+    });
+    this.register({
+      name: "piny_args",
+      module: "core.sys",
+      effects: ["ler"],
+      arity: "variadic",
+      description: "Som kwan kata nying argument mar CLI.",
+      impl: (args, ctx) => {
+        const cli = ctx.args ?? [];
+        if (args.length >= 1) {
+          const idx = Number(toBigInt(args[0]));
+          return { kind: "Str", value: idx >= 0 && idx < cli.length ? cli[idx] : "" };
+        }
+        return { kind: "Int", value: BigInt(cli.length) };
+      }
+    });
   }
 }
 
@@ -17638,6 +18032,9 @@ class AbuyaSemanticAnalyzer {
       case "Yield":
         this.checkExpr(stmt.value);
         break;
+      case "Break":
+      case "Continue":
+        break;
       case "ExprStmt":
         this.checkExpr(stmt.expr);
         break;
@@ -17915,6 +18312,7 @@ class SsaFnBuilder2 {
   activeVars = new Map;
   currentLine = 1;
   scopeBindings = [[]];
+  loopStack = [];
   constructor(name, params, effects, isCoroutine) {
     this.name = name;
     this.params = params;
@@ -17984,12 +18382,23 @@ class SsaFnBuilder2 {
     this.scopeBindings.push([]);
   }
   trackBinding(name) {
+    if (this.scopeBindings.length === 0) {
+      this.scopeBindings.push([]);
+    }
     this.scopeBindings[this.scopeBindings.length - 1].push(name);
   }
   popScopeAndDrop() {
     const names = this.scopeBindings.pop() ?? [];
     for (let i = names.length - 1;i >= 0; i--) {
       this.emit({ op: "Drop", target: names[i], line: this.currentLine });
+    }
+  }
+  emitDropsDownTo(targetDepth) {
+    for (let d = this.scopeBindings.length - 1;d >= targetDepth; d--) {
+      const names = this.scopeBindings[d] ?? [];
+      for (let i = names.length - 1;i >= 0; i--) {
+        this.emit({ op: "Drop", target: names[i], line: this.currentLine });
+      }
     }
   }
   lowerExpr(expr) {
@@ -18319,8 +18728,10 @@ class SsaFnBuilder2 {
         this.link(hdrBb, exitBb);
         this.switchTo(bodyBb);
         this.pushScope();
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: hdrBb.label });
         for (const s of stmt.body)
           this.lowerStmt(s);
+        this.loopStack.pop();
         const bodyEnd = this.cur;
         const bodySnap = this.snapshot();
         const bodyLive = !this.hasTerminator(bodyEnd);
@@ -18384,8 +18795,10 @@ class SsaFnBuilder2 {
         this.link(hdrBb, exitBb);
         this.switchTo(bodyBb);
         this.pushScope();
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: hdrBb.label });
         for (const s of stmt.body)
           this.lowerStmt(s);
+        this.loopStack.pop();
         const bodyEnd = this.cur;
         const bodyLive = !this.hasTerminator(bodyEnd);
         if (bodyLive) {
@@ -18458,8 +18871,10 @@ class SsaFnBuilder2 {
         const elemVar = this.newVar(stmt.variable);
         this.emit({ op: "Call", dest: elemVar, callee: "__index", args: [iter, curIdx], line: this.currentLine });
         this.trackBinding(stmt.variable);
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: hdrBb.label });
         for (const s of stmt.body)
           this.lowerStmt(s);
+        this.loopStack.pop();
         const bodyEnd = this.cur;
         const bodyLive = !this.hasTerminator(bodyEnd);
         if (bodyLive) {
@@ -18493,13 +18908,27 @@ class SsaFnBuilder2 {
       }
       case "Return": {
         const val = stmt.value ? this.lowerExpr(stmt.value) : null;
-        this.popScopeAndDrop();
+        this.emitDropsDownTo(0);
         this.emit({ op: "Return", src: val, line: this.currentLine });
         break;
       }
       case "Yield": {
         const val = this.lowerExpr(stmt.value);
         this.emit({ op: "Yield", src: val, line: this.currentLine });
+        break;
+      }
+      case "Break": {
+        const top = this.loopStack[this.loopStack.length - 1];
+        if (top) {
+          this.emit({ op: "Jump", targetBb: top.breakBb, line: this.currentLine });
+        }
+        break;
+      }
+      case "Continue": {
+        const top = this.loopStack[this.loopStack.length - 1];
+        if (top) {
+          this.emit({ op: "Jump", targetBb: top.continueBb, line: this.currentLine });
+        }
         break;
       }
       case "ExprStmt":
@@ -19552,9 +19981,10 @@ class RegisterVm {
     }
     const stdout = [];
     const maxSteps = options.maxSteps ?? 1e5;
+    const cliArgs = options.args ?? [];
     let steps = 0;
     try {
-      const result = this.executeFunction(entry, [], 0, stdout, appPreview, () => ++steps, maxSteps, options.traceHook);
+      const result = this.executeFunction(entry, [], 0, stdout, appPreview, () => ++steps, maxSteps, cliArgs, options.traceHook);
       this.memory.dropScope(0, steps);
       return {
         ok: true,
@@ -19579,7 +20009,7 @@ class RegisterVm {
       };
     }
   }
-  executeFunction(fn, args, depth, stdout, appPreview, nextStep, maxSteps, traceHook) {
+  executeFunction(fn, args, depth, stdout, appPreview, nextStep, maxSteps, cliArgs, traceHook) {
     this.capabilities.requireAll(fn.effects, `fn ${fn.name}`);
     const regs = new Array(Math.max(1, fn.registerCount)).fill({ kind: "Unit" });
     fn.paramRegs.forEach((regIdx, i) => {
@@ -19676,7 +20106,7 @@ class RegisterVm {
           const callArgs = inst.args.map((r) => regs[r]);
           const targetFn = this.fnMap.get(inst.callee);
           if (targetFn) {
-            const sub = this.executeFunction(targetFn, callArgs, depth + 1, stdout, appPreview, nextStep, maxSteps, traceHook);
+            const sub = this.executeFunction(targetFn, callArgs, depth + 1, stdout, appPreview, nextStep, maxSteps, cliArgs, traceHook);
             regs[inst.dst] = sub.value;
             if (sub.paused)
               return { value: sub.value, paused: true };
@@ -19685,7 +20115,8 @@ class RegisterVm {
               capabilities: this.capabilities,
               stdout,
               appPreview,
-              actors: this.scheduler
+              actors: this.scheduler,
+              args: cliArgs
             });
           } else if (inst.callee.startsWith("__field_")) {
             regs[inst.dst] = { kind: "Unit" };
@@ -19883,6 +20314,7 @@ function compileAndRunAbuya(source, opts = {}) {
     execution = vm.run({
       capabilities: opts.capabilities,
       maxSteps: opts.maxSteps,
+      args: opts.args,
       traceHook: opts.traceHook
     });
     if (!execution.ok) {
@@ -19934,8 +20366,8 @@ function compileAndRunAbuya(source, opts = {}) {
 }
 
 // src/abuya/lang/lsp.ts
-import fs8 from "node:fs";
-import path7 from "node:path";
+import fs9 from "node:fs";
+import path8 from "node:path";
 var SKIP_DIRS = new Set(["node_modules", ".git", "dist", "dist-electron", "target", ".aistudio", "release"]);
 
 class AbuyaLspServer {
@@ -19957,7 +20389,7 @@ class AbuyaLspServer {
     this.docs.delete(uri);
   }
   indexWorkspace(rootDir, maxFiles = 120) {
-    if (!rootDir || !fs8.existsSync(rootDir))
+    if (!rootDir || !fs9.existsSync(rootDir))
       return 0;
     const files = [];
     const walk = (dir) => {
@@ -19965,7 +20397,7 @@ class AbuyaLspServer {
         return;
       let entries;
       try {
-        entries = fs8.readdirSync(dir, { withFileTypes: true });
+        entries = fs9.readdirSync(dir, { withFileTypes: true });
       } catch {
         return;
       }
@@ -19974,7 +20406,7 @@ class AbuyaLspServer {
           return;
         if (SKIP_DIRS.has(ent.name))
           continue;
-        const full = path7.join(dir, ent.name);
+        const full = path8.join(dir, ent.name);
         if (ent.isDirectory()) {
           walk(full);
         } else if (ent.isFile() && (ent.name.endsWith(".aby") || ent.name.endsWith(".abu"))) {
@@ -19986,9 +20418,9 @@ class AbuyaLspServer {
     let indexed = 0;
     for (const absPath of files) {
       try {
-        const rel = path7.relative(rootDir, absPath).replace(/\\/g, "/");
+        const rel = path8.relative(rootDir, absPath).replace(/\\/g, "/");
         const uri = `inmemory://workspace/${rel}`;
-        const text = fs8.readFileSync(absPath, "utf-8");
+        const text = fs9.readFileSync(absPath, "utf-8");
         this.analyzeAndStore(uri, text, 1, false);
         indexed += 1;
       } catch {}
@@ -20526,9 +20958,11 @@ function startAbuyaLspStdioServer() {
 }
 
 // src/abuya/bootstrap.ts
+import { execFileSync as execFileSync2 } from "node:child_process";
 import crypto from "node:crypto";
-import fs9 from "node:fs";
-import path8 from "node:path";
+import fs10 from "node:fs";
+import os2 from "node:os";
+import path9 from "node:path";
 
 // src/TerminologyRegistry.ts
 var INITIAL_LANGUAGE_TOKENS = [
@@ -20603,17 +21037,17 @@ function computeSha256(data) {
   return crypto.createHash("sha256").update(data).digest("hex");
 }
 function auditPureDholuoDirectory(dirPath) {
-  const resolved = path8.resolve(dirPath);
-  if (!fs9.existsSync(resolved)) {
+  const resolved = path9.resolve(dirPath);
+  if (!fs10.existsSync(resolved)) {
     return { ok: false, totalTokens: 0, forbiddenCount: 1, files: [] };
   }
-  const fileEntries = fs9.readdirSync(resolved).filter((f) => f.endsWith(".aby"));
+  const fileEntries = fs10.readdirSync(resolved).filter((f) => f.endsWith(".aby"));
   let totalTokens = 0;
   let forbiddenCount = 0;
   const files = [];
   for (const f of fileEntries) {
-    const fullPath = path8.join(resolved, f);
-    const content = fs9.readFileSync(fullPath, "utf-8");
+    const fullPath = path9.join(resolved, f);
+    const content = fs10.readFileSync(fullPath, "utf-8");
     const { tokens, errors } = tokenizeAbuya(content);
     totalTokens += tokens.length;
     const fileErrors = errors.map((e) => `[${e.code}] ${e.message} at ${e.span.line}:${e.span.col}`);
@@ -20635,11 +21069,11 @@ function auditPureDholuoDirectory(dirPath) {
 }
 async function runBootstrapPipeline(opts = {}) {
   const rootDir = opts.rootDir ?? process.cwd();
-  const bootstrapDir = path8.join(rootDir, "bootstrap");
-  const artifactsDir = opts.artifactsDir ?? path8.join(bootstrapDir, "artifacts");
-  const entryFile = opts.entryFile ?? path8.join(bootstrapDir, "compiler.aby");
-  if (!fs9.existsSync(artifactsDir)) {
-    fs9.mkdirSync(artifactsDir, { recursive: true });
+  const bootstrapDir = path9.join(rootDir, "bootstrap");
+  const artifactsDir = opts.artifactsDir ?? path9.join(bootstrapDir, "artifacts");
+  const entryFile = opts.entryFile ?? path9.join(bootstrapDir, "compiler.aby");
+  if (!fs10.existsSync(artifactsDir)) {
+    fs10.mkdirSync(artifactsDir, { recursive: true });
   }
   const audit = auditPureDholuoDirectory(bootstrapDir);
   if (!audit.ok) {
@@ -20648,16 +21082,17 @@ async function runBootstrapPipeline(opts = {}) {
     throw new Error(`Pure Dholuo validation failed during bootstrap: 
 ${errSummary}`);
   }
-  if (!fs9.existsSync(entryFile)) {
+  if (!fs10.existsSync(entryFile)) {
     throw new Error(`Bootstrap entry file not found: ${entryFile}`);
   }
-  const compilerSource = fs9.readFileSync(entryFile, "utf-8");
+  const compilerSource = fs10.readFileSync(entryFile, "utf-8");
   const sourceHash = computeSha256(compilerSource);
+  const fullCaps = ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "sawa"];
   const t0Start = Date.now();
   const stage0Run = compileAndRunAbuya(compilerSource, {
     target: "all",
     optimize: true,
-    capabilities: ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "sawa"]
+    capabilities: [...fullCaps]
   });
   const t0Duration = Date.now() - t0Start;
   if (!stage0Run.ok || !stage0Run.abycBytes || !stage0Run.bytecode) {
@@ -20712,8 +21147,8 @@ ${errSummary}`);
     };
     return { ok: false, manifest: failedManifest, error: diag.join("; ") };
   }
-  const stage1AbycPath = path8.join(artifactsDir, "stage1.abyc");
-  fs9.writeFileSync(stage1AbycPath, Buffer.from(stage0Run.abycBytes));
+  const stage1AbycPath = path9.join(artifactsDir, "stage1.abyc");
+  fs10.writeFileSync(stage1AbycPath, Buffer.from(stage0Run.abycBytes));
   const stage1Sha = computeSha256(stage0Run.abycBytes);
   const stage0Result = {
     stage: 0,
@@ -20729,35 +21164,70 @@ ${errSummary}`);
     stdout: stage0Run.execution?.stdout ?? [],
     diagnostics: []
   };
+  const stage2AbycPath = path9.join(artifactsDir, "stage2.abyc");
   const t1Start = Date.now();
-  const stage1Run = compileAndRunAbuya(compilerSource, {
-    target: "all",
-    optimize: true,
-    capabilities: ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "sawa"]
+  const stage1Module = deserializeAbyc(stage0Run.abycBytes);
+  const vm1 = new RegisterVm(stage1Module, { capabilities: [...fullCaps] });
+  const stage1VmRes = vm1.run({
+    capabilities: [...fullCaps],
+    maxSteps: 50000000,
+    args: ["abuya-stage1", entryFile, stage2AbycPath]
   });
   const t1Duration = Date.now() - t1Start;
-  if (!stage1Run.ok || !stage1Run.abycBytes || !stage1Run.bytecode) {
-    throw new Error("Stage 1 self-hosted compilation failed unexpectedly.");
+  if (!stage1VmRes.ok || !fs10.existsSync(stage2AbycPath)) {
+    throw new Error(`Stage 1 self-hosted compilation failed: ${stage1VmRes.error ?? "stage2.abyc was not emitted"}`);
   }
-  const stage2AbycPath = path8.join(artifactsDir, "stage2.abyc");
-  fs9.writeFileSync(stage2AbycPath, Buffer.from(stage1Run.abycBytes));
-  const stage2Sha = computeSha256(stage1Run.abycBytes);
+  const stage2Bytes = fs10.readFileSync(stage2AbycPath);
+  const stage2Sha = computeSha256(stage2Bytes);
+  const stage2Module = deserializeAbyc(stage2Bytes);
   const stage1Result = {
     stage: 1,
     name: "Stage 1 (Self-Hosted Compiler Execution)",
     ok: true,
     inputPath: stage1AbycPath,
     outputPath: stage2AbycPath,
-    sizeBytes: stage1Run.abycBytes.length,
+    sizeBytes: stage2Bytes.length,
     sha256: stage2Sha,
-    instructionsCount: stage1Run.bytecode.functions.reduce((acc, f) => acc + (f.code?.length ?? 0), 0),
-    functionsCount: stage1Run.bytecode.functions.length,
+    instructionsCount: stage2Module.functions.reduce((acc, f) => acc + (f.code?.length ?? 0), 0),
+    functionsCount: stage2Module.functions.length,
     durationMs: t1Duration,
-    stdout: stage1Run.execution?.stdout ?? [],
+    stdout: stage1VmRes.stdout,
     diagnostics: []
   };
-  const fixedPointMatch = stage1Sha === stage2Sha && stage0Run.abycBytes.length === stage1Run.abycBytes.length;
-  const byteDifference = Math.abs(stage0Run.abycBytes.length - stage1Run.abycBytes.length);
+  const tmpDir = fs10.mkdtempSync(path9.join(os2.tmpdir(), "abuya-stage3-"));
+  const stage3AbycPath = path9.join(tmpDir, "stage3.abyc");
+  let stage3Bytes;
+  let stage3Sha = "";
+  let nativeSha;
+  let nativeFixedPointMatch;
+  try {
+    const vm2 = new RegisterVm(stage2Module, { capabilities: [...fullCaps] });
+    const stage2VmRes = vm2.run({
+      capabilities: [...fullCaps],
+      maxSteps: 50000000,
+      args: ["abuya-stage2", entryFile, stage3AbycPath]
+    });
+    if (!stage2VmRes.ok || !fs10.existsSync(stage3AbycPath)) {
+      throw new Error(`Stage 2 self-hosted fixed-point run failed: ${stage2VmRes.error ?? "stage3.abyc was not emitted"}`);
+    }
+    stage3Bytes = fs10.readFileSync(stage3AbycPath);
+    stage3Sha = computeSha256(stage3Bytes);
+    const nativeVmBin = path9.join(artifactsDir, "abuya-native");
+    if (fs10.existsSync(nativeVmBin)) {
+      const nativeOutPath = path9.join(tmpDir, "stage-native.abyc");
+      execFileSync2(nativeVmBin, [stage2AbycPath, entryFile, nativeOutPath], {
+        cwd: rootDir,
+        encoding: "utf-8"
+      });
+      const nativeBytes = fs10.readFileSync(nativeOutPath);
+      nativeSha = computeSha256(nativeBytes);
+      nativeFixedPointMatch = nativeSha === stage2Sha && nativeBytes.length === stage2Bytes.length;
+    }
+  } finally {
+    fs10.rmSync(tmpDir, { recursive: true, force: true });
+  }
+  const fixedPointMatch = stage1Sha === stage2Sha && stage2Sha === stage3Sha && stage0Run.abycBytes.length === stage2Bytes.length && (nativeFixedPointMatch === undefined || nativeFixedPointMatch);
+  const byteDifference = Math.abs(stage0Run.abycBytes.length - stage2Bytes.length);
   const parser1 = new AbuyaParser(tokenizeAbuya(compilerSource).tokens);
   const ast1 = parser1.parseProgram();
   const parser2 = new AbuyaParser(tokenizeAbuya(compilerSource).tokens);
@@ -20770,9 +21240,9 @@ ${errSummary}`);
     status: fixedPointMatch && astIsomorphic ? "BOOTSTRAPPED_VERIFIED" : "BOOTSTRAP_FAILED",
     sourceRoot: bootstrapDir,
     files: audit.files.map((f) => {
-      const content = fs9.readFileSync(f.path, "utf-8");
+      const content = fs10.readFileSync(f.path, "utf-8");
       return {
-        path: path8.relative(rootDir, f.path),
+        path: path9.relative(rootDir, f.path),
         tokens: f.tokens,
         sha256: computeSha256(content)
       };
@@ -20784,6 +21254,8 @@ ${errSummary}`);
         fixedPointMatch,
         sha256Stage1: stage1Sha,
         sha256Stage2: stage2Sha,
+        sha256Stage3: stage3Sha,
+        ...nativeSha ? { nativeSha256: nativeSha, nativeFixedPointMatch } : {},
         byteDifference,
         astIsomorphic
       }
@@ -20796,8 +21268,8 @@ ${errSummary}`);
       status: "AUTHENTIC_PURE_DHOLUO"
     }
   };
-  const manifestPath = path8.join(bootstrapDir, "manifest.json");
-  fs9.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
+  const manifestPath = path9.join(bootstrapDir, "manifest.json");
+  fs10.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
   return {
     ok: fixedPointMatch && astIsomorphic,
     manifest
@@ -20808,7 +21280,7 @@ ${errSummary}`);
 var VERSION = "0.2.0-dholuo";
 function readSource(filePath) {
   try {
-    return fs10.readFileSync(filePath, "utf-8");
+    return fs11.readFileSync(filePath, "utf-8");
   } catch (e) {
     process.stderr.write(`ketho: ok nyal somo '${filePath}': ${e instanceof Error ? e.message : String(e)}
 `);
@@ -20870,13 +21342,13 @@ async function main() {
   if (cmd === "weche" || cmd === "terms") {
     if (flags.has("--check") || flags.has("--rang")) {
       const vocab = loadVocabulary();
-      const raw = JSON.parse(fs10.readFileSync(VOCAB_PATH, "utf-8"));
+      const raw = JSON.parse(fs11.readFileSync(VOCAB_PATH, "utf-8"));
       const total = raw.entries.length + (raw.builtins?.length ?? 0) + (raw.stdlib_terms?.length ?? 0);
       process.stdout.write(`${VOCAB_PATH}: Ber (weche ${vocab.size} mag chik, weche ${total} duto)
 `);
       return 0;
     }
-    const raw = JSON.parse(fs10.readFileSync(VOCAB_PATH, "utf-8"));
+    const raw = JSON.parse(fs11.readFileSync(VOCAB_PATH, "utf-8"));
     for (const e of raw.entries) {
       const st = (e.implementation_status ?? "implemented") === "implemented" ? "oseger" : "kwayo";
       process.stdout.write(`${e.dholuo_term.padEnd(22)} -> ${e.concept.padEnd(20)} [${st}] ${e.term_gloss ?? ""}
@@ -20900,7 +21372,7 @@ async function main() {
   if (cmd === "bootstrap" || cmd === "chako") {
     const auditOnly = flags.has("--audit") || flags.has("--rang");
     const rootDir = process.cwd();
-    const bootstrapDir = path9.resolve(rootDir, "bootstrap");
+    const bootstrapDir = path10.resolve(rootDir, "bootstrap");
     if (auditOnly) {
       const auditRes = auditPureDholuoDirectory(bootstrapDir);
       if (auditRes.ok) {
@@ -21010,7 +21482,7 @@ async function main() {
     if (file.endsWith(".aby")) {
       const out = formatAbuya(src);
       if (flags.has("--write") || flags.has("--ndiko")) {
-        fs10.writeFileSync(file, out, "utf-8");
+        fs11.writeFileSync(file, out, "utf-8");
         process.stdout.write(`${file}: formatted (.aby)
 `);
       } else {
@@ -21031,7 +21503,7 @@ async function main() {
         return 0;
       }
       if (flags.has("--write") || flags.has("--ndiko")) {
-        fs10.writeFileSync(file, out, "utf-8");
+        fs11.writeFileSync(file, out, "utf-8");
         process.stdout.write(`${file}: osendiko maber
 `);
       } else {
@@ -21085,7 +21557,7 @@ async function main() {
         return 1;
       const out = compileToSSA(prog);
       if (outFile) {
-        fs10.writeFileSync(outFile, out.text + `
+        fs11.writeFileSync(outFile, out.text + `
 `, "utf-8");
         process.stdout.write(`Oseger SSA: ${outFile}
 `);
@@ -21115,14 +21587,14 @@ async function main() {
       }
       if (target === "wasm" && res.wasm) {
         const dest = outFile ?? file.replace(/\.aby$/, "") + ".wasm";
-        fs10.writeFileSync(dest, res.wasm.bytes);
+        fs11.writeFileSync(dest, res.wasm.bytes);
         process.stdout.write(`Built WASM: ${dest} (${res.wasm.bytes.length} bytes)
 `);
       } else if (target === "llvm" && res.llvm) {
         process.stdout.write(res.llvm.ir);
       } else if (res.abycBytes) {
         const dest = outFile ?? file.replace(/\.aby$/, "") + ".abyc";
-        fs10.writeFileSync(dest, res.abycBytes);
+        fs11.writeFileSync(dest, res.abycBytes);
         process.stdout.write(`Built .abyc bytecode: ${dest} (${res.abycBytes.length} bytes)
 `);
       }
@@ -21140,7 +21612,7 @@ async function main() {
       if (target === "wasm") {
         const res = compileToWasm(prog);
         const dest = outFile ?? file.replace(/\.abu$/, "") + ".wasm";
-        fs10.writeFileSync(dest, res.bytes);
+        fs11.writeFileSync(dest, res.bytes);
         process.stdout.write(`Oseger WebAssembly: ${dest} (${res.bytes.length} bytes)
 `);
         for (const w of res.warnings)
@@ -21149,7 +21621,7 @@ async function main() {
       } else if (target === "c") {
         const res = compileToC(prog);
         if (outFile) {
-          fs10.writeFileSync(outFile, res.code, "utf-8");
+          fs11.writeFileSync(outFile, res.code, "utf-8");
           process.stdout.write(`Oseger C99: ${outFile}
 `);
         } else {
@@ -21161,7 +21633,7 @@ async function main() {
       } else if (target === "ssa") {
         const res = compileToSSA(prog);
         if (outFile) {
-          fs10.writeFileSync(outFile, res.text + `
+          fs11.writeFileSync(outFile, res.text + `
 `, "utf-8");
           process.stdout.write(`Oseger SSA: ${outFile}
 `);
@@ -21172,7 +21644,7 @@ async function main() {
       } else {
         const res = compileToLLVM(prog);
         if (outFile) {
-          fs10.writeFileSync(outFile, res.ir, "utf-8");
+          fs11.writeFileSync(outFile, res.ir, "utf-8");
           process.stdout.write(`Oseger LLVM IR: ${outFile}
 `);
         } else if (!flags.has("--verify") && !flags.has("--rang")) {
@@ -21212,6 +21684,33 @@ async function main() {
       throw e;
     }
   }
+  if (cmd === "vm" || (cmd === "ring" || cmd === "run") && file.endsWith(".abyc")) {
+    const abycBytes = fs11.readFileSync(file);
+    const mod = deserializeAbyc(abycBytes);
+    const fullCaps = ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "sawa"];
+    const vm = new RegisterVm(mod, { capabilities: [...fullCaps] });
+    const fileArgIdx = args.indexOf(file);
+    const vmArgs = fileArgIdx >= 0 ? args.slice(fileArgIdx) : [file, ...positional.slice(2)];
+    const res = vm.run({
+      capabilities: [...fullCaps],
+      maxSteps: 50000000,
+      args: vmArgs
+    });
+    for (const line of res.stdout)
+      process.stdout.write(line + `
+`);
+    if (!res.ok) {
+      if (res.error)
+        process.stderr.write(res.error + `
+`);
+      return 1;
+    }
+    if (res.returnValue.kind !== "Unit" && cmd !== "vm") {
+      process.stdout.write(`=> ${formatRuntimeValue(res.returnValue)}
+`);
+    }
+    return 0;
+  }
   if (cmd === "ring" || cmd === "run") {
     if (file.endsWith(".aby")) {
       const res = compileAndRunAbuya(src, { target: "vm" });
@@ -21237,13 +21736,13 @@ async function main() {
     const permissions = collectPerms(flags);
     const res = flags.has("--vm") ? await runBytecode(src, {
       timeoutSec: 0,
-      baseDir: path9.dirname(path9.resolve(file)),
+      baseDir: path10.dirname(path10.resolve(file)),
       filename: file,
       lang,
       permissions
     }) : await runSource(src, {
       timeoutSec: 0,
-      baseDir: path9.dirname(path9.resolve(file)),
+      baseDir: path10.dirname(path10.resolve(file)),
       filename: file,
       lang,
       permissions
@@ -21268,12 +21767,12 @@ async function main() {
       testSrc = read;
     } else if (file.endsWith(".abu") && !file.endsWith(".test.abu")) {
       const sibling = file.slice(0, -4) + ".test.abu";
-      if (fs10.existsSync(sibling))
-        testSrc = fs10.readFileSync(sibling, "utf-8");
+      if (fs11.existsSync(sibling))
+        testSrc = fs11.readFileSync(sibling, "utf-8");
     }
     const res = await runTestSuite(src, testSrc, {
       timeoutSec: 0,
-      baseDir: path9.dirname(path9.resolve(file)),
+      baseDir: path10.dirname(path10.resolve(file)),
       mainFilename: file,
       testFilename: testFile ?? "pim.abu",
       lang,

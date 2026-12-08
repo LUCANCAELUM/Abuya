@@ -35,6 +35,7 @@ export interface VmExecutionOptions {
   entryFunction?: string;
   capabilities?: EffectKind[];
   maxSteps?: number;
+  args?: string[];
   traceHook?: VmTraceHook;
 }
 
@@ -107,10 +108,11 @@ export class RegisterVm {
 
     const stdout: string[] = [];
     const maxSteps = options.maxSteps ?? 100_000;
+    const cliArgs = options.args ?? [];
     let steps = 0;
 
     try {
-      const result = this.executeFunction(entry, [], 0, stdout, appPreview, () => ++steps, maxSteps, options.traceHook);
+      const result = this.executeFunction(entry, [], 0, stdout, appPreview, () => ++steps, maxSteps, cliArgs, options.traceHook);
       this.memory.dropScope(0, steps);
       return {
         ok: true,
@@ -144,6 +146,7 @@ export class RegisterVm {
     appPreview: AppPreviewState,
     nextStep: () => number,
     maxSteps: number,
+    cliArgs: string[],
     traceHook?: VmTraceHook,
   ): { value: RuntimeValue; paused: boolean } {
     this.capabilities.requireAll(fn.effects, `fn ${fn.name}`);
@@ -248,7 +251,7 @@ export class RegisterVm {
           const callArgs = inst.args.map((r) => regs[r]);
           const targetFn = this.fnMap.get(inst.callee);
           if (targetFn) {
-            const sub = this.executeFunction(targetFn, callArgs, depth + 1, stdout, appPreview, nextStep, maxSteps, traceHook);
+            const sub = this.executeFunction(targetFn, callArgs, depth + 1, stdout, appPreview, nextStep, maxSteps, cliArgs, traceHook);
             regs[inst.dst] = sub.value;
             if (sub.paused) return { value: sub.value, paused: true };
           } else if (this.ffi.has(inst.callee)) {
@@ -257,6 +260,7 @@ export class RegisterVm {
               stdout,
               appPreview,
               actors: this.scheduler,
+              args: cliArgs,
             });
           } else if (inst.callee.startsWith("__field_")) {
             regs[inst.dst] = { kind: "Unit" };

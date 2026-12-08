@@ -39944,16 +39944,16 @@ var require_websocket_server = __commonJS(function(exports, module) {
 
 // src/server.ts
 var import_express2 = __toESM(require_express(), 1);
-import fs14 from "node:fs";
+import fs15 from "node:fs";
 import http from "node:http";
-import path13 from "node:path";
+import path14 from "node:path";
 
 // src/ide/ideRoutes.ts
 var import_express = __toESM(require_express(), 1);
 var import_jszip3 = __toESM(require_lib6(), 1);
 import { execFile, spawn as spawn2 } from "node:child_process";
-import fs13 from "node:fs";
-import path12 from "node:path";
+import fs14 from "node:fs";
+import path13 from "node:path";
 import { promisify } from "node:util";
 
 // node_modules/ws/wrapper.mjs
@@ -41130,6 +41130,8 @@ function tokenizeAbuya(input, registry = defaultTerminologyRegistry) {
             val += "\t";
           else if (esc === "r")
             val += "\r";
+          else if (esc === "0")
+            val += "\x00";
           else
             val += esc;
           i += 2;
@@ -41488,6 +41490,7 @@ class MirBuilder {
   blocks = [];
   current;
   scopeBindings = [[]];
+  loopStack = [];
   currentLine = 1;
   constructor(label = "entry") {
     this.current = { label, instructions: [], lines: [] };
@@ -41522,6 +41525,14 @@ class MirBuilder {
     const names = this.scopeBindings.pop() ?? [];
     for (let i = names.length - 1;i >= 0; i--) {
       this.emit({ op: "Drop", target: names[i] });
+    }
+  }
+  emitDropsDownTo(targetDepth) {
+    for (let d = this.scopeBindings.length - 1;d >= targetDepth; d--) {
+      const names = this.scopeBindings[d] ?? [];
+      for (let i = names.length - 1;i >= 0; i--) {
+        this.emit({ op: "Drop", target: names[i] });
+      }
     }
   }
   hasTerminator() {
@@ -41604,8 +41615,10 @@ class MirBuilder {
         this.emit({ op: "Branch", cond, thenBb: bodyBb.label, elseBb: exitBb.label });
         this.switchTo(bodyBb);
         this.pushScope();
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: hdrBb.label, scopeDepth: this.scopeBindings.length - 1 });
         for (const s of stmt.body)
           this.lowerStmt(s);
+        this.loopStack.pop();
         if (!this.hasTerminator()) {
           this.popScopeAndDrop();
           this.emit({ op: "Jump", targetBb: hdrBb.label });
@@ -41625,6 +41638,7 @@ class MirBuilder {
         this.emit({ op: "Copy", dest: idxVar, src: zero });
         const hdrBb = this.newBlock("rep_hdr");
         const bodyBb = this.newBlock("rep_body");
+        const stepBb = this.newBlock("rep_step");
         const exitBb = this.newBlock("rep_exit");
         this.emit({ op: "Jump", targetBb: hdrBb.label });
         this.switchTo(hdrBb);
@@ -41633,17 +41647,21 @@ class MirBuilder {
         this.emit({ op: "Branch", cond, thenBb: bodyBb.label, elseBb: exitBb.label });
         this.switchTo(bodyBb);
         this.pushScope();
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: stepBb.label, scopeDepth: this.scopeBindings.length - 1 });
         for (const s of stmt.body)
           this.lowerStmt(s);
+        this.loopStack.pop();
         if (!this.hasTerminator()) {
           this.popScopeAndDrop();
-          const nextIdx = this.newTemp();
-          this.emit({ op: "BinOp", dest: nextIdx, binOp: "+", left: idxVar, right: one });
-          this.emit({ op: "Copy", dest: idxVar, src: nextIdx });
-          this.emit({ op: "Jump", targetBb: hdrBb.label });
+          this.emit({ op: "Jump", targetBb: stepBb.label });
         } else {
           this.scopeBindings.pop();
         }
+        this.switchTo(stepBb);
+        const nextIdx = this.newTemp();
+        this.emit({ op: "BinOp", dest: nextIdx, binOp: "+", left: idxVar, right: one });
+        this.emit({ op: "Copy", dest: idxVar, src: nextIdx });
+        this.emit({ op: "Jump", targetBb: hdrBb.label });
         this.switchTo(exitBb);
         break;
       }
@@ -41659,6 +41677,7 @@ class MirBuilder {
         this.emit({ op: "Call", dest: lenTemp, callee: "kwan", args: [iter] });
         const hdrBb = this.newBlock("for_hdr");
         const bodyBb = this.newBlock("for_body");
+        const stepBb = this.newBlock("for_step");
         const exitBb = this.newBlock("for_exit");
         this.emit({ op: "Jump", targetBb: hdrBb.label });
         this.switchTo(hdrBb);
@@ -41669,17 +41688,21 @@ class MirBuilder {
         this.pushScope();
         this.emit({ op: "Call", dest: stmt.variable, callee: "__index", args: [iter, idxVar] });
         this.trackBinding(stmt.variable);
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: stepBb.label, scopeDepth: this.scopeBindings.length - 1 });
         for (const s of stmt.body)
           this.lowerStmt(s);
+        this.loopStack.pop();
         if (!this.hasTerminator()) {
           this.popScopeAndDrop();
-          const nextIdx = this.newTemp();
-          this.emit({ op: "BinOp", dest: nextIdx, binOp: "+", left: idxVar, right: one });
-          this.emit({ op: "Copy", dest: idxVar, src: nextIdx });
-          this.emit({ op: "Jump", targetBb: hdrBb.label });
+          this.emit({ op: "Jump", targetBb: stepBb.label });
         } else {
           this.scopeBindings.pop();
         }
+        this.switchTo(stepBb);
+        const nextIdx = this.newTemp();
+        this.emit({ op: "BinOp", dest: nextIdx, binOp: "+", left: idxVar, right: one });
+        this.emit({ op: "Copy", dest: idxVar, src: nextIdx });
+        this.emit({ op: "Jump", targetBb: hdrBb.label });
         this.switchTo(exitBb);
         break;
       }
@@ -41691,6 +41714,22 @@ class MirBuilder {
       case "Yield": {
         const val = this.lowerExpr(stmt.value);
         this.emit({ op: "Yield", src: val });
+        break;
+      }
+      case "Break": {
+        const top = this.loopStack[this.loopStack.length - 1];
+        if (top) {
+          this.emitDropsDownTo(top.scopeDepth);
+          this.emit({ op: "Jump", targetBb: top.breakBb });
+        }
+        break;
+      }
+      case "Continue": {
+        const top = this.loopStack[this.loopStack.length - 1];
+        if (top) {
+          this.emitDropsDownTo(top.scopeDepth);
+          this.emit({ op: "Jump", targetBb: top.continueBb });
+        }
         break;
       }
       case "ExprStmt":
@@ -42350,6 +42389,16 @@ class AbuyaParser {
       this.expectVal(";", "expected ';' after 'chiw_achiel'");
       return { kind: "Yield", value, span };
     }
+    if (this.checkKw("Break")) {
+      const span = this.advance().morph.sourceSpan;
+      this.expectVal(";", "expected ';' after 'wuok'");
+      return { kind: "Break", span };
+    }
+    if (this.checkKw("Continue")) {
+      const span = this.advance().morph.sourceSpan;
+      this.expectVal(";", "expected ';' after 'dhi_nyime'");
+      return { kind: "Continue", span };
+    }
     const expr = this.parseExpr();
     this.expectVal(";", "expected ';' after statement");
     if (expr.kind === "Assign") {
@@ -42599,6 +42648,8 @@ function formatRuntimeValue(v) {
       return "()";
     case "Array":
       return `[${v.items.map(formatRuntimeValue).join(", ")}]`;
+    case "Map":
+      return `<KarLoko#${v.entries.size}>`;
     case "Adt":
       return v.fields.length > 0 ? `${v.tag}(${v.fields.map(formatRuntimeValue).join(", ")})` : v.tag;
     case "Borrow":
@@ -42630,6 +42681,8 @@ function isTruthy(v) {
       return false;
     case "Array":
       return v.items.length > 0;
+    case "Map":
+      return v.entries.size > 0;
     case "Adt":
       return v.tag === "Yie" || v.tag === "Nitie";
     case "Borrow":
@@ -42686,13 +42739,23 @@ function estimateValueBytes(v) {
     case "Coroutine":
       return 8;
     case "Str":
-      return 16 + Buffer.byteLength(v.value, "utf8");
+      return 16 + v.value.length;
     case "Borrow":
       return 8;
-    case "Array":
-      return 24 + v.items.reduce((acc, it) => acc + estimateValueBytes(it), 0);
+    case "Array": {
+      const len = v.items.length;
+      if (len <= 16) {
+        let sum = 24;
+        for (let i = 0;i < len; i++)
+          sum += estimateValueBytes(v.items[i]);
+        return sum;
+      }
+      return 24 + len * 16;
+    }
+    case "Map":
+      return 48 + v.entries.size * 32;
     case "Adt":
-      return 16 + v.fields.reduce((acc, it) => acc + estimateValueBytes(it), 0);
+      return 16 + v.fields.length * 16;
   }
 }
 
@@ -42702,6 +42765,7 @@ class RegionMemoryManager {
   bindingToHandle = new Map;
   totalAllocated = 0;
   totalDropped = 0;
+  liveHandlesCount = 0;
   liveBytes = 0;
   peakBytes = 0;
   doubleDropsPrevented = 0;
@@ -42722,6 +42786,7 @@ class RegionMemoryManager {
     });
     this.bindingToHandle.set(bindingName, handleId);
     this.totalAllocated += 1;
+    this.liveHandlesCount += 1;
     this.liveBytes += sizeBytes;
     if (this.liveBytes > this.peakBytes) {
       this.peakBytes = this.liveBytes;
@@ -42742,8 +42807,13 @@ class RegionMemoryManager {
     rec.dropped = true;
     rec.droppedAtStep = step;
     this.totalDropped += 1;
+    this.liveHandlesCount = Math.max(0, this.liveHandlesCount - 1);
     this.liveBytes = Math.max(0, this.liveBytes - rec.sizeBytes);
     this.bindingToHandle.delete(bindingName);
+    this.records.delete(handleId);
+    if (this.dropEvents.length >= 2048) {
+      this.dropEvents.shift();
+    }
     this.dropEvents.push({ bindingName, handleId, step });
     return true;
   }
@@ -42763,15 +42833,10 @@ class RegionMemoryManager {
     return count;
   }
   stats() {
-    let liveHandles = 0;
-    for (const rec of this.records.values()) {
-      if (!rec.dropped)
-        liveHandles += 1;
-    }
     return {
       totalAllocated: this.totalAllocated,
       totalDropped: this.totalDropped,
-      liveHandles,
+      liveHandles: this.liveHandlesCount,
       liveBytes: this.liveBytes,
       peakBytes: this.peakBytes,
       doubleDropsPrevented: this.doubleDropsPrevented,
@@ -42822,6 +42887,44 @@ class ActorScheduler {
 }
 
 // src/abuya/lang/stdlib_ffi.ts
+import fs2 from "node:fs";
+import path2 from "node:path";
+var STRING_SCALAR_CACHE = [];
+function getStringScalarInfo(s) {
+  for (let i = 0;i < STRING_SCALAR_CACHE.length; i++) {
+    if (STRING_SCALAR_CACHE[i].str === s)
+      return STRING_SCALAR_CACHE[i];
+  }
+  let hasSurrogate = false;
+  for (let i = 0;i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code >= 55296 && code <= 57343) {
+      hasSurrogate = true;
+      break;
+    }
+  }
+  const chars = hasSurrogate ? [...s] : null;
+  const entry = {
+    str: s,
+    len: chars ? chars.length : s.length,
+    chars
+  };
+  if (STRING_SCALAR_CACHE.length >= 8)
+    STRING_SCALAR_CACHE.shift();
+  STRING_SCALAR_CACHE.push(entry);
+  return entry;
+}
+function fastStrLen(s) {
+  return getStringScalarInfo(s).len;
+}
+function fastCharAt(s, idx) {
+  if (idx < 0)
+    return "";
+  const info = getStringScalarInfo(s);
+  if (info.chars)
+    return info.chars[idx] ?? "";
+  return idx < s.length ? s[idx] : "";
+}
 function unwrapVal(v) {
   return v.kind === "Borrow" ? unwrapVal(v.value) : v;
 }
@@ -43581,7 +43684,7 @@ class FfiRegistry {
       effects: ["ler"],
       arity: 1,
       description: "Calculate length of string in bytes/characters.",
-      impl: ([s]) => ({ kind: "Int", value: BigInt([...toStr(s)].length) })
+      impl: ([s]) => ({ kind: "Int", value: BigInt(fastStrLen(toStr(s))) })
     });
     this.register({
       name: "kar_wach",
@@ -43777,11 +43880,7 @@ class FfiRegistry {
       effects: ["ler"],
       arity: 2,
       description: "Get character at Unicode index.",
-      impl: ([s, idx]) => {
-        const chars = [...toStr(s)];
-        const i = Number(toBigInt(idx));
-        return { kind: "Str", value: chars[i] ?? "" };
-      }
+      impl: ([s, idx]) => ({ kind: "Str", value: fastCharAt(toStr(s), Number(toBigInt(idx))) })
     });
     this.register({
       name: "code_point_at",
@@ -43790,7 +43889,8 @@ class FfiRegistry {
       arity: 2,
       description: "Get Unicode code point integer at index.",
       impl: ([s, idx]) => {
-        const cp = toStr(s).codePointAt(Number(toBigInt(idx))) ?? 0;
+        const ch = fastCharAt(toStr(s), Number(toBigInt(idx)));
+        const cp = ch ? ch.codePointAt(0) ?? 0 : 0;
         return { kind: "Int", value: BigInt(cp) };
       }
     });
@@ -43859,8 +43959,10 @@ class FfiRegistry {
         const u = unwrapVal(v);
         if (u.kind === "Array")
           return { kind: "Int", value: BigInt(u.items.length) };
+        if (u.kind === "Map")
+          return { kind: "Int", value: BigInt(u.entries.size) };
         if (u.kind === "Str")
-          return { kind: "Int", value: BigInt([...u.value].length) };
+          return { kind: "Int", value: BigInt(fastStrLen(u.value)) };
         return { kind: "Int", value: 0n };
       }
     });
@@ -43875,8 +43977,10 @@ class FfiRegistry {
         const i = Number(toBigInt(idx));
         if (u.kind === "Array")
           return u.items[i] ?? { kind: "Unit" };
+        if (u.kind === "Map")
+          return u.entries.get(toStr(idx)) ?? { kind: "Unit" };
         if (u.kind === "Str")
-          return { kind: "Str", value: [...u.value][i] ?? "" };
+          return { kind: "Str", value: fastCharAt(u.value, i) };
         return { kind: "Unit" };
       }
     });
@@ -44621,8 +44725,10 @@ class FfiRegistry {
         const u = unwrapVal(v);
         if (u.kind === "Array")
           return { kind: "Int", value: BigInt(u.items.length) };
+        if (u.kind === "Map")
+          return { kind: "Int", value: BigInt(u.entries.size) };
         if (u.kind === "Str")
-          return { kind: "Int", value: BigInt([...u.value].length) };
+          return { kind: "Int", value: BigInt(fastStrLen(u.value)) };
         return { kind: "Int", value: 0n };
       }
     });
@@ -45371,6 +45477,285 @@ class FfiRegistry {
         return msg ?? { kind: "Unit" };
       }
     });
+    this.register({
+      name: "kwan_wach",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Kwan bor mar Wach e O(1) (code unit length).",
+      impl: ([s]) => ({ kind: "Int", value: BigInt(toStr(s).length) })
+    });
+    this.register({
+      name: "wach_e",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 2,
+      description: "Kaw nukta achiel e kar Wach (O(1) charAt).",
+      impl: ([s, idx]) => {
+        const text = toStr(s);
+        const i = Number(toBigInt(idx));
+        return { kind: "Str", value: i >= 0 && i < text.length ? text[i] : "" };
+      }
+    });
+    this.register({
+      name: "sub_wach",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 3,
+      description: "Ngad Wach chakre kar start nyaka end.",
+      impl: ([s, startVal, endVal]) => {
+        const text = toStr(s);
+        const start = Math.max(0, Math.min(text.length, Number(toBigInt(startVal))));
+        const end = Math.max(start, Math.min(text.length, Number(toBigInt(endVal))));
+        return { kind: "Str", value: text.slice(start, end) };
+      }
+    });
+    this.register({
+      name: "nukta_namba",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok nukta mokwongo obed namba mar Unicode/ASCII.",
+      impl: ([s]) => {
+        const text = toStr(s);
+        return { kind: "Int", value: BigInt(text.length > 0 ? text.charCodeAt(0) : 0) };
+      }
+    });
+    this.register({
+      name: "namba_nukta",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok namba mar Unicode/ASCII obed Wach mar nukta achiel.",
+      impl: ([cp]) => {
+        const code = Number(toBigInt(cp));
+        return { kind: "Str", value: code > 0 ? String.fromCharCode(code) : "" };
+      }
+    });
+    this.register({
+      name: "wach",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok gi moro amora obed Wach.",
+      impl: ([v]) => ({ kind: "Str", value: toStr(v) })
+    });
+    this.register({
+      name: "kawo_wach",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok gi moro amora obed Wach.",
+      impl: ([v]) => ({ kind: "Str", value: toStr(v) })
+    });
+    this.register({
+      name: "namba",
+      module: "core.namba",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok gi moro amora obed Namba64.",
+      impl: ([v]) => ({ kind: "Int", value: toBigInt(v) })
+    });
+    this.register({
+      name: "kawo_namba",
+      module: "core.namba",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok gi moro amora obed Namba64.",
+      impl: ([v]) => ({ kind: "Int", value: toBigInt(v) })
+    });
+    this.register({
+      name: "kaw_e",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 2,
+      description: "Kaw gi man e kar idx mar Chan kata Wach.",
+      impl: ([col, idx]) => {
+        const u = unwrapVal(col);
+        const i = Number(toBigInt(idx));
+        if (u.kind === "Array")
+          return u.items[i] ?? { kind: "Unit" };
+        if (u.kind === "Str")
+          return { kind: "Str", value: i >= 0 && i < u.value.length ? u.value[i] : "" };
+        return { kind: "Unit" };
+      }
+    });
+    this.register({
+      name: "medo",
+      module: "core.chan",
+      effects: ["lok"],
+      arity: 2,
+      description: "Med gi e giko mar Chan.",
+      impl: ([col, item]) => {
+        const u = unwrapVal(col);
+        if (u.kind === "Array")
+          u.items.push(item);
+        return col;
+      }
+    });
+    this.register({
+      name: "ket_e",
+      module: "core.chan",
+      effects: ["lok"],
+      arity: 3,
+      description: "Ket gi manyien e kar idx mar Chan.",
+      impl: ([col, idx, val]) => {
+        const u = unwrapVal(col);
+        const i = Number(toBigInt(idx));
+        if (u.kind === "Array" && i >= 0 && i < u.items.length) {
+          u.items[i] = val;
+        }
+        return col;
+      }
+    });
+    this.register({
+      name: "karloko_los",
+      module: "core.chan",
+      effects: ["lok"],
+      arity: 0,
+      description: "Los KarLoko manyien (hash map).",
+      impl: () => ({ kind: "Map", entries: new Map })
+    });
+    this.register({
+      name: "karloko_ket",
+      module: "core.chan",
+      effects: ["lok"],
+      arity: 3,
+      description: "Ket nying kod gi e KarLoko.",
+      impl: ([m, k, v]) => {
+        const u = unwrapVal(m);
+        if (u.kind === "Map")
+          u.entries.set(toStr(k), v);
+        return m;
+      }
+    });
+    this.register({
+      name: "karloko_yud",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 3,
+      description: "Yud gi kuom KarLoko kata dwok fallback ka onge.",
+      impl: ([m, k, fallback]) => {
+        const u = unwrapVal(m);
+        if (u.kind === "Map")
+          return u.entries.get(toStr(k)) ?? fallback;
+        return fallback;
+      }
+    });
+    this.register({
+      name: "karloko_nitie",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 2,
+      description: "Non ka nying nitie e KarLoko.",
+      impl: ([m, k]) => {
+        const u = unwrapVal(m);
+        return { kind: "Bool", value: u.kind === "Map" && u.entries.has(toStr(k)) };
+      }
+    });
+    this.register({
+      name: "karloko_kwan",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 1,
+      description: "Kwan bor mar KarLoko.",
+      impl: ([m]) => {
+        const u = unwrapVal(m);
+        return { kind: "Int", value: BigInt(u.kind === "Map" ? u.entries.size : 0) };
+      }
+    });
+    this.register({
+      name: "fnv1a_wach",
+      module: "core.hash",
+      effects: ["ler"],
+      arity: 1,
+      description: "Kwan 32-bit FNV-1a hash mar Wach.",
+      impl: ([v]) => {
+        const buf = Buffer.from(toStr(v), "utf8");
+        let h = 2166136261;
+        for (let i = 0;i < buf.length; i++) {
+          h ^= buf[i];
+          h = Math.imul(h, 16777619) >>> 0;
+        }
+        return { kind: "Int", value: BigInt(h) };
+      }
+    });
+    this.register({
+      name: "piny_som",
+      module: "core.sys",
+      effects: ["nyis"],
+      arity: 1,
+      description: "Som fayil kuom piny (filesystem).",
+      impl: ([filePath]) => {
+        const p = toStr(filePath);
+        if (this.virtualFiles.has(p)) {
+          return { kind: "Str", value: this.virtualFiles.get(p) ?? "" };
+        }
+        try {
+          return { kind: "Str", value: fs2.readFileSync(p, "utf8") };
+        } catch {
+          return { kind: "Str", value: "" };
+        }
+      }
+    });
+    this.register({
+      name: "piny_ndik",
+      module: "core.sys",
+      effects: ["nyis"],
+      arity: 2,
+      description: "Ndik weche e fayil kuom piny (filesystem).",
+      impl: ([filePath, content]) => {
+        const p = toStr(filePath);
+        const data = toStr(content);
+        try {
+          fs2.mkdirSync(path2.dirname(p), { recursive: true });
+          fs2.writeFileSync(p, data, "utf8");
+          return { kind: "Bool", value: true };
+        } catch {
+          return { kind: "Bool", value: false };
+        }
+      }
+    });
+    this.register({
+      name: "piny_ndik_abyc",
+      module: "core.sys",
+      effects: ["nyis"],
+      arity: 2,
+      description: "Ndik fayil mar .abyc gi 12-byte ABYC header kod JSON payload.",
+      impl: ([filePath, jsonPayload]) => {
+        const p = toStr(filePath);
+        const payload = Buffer.from(toStr(jsonPayload), "utf8");
+        const header = Buffer.alloc(12);
+        header.write("ABYC", 0, "ascii");
+        header.writeUInt8(0, 4);
+        header.writeUInt8(1, 5);
+        header.writeUInt8(0, 6);
+        header.writeUInt8(0, 7);
+        header.writeUInt32BE(payload.length, 8);
+        try {
+          fs2.mkdirSync(path2.dirname(p), { recursive: true });
+          fs2.writeFileSync(p, Buffer.concat([header, payload]));
+          return { kind: "Bool", value: true };
+        } catch {
+          return { kind: "Bool", value: false };
+        }
+      }
+    });
+    this.register({
+      name: "piny_args",
+      module: "core.sys",
+      effects: ["ler"],
+      arity: "variadic",
+      description: "Som kwan kata nying argument mar CLI.",
+      impl: (args, ctx) => {
+        const cli = ctx.args ?? [];
+        if (args.length >= 1) {
+          const idx = Number(toBigInt(args[0]));
+          return { kind: "Str", value: idx >= 0 && idx < cli.length ? cli[idx] : "" };
+        }
+        return { kind: "Int", value: BigInt(cli.length) };
+      }
+    });
   }
 }
 
@@ -45763,6 +46148,9 @@ class AbuyaSemanticAnalyzer {
         break;
       case "Yield":
         this.checkExpr(stmt.value);
+        break;
+      case "Break":
+      case "Continue":
         break;
       case "ExprStmt":
         this.checkExpr(stmt.expr);
@@ -46203,6 +46591,7 @@ class SsaFnBuilder {
   activeVars = new Map;
   currentLine = 1;
   scopeBindings = [[]];
+  loopStack = [];
   constructor(name, params, effects, isCoroutine) {
     this.name = name;
     this.params = params;
@@ -46272,12 +46661,23 @@ class SsaFnBuilder {
     this.scopeBindings.push([]);
   }
   trackBinding(name) {
+    if (this.scopeBindings.length === 0) {
+      this.scopeBindings.push([]);
+    }
     this.scopeBindings[this.scopeBindings.length - 1].push(name);
   }
   popScopeAndDrop() {
     const names = this.scopeBindings.pop() ?? [];
     for (let i = names.length - 1;i >= 0; i--) {
       this.emit({ op: "Drop", target: names[i], line: this.currentLine });
+    }
+  }
+  emitDropsDownTo(targetDepth) {
+    for (let d = this.scopeBindings.length - 1;d >= targetDepth; d--) {
+      const names = this.scopeBindings[d] ?? [];
+      for (let i = names.length - 1;i >= 0; i--) {
+        this.emit({ op: "Drop", target: names[i], line: this.currentLine });
+      }
     }
   }
   lowerExpr(expr) {
@@ -46607,8 +47007,10 @@ class SsaFnBuilder {
         this.link(hdrBb, exitBb);
         this.switchTo(bodyBb);
         this.pushScope();
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: hdrBb.label });
         for (const s of stmt.body)
           this.lowerStmt(s);
+        this.loopStack.pop();
         const bodyEnd = this.cur;
         const bodySnap = this.snapshot();
         const bodyLive = !this.hasTerminator(bodyEnd);
@@ -46672,8 +47074,10 @@ class SsaFnBuilder {
         this.link(hdrBb, exitBb);
         this.switchTo(bodyBb);
         this.pushScope();
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: hdrBb.label });
         for (const s of stmt.body)
           this.lowerStmt(s);
+        this.loopStack.pop();
         const bodyEnd = this.cur;
         const bodyLive = !this.hasTerminator(bodyEnd);
         if (bodyLive) {
@@ -46746,8 +47150,10 @@ class SsaFnBuilder {
         const elemVar = this.newVar(stmt.variable);
         this.emit({ op: "Call", dest: elemVar, callee: "__index", args: [iter, curIdx], line: this.currentLine });
         this.trackBinding(stmt.variable);
+        this.loopStack.push({ breakBb: exitBb.label, continueBb: hdrBb.label });
         for (const s of stmt.body)
           this.lowerStmt(s);
+        this.loopStack.pop();
         const bodyEnd = this.cur;
         const bodyLive = !this.hasTerminator(bodyEnd);
         if (bodyLive) {
@@ -46781,13 +47187,27 @@ class SsaFnBuilder {
       }
       case "Return": {
         const val = stmt.value ? this.lowerExpr(stmt.value) : null;
-        this.popScopeAndDrop();
+        this.emitDropsDownTo(0);
         this.emit({ op: "Return", src: val, line: this.currentLine });
         break;
       }
       case "Yield": {
         const val = this.lowerExpr(stmt.value);
         this.emit({ op: "Yield", src: val, line: this.currentLine });
+        break;
+      }
+      case "Break": {
+        const top = this.loopStack[this.loopStack.length - 1];
+        if (top) {
+          this.emit({ op: "Jump", targetBb: top.breakBb, line: this.currentLine });
+        }
+        break;
+      }
+      case "Continue": {
+        const top = this.loopStack[this.loopStack.length - 1];
+        if (top) {
+          this.emit({ op: "Jump", targetBb: top.continueBb, line: this.currentLine });
+        }
         break;
       }
       case "ExprStmt":
@@ -47840,9 +48260,10 @@ class RegisterVm {
     }
     const stdout = [];
     const maxSteps = options.maxSteps ?? 1e5;
+    const cliArgs = options.args ?? [];
     let steps = 0;
     try {
-      const result = this.executeFunction(entry, [], 0, stdout, appPreview, () => ++steps, maxSteps, options.traceHook);
+      const result = this.executeFunction(entry, [], 0, stdout, appPreview, () => ++steps, maxSteps, cliArgs, options.traceHook);
       this.memory.dropScope(0, steps);
       return {
         ok: true,
@@ -47867,7 +48288,7 @@ class RegisterVm {
       };
     }
   }
-  executeFunction(fn, args, depth, stdout, appPreview, nextStep, maxSteps, traceHook) {
+  executeFunction(fn, args, depth, stdout, appPreview, nextStep, maxSteps, cliArgs, traceHook) {
     this.capabilities.requireAll(fn.effects, `fn ${fn.name}`);
     const regs = new Array(Math.max(1, fn.registerCount)).fill({ kind: "Unit" });
     fn.paramRegs.forEach((regIdx, i) => {
@@ -47964,7 +48385,7 @@ class RegisterVm {
           const callArgs = inst.args.map((r) => regs[r]);
           const targetFn = this.fnMap.get(inst.callee);
           if (targetFn) {
-            const sub = this.executeFunction(targetFn, callArgs, depth + 1, stdout, appPreview, nextStep, maxSteps, traceHook);
+            const sub = this.executeFunction(targetFn, callArgs, depth + 1, stdout, appPreview, nextStep, maxSteps, cliArgs, traceHook);
             regs[inst.dst] = sub.value;
             if (sub.paused)
               return { value: sub.value, paused: true };
@@ -47973,7 +48394,8 @@ class RegisterVm {
               capabilities: this.capabilities,
               stdout,
               appPreview,
-              actors: this.scheduler
+              actors: this.scheduler,
+              args: cliArgs
             });
           } else if (inst.callee.startsWith("__field_")) {
             regs[inst.dst] = { kind: "Unit" };
@@ -48109,16 +48531,16 @@ function evalBinOp(op, rawL, rawR) {
 }
 
 // src/abuya/messages.ts
-import fs2 from "node:fs";
-import path2 from "node:path";
-var CATALOG_PATH = path2.resolve(process.cwd(), "terminology", "messages.json");
+import fs3 from "node:fs";
+import path3 from "node:path";
+var CATALOG_PATH = path3.resolve(process.cwd(), "terminology", "messages.json");
 var cachedCatalog;
 var regexCache = new Map;
 function loadCatalog() {
   if (cachedCatalog !== undefined)
     return cachedCatalog;
   try {
-    cachedCatalog = JSON.parse(fs2.readFileSync(CATALOG_PATH, "utf-8"));
+    cachedCatalog = JSON.parse(fs3.readFileSync(CATALOG_PATH, "utf-8"));
   } catch {
     cachedCatalog = null;
   }
@@ -48403,16 +48825,16 @@ class AbuyaError extends Error {
 }
 
 // src/abuya/lexer.ts
-import fs3 from "node:fs";
-import path3 from "node:path";
-var VOCAB_PATH = path3.resolve(process.cwd(), "terminology", "vocabulary.json");
+import fs4 from "node:fs";
+import path4 from "node:path";
+var VOCAB_PATH = path4.resolve(process.cwd(), "terminology", "vocabulary.json");
 var I64_MAX = (1n << 63n) - 1n;
 var I64_MIN = -(1n << 63n);
 var cachedVocabFile = null;
 function readVocabFile(vocabPath) {
   if (!vocabPath && cachedVocabFile)
     return cachedVocabFile;
-  const data = JSON.parse(fs3.readFileSync(vocabPath || VOCAB_PATH, "utf-8"));
+  const data = JSON.parse(fs4.readFileSync(vocabPath || VOCAB_PATH, "utf-8"));
   if (!vocabPath)
     cachedVocabFile = data;
   return data;
@@ -50228,9 +50650,9 @@ class Analyzer {
 
 // src/abuya/compiler.ts
 import { execFileSync } from "node:child_process";
-import fs4 from "node:fs";
+import fs5 from "node:fs";
 import os from "node:os";
-import path4 from "node:path";
+import path5 from "node:path";
 
 // src/abuya/ssa.ts
 class SsaFnBuilder2 {
@@ -52167,13 +52589,13 @@ function compileToLLVM(prog) {
 }
 function validateLLVMIR(ir, options = {}) {
   const timeout = options.timeoutMs ?? 5000;
-  const tmpDir = fs4.mkdtempSync(path4.join(os.tmpdir(), "abuya-llvm-"));
-  const llPath = path4.join(tmpDir, "module.ll");
-  const bcPath = path4.join(tmpDir, "module.bc");
-  const binPath = path4.join(tmpDir, "module.out");
+  const tmpDir = fs5.mkdtempSync(path5.join(os.tmpdir(), "abuya-llvm-"));
+  const llPath = path5.join(tmpDir, "module.ll");
+  const bcPath = path5.join(tmpDir, "module.bc");
+  const binPath = path5.join(tmpDir, "module.out");
   const tools = [];
   try {
-    fs4.writeFileSync(llPath, ir, "utf-8");
+    fs5.writeFileSync(llPath, ir, "utf-8");
     try {
       execFileSync("llvm-as", [llPath, "-o", bcPath], { stdio: "pipe", timeout });
       tools.push("llvm-as");
@@ -52245,17 +52667,17 @@ function validateLLVMIR(ir, options = {}) {
     }
     return { available: true, verified: true, tools, stdout, exitCode };
   } finally {
-    fs4.rmSync(tmpDir, { recursive: true, force: true });
+    fs5.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
 // src/abuya/vm.ts
-import fs7 from "node:fs";
-import path6 from "node:path";
+import fs8 from "node:fs";
+import path7 from "node:path";
 
 // src/abuya/interpreter.ts
-import fs6 from "node:fs";
-import path5 from "node:path";
+import fs7 from "node:fs";
+import path6 from "node:path";
 
 // src/abuya/runtime.ts
 class BreakSig {
@@ -52972,7 +53394,7 @@ function valuesEqual(l, r) {
 }
 
 // src/abuya/stdlib.ts
-import fs5 from "node:fs";
+import fs6 from "node:fs";
 import { createRequire as createRequire2 } from "node:module";
 var require2 = createRequire2(import.meta.url);
 function rt(msg) {
@@ -54344,7 +54766,7 @@ function addFs(env, interp) {
   put(env, "read_text", 1, 1, (a) => {
     needPerm(interp, "fs");
     try {
-      return fs5.readFileSync(needStr(a[0], "read_text"), "utf-8");
+      return fs6.readFileSync(needStr(a[0], "read_text"), "utf-8");
     } catch (e) {
       throw rt(`file error: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -54352,7 +54774,7 @@ function addFs(env, interp) {
   put(env, "write_text", 2, 2, (a) => {
     needPerm(interp, "fs");
     try {
-      fs5.writeFileSync(needStr(a[0], "write_text"), needStr(a[1], "write_text"), "utf-8");
+      fs6.writeFileSync(needStr(a[0], "write_text"), needStr(a[1], "write_text"), "utf-8");
       return null;
     } catch (e) {
       throw rt(`file error: ${e instanceof Error ? e.message : String(e)}`);
@@ -54360,7 +54782,7 @@ function addFs(env, interp) {
   });
   put(env, "exists", 1, 1, (a) => {
     needPerm(interp, "fs");
-    return fs5.existsSync(needStr(a[0], "exists"));
+    return fs6.existsSync(needStr(a[0], "exists"));
   });
 }
 function addDb(env, interp) {
@@ -55832,7 +56254,7 @@ class Interpreter {
       env.vars.set(s.alias, [mod, true]);
       return;
     }
-    const p = path5.resolve(this.baseDir, s.path);
+    const p = path6.resolve(this.baseDir, s.path);
     if (this.loading.includes(p)) {
       throw this.err(s, `circular import of '${s.path}'`);
     }
@@ -55840,7 +56262,7 @@ class Interpreter {
     if (!mod) {
       let src;
       try {
-        src = fs6.readFileSync(p, "utf-8");
+        src = fs7.readFileSync(p, "utf-8");
       } catch (ex) {
         throw this.err(s, `cannot read module '${s.path}': ${ex instanceof Error ? ex.message : String(ex)}`);
       }
@@ -55851,7 +56273,7 @@ class Interpreter {
         if (an.errors.length > 0)
           throw an.errors[0];
         const sub = new Interpreter(this.out, this.budget);
-        sub.baseDir = path5.dirname(p);
+        sub.baseDir = path6.dirname(p);
         sub.moduleCache = this.moduleCache;
         sub.loading = this.loading;
         sub.permissions = this.permissions;
@@ -57667,14 +58089,14 @@ class BytecodeVM {
       env.vars.set(alias, [mod, true]);
       return;
     }
-    const full = path6.resolve(this.baseDir, modPath);
+    const full = path7.resolve(this.baseDir, modPath);
     let mod = this.moduleCache.get(full);
     if (!mod) {
       if (this.loading.includes(full))
         throw this.err(pos, `circular import involving '${modPath}'`);
       let src;
       try {
-        src = fs7.readFileSync(full, "utf-8");
+        src = fs8.readFileSync(full, "utf-8");
       } catch (ex) {
         throw this.err(pos, `cannot read module '${modPath}': ${ex instanceof Error ? ex.message : String(ex)}`);
       }
@@ -57685,7 +58107,7 @@ class BytecodeVM {
         throw an.errors[0];
       const chunk = compileToBytecode(prog, modPath);
       const sub = new BytecodeVM(this.out, this.timeoutSec);
-      sub.baseDir = path6.dirname(full);
+      sub.baseDir = path7.dirname(full);
       sub.moduleCache = this.moduleCache;
       sub.loading = [...this.loading, full];
       sub.permissions = this.permissions;
@@ -58480,13 +58902,13 @@ async function runBytecode(src, options = {}) {
 }
 
 // src/ide/lspBridge.ts
-import fs9 from "node:fs";
+import fs10 from "node:fs";
 import { spawn } from "node:child_process";
-import path8 from "node:path";
+import path9 from "node:path";
 
 // src/abuya/lang/lsp.ts
-import fs8 from "node:fs";
-import path7 from "node:path";
+import fs9 from "node:fs";
+import path8 from "node:path";
 
 // src/abuya/lang/spec.ts
 var ABUYA_LANGUAGE_IDENTITY = {
@@ -58645,7 +59067,7 @@ class AbuyaLspServer {
     this.docs.delete(uri);
   }
   indexWorkspace(rootDir, maxFiles = 120) {
-    if (!rootDir || !fs8.existsSync(rootDir))
+    if (!rootDir || !fs9.existsSync(rootDir))
       return 0;
     const files = [];
     const walk = (dir) => {
@@ -58653,7 +59075,7 @@ class AbuyaLspServer {
         return;
       let entries;
       try {
-        entries = fs8.readdirSync(dir, { withFileTypes: true });
+        entries = fs9.readdirSync(dir, { withFileTypes: true });
       } catch {
         return;
       }
@@ -58662,7 +59084,7 @@ class AbuyaLspServer {
           return;
         if (SKIP_DIRS.has(ent.name))
           continue;
-        const full = path7.join(dir, ent.name);
+        const full = path8.join(dir, ent.name);
         if (ent.isDirectory()) {
           walk(full);
         } else if (ent.isFile() && (ent.name.endsWith(".aby") || ent.name.endsWith(".abu"))) {
@@ -58674,9 +59096,9 @@ class AbuyaLspServer {
     let indexed = 0;
     for (const absPath of files) {
       try {
-        const rel = path7.relative(rootDir, absPath).replace(/\\/g, "/");
+        const rel = path8.relative(rootDir, absPath).replace(/\\/g, "/");
         const uri = `inmemory://workspace/${rel}`;
-        const text = fs8.readFileSync(absPath, "utf-8");
+        const text = fs9.readFileSync(absPath, "utf-8");
         this.analyzeAndStore(uri, text, 1, false);
         indexed += 1;
       } catch {}
@@ -59025,17 +59447,17 @@ function toLspDiag(severity, code, message, span, hint) {
 
 // src/ide/lspBridge.ts
 function resolveDefaultLspCommand(rootDir) {
-  const cliMjs = path8.join(rootDir, "cli.mjs");
-  if (fs9.existsSync(cliMjs)) {
+  const cliMjs = path9.join(rootDir, "cli.mjs");
+  if (fs10.existsSync(cliMjs)) {
     return [process.execPath, cliMjs, "lsp"];
   }
-  const tsxBin = path8.join(rootDir, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
-  const cliTs = path8.join(rootDir, "src", "cli.ts");
-  if (fs9.existsSync(tsxBin) && fs9.existsSync(cliTs)) {
+  const tsxBin = path9.join(rootDir, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
+  const cliTs = path9.join(rootDir, "src", "cli.ts");
+  if (fs10.existsSync(tsxBin) && fs10.existsSync(cliTs)) {
     return [tsxBin, cliTs, "lsp"];
   }
-  const distCli = path8.join(rootDir, "dist", "cli.js");
-  if (fs9.existsSync(distCli)) {
+  const distCli = path9.join(rootDir, "dist", "cli.js");
+  if (fs10.existsSync(distCli)) {
     return [process.execPath, distCli, "lsp"];
   }
   return [tsxBin, cliTs, "lsp"];
@@ -59347,8 +59769,8 @@ ${json}`);
 // src/ide/installerBuilder.ts
 var import_jszip = __toESM(require_lib6(), 1);
 import { execFileSync as execFileSync2 } from "node:child_process";
-import fs10 from "node:fs";
-import path9 from "node:path";
+import fs11 from "node:fs";
+import path10 from "node:path";
 var VALID_PLATFORMS = new Set(["windows", "mac", "linux", "android", "ios"]);
 function isInstallerPlatform(val) {
   return VALID_PLATFORMS.has(val);
@@ -59403,7 +59825,7 @@ var PLATFORM_DEFINITIONS = {
 function findExecutable(candidates) {
   for (const cand of candidates) {
     if (cand.includes("/")) {
-      if (fs10.existsSync(cand))
+      if (fs11.existsSync(cand))
         return cand;
     } else {
       try {
@@ -59417,35 +59839,35 @@ function findExecutable(candidates) {
 }
 function getMtimeMs(filePath) {
   try {
-    return fs10.statSync(filePath).mtimeMs;
+    return fs11.statSync(filePath).mtimeMs;
   } catch {
     return 0;
   }
 }
 function copyDirRecursive(srcDir, dstDir) {
-  if (!fs10.existsSync(srcDir))
+  if (!fs11.existsSync(srcDir))
     return;
-  fs10.mkdirSync(dstDir, { recursive: true });
-  for (const ent of fs10.readdirSync(srcDir, { withFileTypes: true })) {
-    const src = path9.join(srcDir, ent.name);
-    const dst = path9.join(dstDir, ent.name);
+  fs11.mkdirSync(dstDir, { recursive: true });
+  for (const ent of fs11.readdirSync(srcDir, { withFileTypes: true })) {
+    const src = path10.join(srcDir, ent.name);
+    const dst = path10.join(dstDir, ent.name);
     if (ent.isDirectory()) {
       copyDirRecursive(src, dst);
     } else if (ent.isFile()) {
-      fs10.copyFileSync(src, dst);
+      fs11.copyFileSync(src, dst);
     }
   }
 }
 function addDirectoryToZip(zip, localDir, zipPrefix, defaultMode = 420) {
-  if (!fs10.existsSync(localDir))
+  if (!fs11.existsSync(localDir))
     return;
-  for (const ent of fs10.readdirSync(localDir, { withFileTypes: true })) {
-    const abs = path9.join(localDir, ent.name);
+  for (const ent of fs11.readdirSync(localDir, { withFileTypes: true })) {
+    const abs = path10.join(localDir, ent.name);
     const rel = zipPrefix ? `${zipPrefix}/${ent.name}` : ent.name;
     if (ent.isDirectory()) {
       addDirectoryToZip(zip, abs, rel, defaultMode);
     } else if (ent.isFile()) {
-      const data = fs10.readFileSync(abs);
+      const data = fs11.readFileSync(abs);
       const isExec = ent.name.endsWith(".mjs") || ent.name.endsWith(".sh") || ent.name.endsWith(".command");
       zip.file(rel, data, {
         unixPermissions: isExec ? 493 : defaultMode
@@ -59454,58 +59876,58 @@ function addDirectoryToZip(zip, localDir, zipPrefix, defaultMode = 420) {
   }
 }
 function ensureRuntimePayload(rootDir) {
-  const releaseDir = path9.join(rootDir, "release");
-  const cacheDir = path9.join(releaseDir, ".runtime-cache");
-  const payloadDir = path9.join(cacheDir, "payload");
-  fs10.mkdirSync(payloadDir, { recursive: true });
-  const clientIndex = path9.join(rootDir, "dist", "client", "index.html");
-  if (!fs10.existsSync(clientIndex)) {
+  const releaseDir = path10.join(rootDir, "release");
+  const cacheDir = path10.join(releaseDir, ".runtime-cache");
+  const payloadDir = path10.join(cacheDir, "payload");
+  fs11.mkdirSync(payloadDir, { recursive: true });
+  const clientIndex = path10.join(rootDir, "dist", "client", "index.html");
+  if (!fs11.existsSync(clientIndex)) {
     const npxBin = findExecutable(["npx", "/usr/local/bin/npx", "/usr/bin/npx"]);
     if (npxBin) {
       execFileSync2(npxBin, ["vite", "build"], { cwd: rootDir, stdio: "pipe" });
     }
   }
-  const serverMjs = path9.join(payloadDir, "server.mjs");
-  const cliMjs = path9.join(payloadDir, "cli.mjs");
-  const stampPath = path9.join(cacheDir, ".build-stamp");
-  const newestSourceMtime = Math.max(getMtimeMs(path9.join(rootDir, "src", "server.ts")), getMtimeMs(path9.join(rootDir, "src", "cli.ts")), getMtimeMs(path9.join(rootDir, "src", "ide", "ideRoutes.ts")), getMtimeMs(path9.join(rootDir, "src", "ide", "lspBridge.ts")), getMtimeMs(path9.join(rootDir, "src", "ide", "extensionInstaller.ts")), getMtimeMs(clientIndex));
+  const serverMjs = path10.join(payloadDir, "server.mjs");
+  const cliMjs = path10.join(payloadDir, "cli.mjs");
+  const stampPath = path10.join(cacheDir, ".build-stamp");
+  const newestSourceMtime = Math.max(getMtimeMs(path10.join(rootDir, "src", "server.ts")), getMtimeMs(path10.join(rootDir, "src", "cli.ts")), getMtimeMs(path10.join(rootDir, "src", "ide", "ideRoutes.ts")), getMtimeMs(path10.join(rootDir, "src", "ide", "lspBridge.ts")), getMtimeMs(path10.join(rootDir, "src", "ide", "extensionInstaller.ts")), getMtimeMs(clientIndex));
   const cachedMtime = getMtimeMs(stampPath);
-  const needsRebuild = !fs10.existsSync(serverMjs) || !fs10.existsSync(cliMjs) || !fs10.existsSync(path9.join(payloadDir, "dist", "client", "index.html")) || newestSourceMtime > cachedMtime;
+  const needsRebuild = !fs11.existsSync(serverMjs) || !fs11.existsSync(cliMjs) || !fs11.existsSync(path10.join(payloadDir, "dist", "client", "index.html")) || newestSourceMtime > cachedMtime;
   if (!needsRebuild) {
     return payloadDir;
   }
-  fs10.rmSync(payloadDir, { recursive: true, force: true });
-  fs10.mkdirSync(payloadDir, { recursive: true });
+  fs11.rmSync(payloadDir, { recursive: true, force: true });
+  fs11.mkdirSync(payloadDir, { recursive: true });
   const bunBin = findExecutable(["/usr/local/bin/bun", "bun"]);
   if (bunBin) {
-    execFileSync2(bunBin, ["build", path9.join(rootDir, "src", "server.ts"), "--target=node", "--external=vite", "--outfile", serverMjs], { cwd: rootDir, stdio: "pipe" });
-    execFileSync2(bunBin, ["build", path9.join(rootDir, "src", "cli.ts"), "--target=node", "--outfile", cliMjs], { cwd: rootDir, stdio: "pipe" });
+    execFileSync2(bunBin, ["build", path10.join(rootDir, "src", "server.ts"), "--target=node", "--external=vite", "--outfile", serverMjs], { cwd: rootDir, stdio: "pipe" });
+    execFileSync2(bunBin, ["build", path10.join(rootDir, "src", "cli.ts"), "--target=node", "--outfile", cliMjs], { cwd: rootDir, stdio: "pipe" });
   } else {
-    const distServer = path9.join(rootDir, "dist", "server.js");
-    const distCli = path9.join(rootDir, "dist", "cli.js");
-    if (fs10.existsSync(distServer))
-      fs10.copyFileSync(distServer, serverMjs);
-    if (fs10.existsSync(distCli))
-      fs10.copyFileSync(distCli, cliMjs);
+    const distServer = path10.join(rootDir, "dist", "server.js");
+    const distCli = path10.join(rootDir, "dist", "cli.js");
+    if (fs11.existsSync(distServer))
+      fs11.copyFileSync(distServer, serverMjs);
+    if (fs11.existsSync(distCli))
+      fs11.copyFileSync(distCli, cliMjs);
   }
-  copyDirRecursive(path9.join(rootDir, "dist", "client"), path9.join(payloadDir, "dist", "client"));
-  copyDirRecursive(path9.join(rootDir, "dist-electron"), path9.join(payloadDir, "dist-electron"));
-  copyDirRecursive(path9.join(rootDir, "terminology"), path9.join(payloadDir, "terminology"));
-  copyDirRecursive(path9.join(rootDir, "examples"), path9.join(payloadDir, "examples"));
-  copyDirRecursive(path9.join(rootDir, "ide", "themes"), path9.join(payloadDir, "ide", "themes"));
-  const docSrc = path9.join(rootDir, "docs", "ABUYA_PHASE1_SPEC.md");
-  if (fs10.existsSync(docSrc)) {
-    fs10.mkdirSync(path9.join(payloadDir, "docs"), { recursive: true });
-    fs10.copyFileSync(docSrc, path9.join(payloadDir, "docs", "ABUYA_PHASE1_SPEC.md"));
+  copyDirRecursive(path10.join(rootDir, "dist", "client"), path10.join(payloadDir, "dist", "client"));
+  copyDirRecursive(path10.join(rootDir, "dist-electron"), path10.join(payloadDir, "dist-electron"));
+  copyDirRecursive(path10.join(rootDir, "terminology"), path10.join(payloadDir, "terminology"));
+  copyDirRecursive(path10.join(rootDir, "examples"), path10.join(payloadDir, "examples"));
+  copyDirRecursive(path10.join(rootDir, "ide", "themes"), path10.join(payloadDir, "ide", "themes"));
+  const docSrc = path10.join(rootDir, "docs", "ABUYA_PHASE1_SPEC.md");
+  if (fs11.existsSync(docSrc)) {
+    fs11.mkdirSync(path10.join(payloadDir, "docs"), { recursive: true });
+    fs11.copyFileSync(docSrc, path10.join(payloadDir, "docs", "ABUYA_PHASE1_SPEC.md"));
   }
   for (const singleFile of ["Abuya.toml", "electron-builder.json", "LICENSE", "README.md"]) {
-    const src = path9.join(rootDir, singleFile);
-    if (fs10.existsSync(src)) {
-      fs10.copyFileSync(src, path9.join(payloadDir, singleFile));
+    const src = path10.join(rootDir, singleFile);
+    if (fs11.existsSync(src)) {
+      fs11.copyFileSync(src, path10.join(payloadDir, singleFile));
     }
   }
-  const rootPkg = JSON.parse(fs10.readFileSync(path9.join(rootDir, "package.json"), "utf-8"));
-  fs10.writeFileSync(path9.join(payloadDir, "package.json"), JSON.stringify({
+  const rootPkg = JSON.parse(fs11.readFileSync(path10.join(rootDir, "package.json"), "utf-8"));
+  fs11.writeFileSync(path10.join(payloadDir, "package.json"), JSON.stringify({
     name: rootPkg.name ?? "abuya",
     version: rootPkg.version ?? "0.1.0",
     type: "module",
@@ -59516,14 +59938,14 @@ function ensureRuntimePayload(rootDir) {
       abuya: "node cli.mjs"
     }
   }, null, 2), "utf-8");
-  const iconPng = path9.join(rootDir, "ide", "public", "pwa-512x512.png");
-  const iconSvg = path9.join(rootDir, "ide", "public", "icon.svg");
-  fs10.mkdirSync(path9.join(payloadDir, "assets"), { recursive: true });
-  if (fs10.existsSync(iconPng))
-    fs10.copyFileSync(iconPng, path9.join(payloadDir, "assets", "abuya-studio.png"));
-  if (fs10.existsSync(iconSvg))
-    fs10.copyFileSync(iconSvg, path9.join(payloadDir, "assets", "abuya-studio.svg"));
-  fs10.writeFileSync(stampPath, String(Date.now()), "utf-8");
+  const iconPng = path10.join(rootDir, "ide", "public", "pwa-512x512.png");
+  const iconSvg = path10.join(rootDir, "ide", "public", "icon.svg");
+  fs11.mkdirSync(path10.join(payloadDir, "assets"), { recursive: true });
+  if (fs11.existsSync(iconPng))
+    fs11.copyFileSync(iconPng, path10.join(payloadDir, "assets", "abuya-studio.png"));
+  if (fs11.existsSync(iconSvg))
+    fs11.copyFileSync(iconSvg, path10.join(payloadDir, "assets", "abuya-studio.svg"));
+  fs11.writeFileSync(stampPath, String(Date.now()), "utf-8");
   return payloadDir;
 }
 async function buildLinuxDeb(rootDir, payloadDir, outPath) {
@@ -59531,22 +59953,22 @@ async function buildLinuxDeb(rootDir, payloadDir, outPath) {
   if (!dpkgDeb) {
     throw new Error("dpkg-deb not installed on build host");
   }
-  const staging = path9.join(rootDir, "release", ".deb-staging");
-  fs10.rmSync(staging, { recursive: true, force: true });
-  const debianDir = path9.join(staging, "DEBIAN");
-  const optAppDir = path9.join(staging, "opt", "abuya-studio");
-  const binDir = path9.join(staging, "usr", "local", "bin");
-  const appsDir = path9.join(staging, "usr", "share", "applications");
-  const pngIconDir = path9.join(staging, "usr", "share", "icons", "hicolor", "512x512", "apps");
-  const svgIconDir = path9.join(staging, "usr", "share", "icons", "hicolor", "scalable", "apps");
-  fs10.mkdirSync(debianDir, { recursive: true });
-  fs10.mkdirSync(optAppDir, { recursive: true });
-  fs10.mkdirSync(binDir, { recursive: true });
-  fs10.mkdirSync(appsDir, { recursive: true });
-  fs10.mkdirSync(pngIconDir, { recursive: true });
-  fs10.mkdirSync(svgIconDir, { recursive: true });
+  const staging = path10.join(rootDir, "release", ".deb-staging");
+  fs11.rmSync(staging, { recursive: true, force: true });
+  const debianDir = path10.join(staging, "DEBIAN");
+  const optAppDir = path10.join(staging, "opt", "abuya-studio");
+  const binDir = path10.join(staging, "usr", "local", "bin");
+  const appsDir = path10.join(staging, "usr", "share", "applications");
+  const pngIconDir = path10.join(staging, "usr", "share", "icons", "hicolor", "512x512", "apps");
+  const svgIconDir = path10.join(staging, "usr", "share", "icons", "hicolor", "scalable", "apps");
+  fs11.mkdirSync(debianDir, { recursive: true });
+  fs11.mkdirSync(optAppDir, { recursive: true });
+  fs11.mkdirSync(binDir, { recursive: true });
+  fs11.mkdirSync(appsDir, { recursive: true });
+  fs11.mkdirSync(pngIconDir, { recursive: true });
+  fs11.mkdirSync(svgIconDir, { recursive: true });
   copyDirRecursive(payloadDir, optAppDir);
-  fs10.writeFileSync(path9.join(debianDir, "control"), [
+  fs11.writeFileSync(path10.join(debianDir, "control"), [
     "Package: abuya-studio",
     "Version: 0.1.0",
     "Section: devel",
@@ -59560,8 +59982,8 @@ async function buildLinuxDeb(rootDir, payloadDir, outPath) {
     ""
   ].join(`
 `), "utf-8");
-  const postinstPath = path9.join(debianDir, "postinst");
-  fs10.writeFileSync(postinstPath, [
+  const postinstPath = path10.join(debianDir, "postinst");
+  fs11.writeFileSync(postinstPath, [
     "#!/usr/bin/env bash",
     "set -e",
     "chmod +x /usr/local/bin/abuya-studio /usr/local/bin/abuya /opt/abuya-studio/cli.mjs /opt/abuya-studio/server.mjs || true",
@@ -59571,9 +59993,9 @@ async function buildLinuxDeb(rootDir, payloadDir, outPath) {
     ""
   ].join(`
 `), "utf-8");
-  fs10.chmodSync(postinstPath, 493);
-  const studioLauncher = path9.join(binDir, "abuya-studio");
-  fs10.writeFileSync(studioLauncher, [
+  fs11.chmodSync(postinstPath, 493);
+  const studioLauncher = path10.join(binDir, "abuya-studio");
+  fs11.writeFileSync(studioLauncher, [
     "#!/usr/bin/env bash",
     "set -e",
     'PORT="${ABUYA_IDE_PORT:-3000}"',
@@ -59617,12 +60039,12 @@ async function buildLinuxDeb(rootDir, payloadDir, outPath) {
     ""
   ].join(`
 `), "utf-8");
-  fs10.chmodSync(studioLauncher, 493);
-  const cliLauncher = path9.join(binDir, "abuya");
-  fs10.writeFileSync(cliLauncher, ["#!/usr/bin/env bash", 'exec node /opt/abuya-studio/cli.mjs "$@"', ""].join(`
+  fs11.chmodSync(studioLauncher, 493);
+  const cliLauncher = path10.join(binDir, "abuya");
+  fs11.writeFileSync(cliLauncher, ["#!/usr/bin/env bash", 'exec node /opt/abuya-studio/cli.mjs "$@"', ""].join(`
 `), "utf-8");
-  fs10.chmodSync(cliLauncher, 493);
-  fs10.writeFileSync(path9.join(appsDir, "abuya-studio.desktop"), [
+  fs11.chmodSync(cliLauncher, 493);
+  fs11.writeFileSync(path10.join(appsDir, "abuya-studio.desktop"), [
     "[Desktop Entry]",
     "Type=Application",
     "Name=Abuya Studio",
@@ -59636,14 +60058,14 @@ async function buildLinuxDeb(rootDir, payloadDir, outPath) {
     ""
   ].join(`
 `), "utf-8");
-  const pngSrc = path9.join(payloadDir, "assets", "abuya-studio.png");
-  const svgSrc = path9.join(payloadDir, "assets", "abuya-studio.svg");
-  if (fs10.existsSync(pngSrc))
-    fs10.copyFileSync(pngSrc, path9.join(pngIconDir, "abuya-studio.png"));
-  if (fs10.existsSync(svgSrc))
-    fs10.copyFileSync(svgSrc, path9.join(svgIconDir, "abuya-studio.svg"));
+  const pngSrc = path10.join(payloadDir, "assets", "abuya-studio.png");
+  const svgSrc = path10.join(payloadDir, "assets", "abuya-studio.svg");
+  if (fs11.existsSync(pngSrc))
+    fs11.copyFileSync(pngSrc, path10.join(pngIconDir, "abuya-studio.png"));
+  if (fs11.existsSync(svgSrc))
+    fs11.copyFileSync(svgSrc, path10.join(svgIconDir, "abuya-studio.svg"));
   execFileSync2(dpkgDeb, ["--build", "--root-owner-group", staging, outPath], { stdio: "pipe" });
-  fs10.rmSync(staging, { recursive: true, force: true });
+  fs11.rmSync(staging, { recursive: true, force: true });
 }
 async function buildWindowsZip(payloadDir, outPath) {
   const zip = new import_jszip.default;
@@ -59723,7 +60145,7 @@ async function buildWindowsZip(payloadDir, outPath) {
 `));
   addDirectoryToZip(zip, payloadDir, `${root}/app`);
   const buf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } });
-  fs10.writeFileSync(outPath, buf);
+  fs11.writeFileSync(outPath, buf);
 }
 async function buildMacZip(payloadDir, outPath) {
   const zip = new import_jszip.default;
@@ -59820,16 +60242,16 @@ async function buildMacZip(payloadDir, outPath) {
     compression: "DEFLATE",
     compressionOptions: { level: 6 }
   });
-  fs10.writeFileSync(outPath, buf);
+  fs11.writeFileSync(outPath, buf);
 }
 async function buildMobileZip(platform, payloadDir, outPath) {
   const zip = new import_jszip.default;
   const root = platform === "android" ? "AbuyaStudio-Android-PWA" : "AbuyaStudio-iOS-PWA";
-  addDirectoryToZip(zip, path9.join(payloadDir, "dist", "client"), `${root}/www`);
-  addDirectoryToZip(zip, path9.join(payloadDir, "examples"), `${root}/examples`);
-  const specSrc = path9.join(payloadDir, "docs", "ABUYA_PHASE1_SPEC.md");
-  if (fs10.existsSync(specSrc)) {
-    zip.file(`${root}/ABUYA_PHASE1_SPEC.md`, fs10.readFileSync(specSrc));
+  addDirectoryToZip(zip, path10.join(payloadDir, "dist", "client"), `${root}/www`);
+  addDirectoryToZip(zip, path10.join(payloadDir, "examples"), `${root}/examples`);
+  const specSrc = path10.join(payloadDir, "docs", "ABUYA_PHASE1_SPEC.md");
+  if (fs11.existsSync(specSrc)) {
+    zip.file(`${root}/ABUYA_PHASE1_SPEC.md`, fs11.readFileSync(specSrc));
   }
   zip.file(`${root}/INSTALL.txt`, platform === "android" ? [
     "ABUYA STUDIO — ANDROID OFFLINE APP BUNDLE",
@@ -59855,17 +60277,17 @@ async function buildMobileZip(platform, payloadDir, outPath) {
   ].join(`
 `));
   const buf = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", compressionOptions: { level: 6 } });
-  fs10.writeFileSync(outPath, buf);
+  fs11.writeFileSync(outPath, buf);
 }
 async function ensureInstallerArtifact(rootDir, platform) {
   const def = PLATFORM_DEFINITIONS[platform];
-  const releaseDir = path9.join(rootDir, "release");
-  fs10.mkdirSync(releaseDir, { recursive: true });
-  const outPath = path9.join(releaseDir, def.fileName);
+  const releaseDir = path10.join(rootDir, "release");
+  fs11.mkdirSync(releaseDir, { recursive: true });
+  const outPath = path10.join(releaseDir, def.fileName);
   const payloadDir = ensureRuntimePayload(rootDir);
-  const stampMtime = getMtimeMs(path9.join(releaseDir, ".runtime-cache", ".build-stamp"));
+  const stampMtime = getMtimeMs(path10.join(releaseDir, ".runtime-cache", ".build-stamp"));
   const existingMtime = getMtimeMs(outPath);
-  if (!fs10.existsSync(outPath) || existingMtime < stampMtime) {
+  if (!fs11.existsSync(outPath) || existingMtime < stampMtime) {
     if (platform === "linux") {
       await buildLinuxDeb(rootDir, payloadDir, outPath);
     } else if (platform === "windows") {
@@ -59876,7 +60298,7 @@ async function ensureInstallerArtifact(rootDir, platform) {
       await buildMobileZip(platform, payloadDir, outPath);
     }
   }
-  const stat = fs10.statSync(outPath);
+  const stat = fs11.statSync(outPath);
   return {
     filePath: outPath,
     meta: {
@@ -59887,13 +60309,13 @@ async function ensureInstallerArtifact(rootDir, platform) {
   };
 }
 function getAllInstallerMeta(rootDir) {
-  const releaseDir = path9.join(rootDir, "release");
+  const releaseDir = path10.join(rootDir, "release");
   const dpkgAvailable = Boolean(findExecutable(["/usr/bin/dpkg-deb", "dpkg-deb"]));
   return Object.keys(PLATFORM_DEFINITIONS).map((p) => {
     const def = PLATFORM_DEFINITIONS[p];
-    const filePath = path9.join(releaseDir, def.fileName);
-    const exists = fs10.existsSync(filePath);
-    const sizeBytes = exists ? fs10.statSync(filePath).size : undefined;
+    const filePath = path10.join(releaseDir, def.fileName);
+    const exists = fs11.existsSync(filePath);
+    const sizeBytes = exists ? fs11.statSync(filePath).size : undefined;
     const ready = p === "linux" ? dpkgAvailable : true;
     return {
       ...def,
@@ -59905,16 +60327,16 @@ function getAllInstallerMeta(rootDir) {
 
 // src/ide/extensionInstaller.ts
 var import_jszip2 = __toESM(require_lib6(), 1);
-import fs11 from "node:fs";
+import fs12 from "node:fs";
 import os2 from "node:os";
-import path10 from "node:path";
+import path11 from "node:path";
 var MAX_REMOTE_BYTES = 10 * 1024 * 1024;
 function getUserExtensionDirs() {
-  const baseDir = path10.join(os2.homedir(), ".abuya-ide");
+  const baseDir = path11.join(os2.homedir(), ".abuya-ide");
   return {
     baseDir,
-    pluginDir: path10.join(baseDir, "plugins"),
-    themeDir: path10.join(baseDir, "themes")
+    pluginDir: path11.join(baseDir, "plugins"),
+    themeDir: path11.join(baseDir, "themes")
   };
 }
 function sanitizeExtensionId(raw) {
@@ -60164,8 +60586,8 @@ function parsePluginJsMetadata(code, fallbackName) {
 }
 function assertSafeArchiveEntry(relPath) {
   const clean = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
-  const norm = path10.posix.normalize(clean);
-  if (!norm || norm === "." || norm.startsWith("..") || path10.posix.isAbsolute(norm)) {
+  const norm = path11.posix.normalize(clean);
+  if (!norm || norm === "." || norm.startsWith("..") || path11.posix.isAbsolute(norm)) {
     throw new Error(`Unsafe archive entry path rejected: ${relPath}`);
   }
   return norm;
@@ -60173,17 +60595,17 @@ function assertSafeArchiveEntry(relPath) {
 function loadAllExtensions(rootDir) {
   const { pluginDir, themeDir } = getUserExtensionDirs();
   try {
-    fs11.mkdirSync(pluginDir, { recursive: true });
-    fs11.mkdirSync(themeDir, { recursive: true });
-    const entries = fs11.readdirSync(pluginDir, { withFileTypes: true });
-    const bundledSampleDir = path10.join(rootDir, "ide", "plugins", "sample-complexity-lens");
-    if (entries.length === 0 && fs11.existsSync(bundledSampleDir)) {
-      const targetSample = path10.join(pluginDir, "sample-complexity-lens");
-      fs11.mkdirSync(targetSample, { recursive: true });
+    fs12.mkdirSync(pluginDir, { recursive: true });
+    fs12.mkdirSync(themeDir, { recursive: true });
+    const entries = fs12.readdirSync(pluginDir, { withFileTypes: true });
+    const bundledSampleDir = path11.join(rootDir, "ide", "plugins", "sample-complexity-lens");
+    if (entries.length === 0 && fs12.existsSync(bundledSampleDir)) {
+      const targetSample = path11.join(pluginDir, "sample-complexity-lens");
+      fs12.mkdirSync(targetSample, { recursive: true });
       for (const f of ["manifest.json", "index.js"]) {
-        const srcFile = path10.join(bundledSampleDir, f);
-        if (fs11.existsSync(srcFile)) {
-          fs11.copyFileSync(srcFile, path10.join(targetSample, f));
+        const srcFile = path11.join(bundledSampleDir, f);
+        if (fs12.existsSync(srcFile)) {
+          fs12.copyFileSync(srcFile, path11.join(targetSample, f));
         }
       }
     }
@@ -60191,25 +60613,25 @@ function loadAllExtensions(rootDir) {
   const plugins = [];
   const seenPluginIds = new Set;
   const scanPluginDir = (dirPath, removable) => {
-    if (!fs11.existsSync(dirPath))
+    if (!fs12.existsSync(dirPath))
       return;
-    for (const ent of fs11.readdirSync(dirPath, { withFileTypes: true })) {
+    for (const ent of fs12.readdirSync(dirPath, { withFileTypes: true })) {
       if (!ent.isDirectory())
         continue;
-      const manifestPath = path10.join(dirPath, ent.name, "manifest.json");
-      if (!fs11.existsSync(manifestPath))
+      const manifestPath = path11.join(dirPath, ent.name, "manifest.json");
+      if (!fs12.existsSync(manifestPath))
         continue;
       try {
-        const manifest = JSON.parse(fs11.readFileSync(manifestPath, "utf-8"));
+        const manifest = JSON.parse(fs12.readFileSync(manifestPath, "utf-8"));
         const id = sanitizeExtensionId(typeof manifest.id === "string" ? manifest.id : ent.name);
         if (seenPluginIds.has(id))
           continue;
         const mainRel = typeof manifest.main === "string" ? manifest.main : "index.js";
-        const mainPath = path10.resolve(dirPath, ent.name, mainRel);
-        const dirRoot = path10.resolve(dirPath, ent.name);
-        if (!mainPath.startsWith(dirRoot) || !fs11.existsSync(mainPath))
+        const mainPath = path11.resolve(dirPath, ent.name, mainRel);
+        const dirRoot = path11.resolve(dirPath, ent.name);
+        if (!mainPath.startsWith(dirRoot) || !fs12.existsSync(mainPath))
           continue;
-        const code = fs11.readFileSync(mainPath, "utf-8");
+        const code = fs12.readFileSync(mainPath, "utf-8");
         seenPluginIds.add(id);
         plugins.push({
           manifest: { ...manifest, id },
@@ -60221,18 +60643,18 @@ function loadAllExtensions(rootDir) {
     }
   };
   scanPluginDir(pluginDir, true);
-  scanPluginDir(path10.join(rootDir, "ide", "plugins"), false);
+  scanPluginDir(path11.join(rootDir, "ide", "plugins"), false);
   const themes = [];
   const seenThemeIds = new Set;
   const scanThemeDir = (dirPath, removable) => {
-    if (!fs11.existsSync(dirPath))
+    if (!fs12.existsSync(dirPath))
       return;
-    for (const ent of fs11.readdirSync(dirPath, { withFileTypes: true })) {
+    for (const ent of fs12.readdirSync(dirPath, { withFileTypes: true })) {
       if (!ent.isFile() || !ent.name.toLowerCase().endsWith(".json"))
         continue;
-      const filePath = path10.join(dirPath, ent.name);
+      const filePath = path11.join(dirPath, ent.name);
       try {
-        const raw = JSON.parse(stripJsonComments(fs11.readFileSync(filePath, "utf-8")));
+        const raw = JSON.parse(stripJsonComments(fs12.readFileSync(filePath, "utf-8")));
         const normalized = normalizeThemeDefinition(raw, ent.name.replace(/\.json$/i, ""), filePath, removable);
         if (seenThemeIds.has(normalized.id))
           continue;
@@ -60242,30 +60664,30 @@ function loadAllExtensions(rootDir) {
     }
   };
   scanThemeDir(themeDir, true);
-  scanThemeDir(path10.join(rootDir, "ide", "themes"), false);
+  scanThemeDir(path11.join(rootDir, "ide", "themes"), false);
   return { pluginDir, themeDir, plugins, themes };
 }
 function saveCustomTheme(themeDir, theme) {
-  fs11.mkdirSync(themeDir, { recursive: true });
-  const targetPath = path10.join(themeDir, `${theme.id}.json`);
+  fs12.mkdirSync(themeDir, { recursive: true });
+  const targetPath = path11.join(themeDir, `${theme.id}.json`);
   const toSave = { ...theme, sourcePath: targetPath, removable: true };
-  fs11.writeFileSync(targetPath, JSON.stringify(toSave, null, 2), "utf-8");
+  fs12.writeFileSync(targetPath, JSON.stringify(toSave, null, 2), "utf-8");
 }
 function savePluginFiles(pluginDir, id, manifest, files) {
   const safeId = sanitizeExtensionId(id);
-  const destRoot = path10.join(pluginDir, safeId);
-  fs11.rmSync(destRoot, { recursive: true, force: true });
-  fs11.mkdirSync(destRoot, { recursive: true });
+  const destRoot = path11.join(pluginDir, safeId);
+  fs12.rmSync(destRoot, { recursive: true, force: true });
+  fs12.mkdirSync(destRoot, { recursive: true });
   for (const f of files) {
     const safeRel = assertSafeArchiveEntry(f.relPath);
-    const abs = path10.resolve(destRoot, safeRel);
-    if (!abs.startsWith(path10.resolve(destRoot) + path10.sep) && abs !== path10.resolve(destRoot)) {
+    const abs = path11.resolve(destRoot, safeRel);
+    if (!abs.startsWith(path11.resolve(destRoot) + path11.sep) && abs !== path11.resolve(destRoot)) {
       throw new Error(`Unsafe plugin file path: ${f.relPath}`);
     }
-    fs11.mkdirSync(path10.dirname(abs), { recursive: true });
-    fs11.writeFileSync(abs, f.content);
+    fs12.mkdirSync(path11.dirname(abs), { recursive: true });
+    fs12.writeFileSync(abs, f.content);
   }
-  fs11.writeFileSync(path10.join(destRoot, "manifest.json"), JSON.stringify({ ...manifest, id: safeId }, null, 2), "utf-8");
+  fs12.writeFileSync(path11.join(destRoot, "manifest.json"), JSON.stringify({ ...manifest, id: safeId }, null, 2), "utf-8");
 }
 async function installZipBuffer(zipBuf, archiveName, preferredKind) {
   const { pluginDir, themeDir } = getUserExtensionDirs();
@@ -60314,7 +60736,7 @@ async function installZipBuffer(zipBuf, archiveName, preferredKind) {
       try {
         const parsed = JSON.parse(stripJsonComments(e.content.toString("utf-8")));
         if (isLikelyThemeJson(parsed)) {
-          const baseName = path10.basename(e.relPath, ".json");
+          const baseName = path11.basename(e.relPath, ".json");
           const normalized = normalizeThemeDefinition(parsed, baseName);
           saveCustomTheme(themeDir, normalized);
           installedThemes.push({ id: normalized.id, label: normalized.label });
@@ -60366,19 +60788,19 @@ async function installLocalUploadedExtensions(files, preferredKind = "auto") {
     throw new Error("No files selected.");
   }
   const { pluginDir, themeDir } = getUserExtensionDirs();
-  fs11.mkdirSync(pluginDir, { recursive: true });
-  fs11.mkdirSync(themeDir, { recursive: true });
+  fs12.mkdirSync(pluginDir, { recursive: true });
+  fs12.mkdirSync(themeDir, { recursive: true });
   const installedPlugins = [];
   const installedThemes = [];
-  const manifestUpload = files.find((f) => path10.basename(f.name).toLowerCase() === "manifest.json");
+  const manifestUpload = files.find((f) => path11.basename(f.name).toLowerCase() === "manifest.json");
   const jsUploads = files.filter((f) => /\.(js|mjs)$/i.test(f.name));
   if (files.length > 1 && manifestUpload && jsUploads.length > 0 && preferredKind !== "theme") {
     const manifest = JSON.parse(stripJsonComments(Buffer.from(manifestUpload.base64, "base64").toString("utf-8")));
     const id = sanitizeExtensionId(typeof manifest.id === "string" ? manifest.id : jsUploads[0].name);
     const name = typeof manifest.name === "string" ? manifest.name : id;
     const version = typeof manifest.version === "string" ? manifest.version : "1.0.0";
-    const otherFiles = files.filter((f) => path10.basename(f.name).toLowerCase() !== "manifest.json").map((f) => ({
-      relPath: path10.basename(f.name),
+    const otherFiles = files.filter((f) => path11.basename(f.name).toLowerCase() !== "manifest.json").map((f) => ({
+      relPath: path11.basename(f.name),
       content: Buffer.from(f.base64, "base64")
     }));
     savePluginFiles(pluginDir, id, manifest, otherFiles);
@@ -60394,7 +60816,7 @@ async function installLocalUploadedExtensions(files, preferredKind = "auto") {
     const buf = Buffer.from(f.base64, "base64");
     const lower = f.name.toLowerCase();
     if (lower.endsWith(".zip") || isZipBuffer(buf)) {
-      const zipRes = await installZipBuffer(buf, path10.basename(f.name), preferredKind);
+      const zipRes = await installZipBuffer(buf, path11.basename(f.name), preferredKind);
       installedPlugins.push(...zipRes.installedPlugins);
       installedThemes.push(...zipRes.installedThemes);
       continue;
@@ -60402,7 +60824,7 @@ async function installLocalUploadedExtensions(files, preferredKind = "auto") {
     if (lower.endsWith(".json")) {
       const parsed = JSON.parse(stripJsonComments(buf.toString("utf-8")));
       if (isLikelyThemeJson(parsed)) {
-        const normalized = normalizeThemeDefinition(parsed, path10.basename(f.name, ".json"));
+        const normalized = normalizeThemeDefinition(parsed, path11.basename(f.name, ".json"));
         saveCustomTheme(themeDir, normalized);
         installedThemes.push({ id: normalized.id, label: normalized.label });
         continue;
@@ -60411,7 +60833,7 @@ async function installLocalUploadedExtensions(files, preferredKind = "auto") {
     }
     if (lower.endsWith(".js") || lower.endsWith(".mjs")) {
       const code = buf.toString("utf-8");
-      const meta = parsePluginJsMetadata(code, path10.basename(f.name));
+      const meta = parsePluginJsMetadata(code, path11.basename(f.name));
       const manifest = {
         id: meta.id,
         name: meta.name,
@@ -60475,11 +60897,11 @@ async function installExtensionFromUrl(rawUrl, preferredKind = "auto") {
   }
   const buf = Buffer.from(arrayBuf);
   const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
-  const baseName = path10.posix.basename(url.pathname) || "remote-extension";
+  const baseName = path11.posix.basename(url.pathname) || "remote-extension";
   const lowerName = baseName.toLowerCase();
   const { pluginDir, themeDir } = getUserExtensionDirs();
-  fs11.mkdirSync(pluginDir, { recursive: true });
-  fs11.mkdirSync(themeDir, { recursive: true });
+  fs12.mkdirSync(pluginDir, { recursive: true });
+  fs12.mkdirSync(themeDir, { recursive: true });
   if (isZipBuffer(buf) || lowerName.endsWith(".zip") || contentType.includes("application/zip")) {
     return installZipBuffer(buf, baseName, preferredKind);
   }
@@ -60514,7 +60936,7 @@ async function installExtensionFromUrl(rawUrl, preferredKind = "auto") {
         const id = sanitizeExtensionId(parsed.id);
         const name = typeof parsed.name === "string" ? parsed.name : id;
         const version = typeof parsed.version === "string" ? parsed.version : "1.0.0";
-        savePluginFiles(pluginDir, id, parsed, [{ relPath: path10.posix.basename(mainRel) || "index.js", content: jsBuf }]);
+        savePluginFiles(pluginDir, id, parsed, [{ relPath: path11.posix.basename(mainRel) || "index.js", content: jsBuf }]);
         return {
           ok: true,
           installedPlugins: [{ id, name, version }],
@@ -60547,29 +60969,29 @@ async function installExtensionFromUrl(rawUrl, preferredKind = "auto") {
 function uninstallUserPlugin(rawId) {
   const { pluginDir } = getUserExtensionDirs();
   const safeId = sanitizeExtensionId(rawId);
-  const target = path10.resolve(pluginDir, safeId);
-  const base = path10.resolve(pluginDir);
-  if (!target.startsWith(base + path10.sep) || !fs11.existsSync(target)) {
+  const target = path11.resolve(pluginDir, safeId);
+  const base = path11.resolve(pluginDir);
+  if (!target.startsWith(base + path11.sep) || !fs12.existsSync(target)) {
     return false;
   }
-  fs11.rmSync(target, { recursive: true, force: true });
+  fs12.rmSync(target, { recursive: true, force: true });
   return true;
 }
 function uninstallUserTheme(rawId) {
   const { themeDir } = getUserExtensionDirs();
   const safeId = sanitizeExtensionId(rawId);
-  const target = path10.resolve(themeDir, `${safeId}.json`);
-  const base = path10.resolve(themeDir);
-  if (!target.startsWith(base + path10.sep) || !fs11.existsSync(target)) {
+  const target = path11.resolve(themeDir, `${safeId}.json`);
+  const base = path11.resolve(themeDir);
+  if (!target.startsWith(base + path11.sep) || !fs12.existsSync(target)) {
     return false;
   }
-  fs11.rmSync(target, { force: true });
+  fs12.rmSync(target, { force: true });
   return true;
 }
 
 // src/ide/processMonitor.ts
-import fs12 from "node:fs";
-import path11 from "node:path";
+import fs13 from "node:fs";
+import path12 from "node:path";
 function parseLinuxProcStat(statContent, statmContent, pageSizeBytes = 4096, clkTck = 100) {
   if (!statContent)
     return null;
@@ -60635,13 +61057,13 @@ function collectDescendantPids(rootPid, maxNodes = 64) {
     const taskDir = `/proc/${pid}/task`;
     let tids = [];
     try {
-      tids = fs12.readdirSync(taskDir);
+      tids = fs13.readdirSync(taskDir);
     } catch {
       continue;
     }
     for (const tid of tids) {
       try {
-        const childrenRaw = fs12.readFileSync(`${taskDir}/${tid}/children`, "utf-8").trim();
+        const childrenRaw = fs13.readFileSync(`${taskDir}/${tid}/children`, "utf-8").trim();
         if (!childrenRaw)
           continue;
         for (const tok of childrenRaw.split(/\s+/)) {
@@ -60663,11 +61085,11 @@ function sampleProcessStats(pid) {
     return null;
   try {
     const statPath = `/proc/${pid}/stat`;
-    if (!fs12.existsSync(statPath))
+    if (!fs13.existsSync(statPath))
       return null;
-    const statContent = fs12.readFileSync(statPath, "utf-8");
+    const statContent = fs13.readFileSync(statPath, "utf-8");
     const statmPath = `/proc/${pid}/statm`;
-    const statmContent = fs12.existsSync(statmPath) ? fs12.readFileSync(statmPath, "utf-8") : undefined;
+    const statmContent = fs13.existsSync(statmPath) ? fs13.readFileSync(statmPath, "utf-8") : undefined;
     return parseLinuxProcStat(statContent, statmContent);
   } catch {
     return null;
@@ -60681,8 +61103,8 @@ function sampleProcessTreeStats(rootPid) {
   return aggregateProcessSamples(samples);
 }
 function ensureDefaultGitIgnore(rootDir) {
-  const gitIgnorePath = path11.join(rootDir, ".gitignore");
-  if (fs12.existsSync(gitIgnorePath))
+  const gitIgnorePath = path12.join(rootDir, ".gitignore");
+  if (fs13.existsSync(gitIgnorePath))
     return;
   const defaults = [
     "node_modules/",
@@ -60695,7 +61117,7 @@ function ensureDefaultGitIgnore(rootDir) {
   ].join(`
 `) + `
 `;
-  fs12.writeFileSync(gitIgnorePath, defaults, "utf-8");
+  fs13.writeFileSync(gitIgnorePath, defaults, "utf-8");
 }
 function parseBackendGitLog(raw) {
   if (!raw.trim())
@@ -60787,8 +61209,8 @@ function toJsonSafe(val) {
 }
 function resolveSafePath(rootDir, relPath) {
   const cleaned = relPath.replace(/^[/\\]+/, "");
-  const resolved = path12.resolve(rootDir, cleaned);
-  if (resolved === rootDir || resolved.startsWith(rootDir + path12.sep)) {
+  const resolved = path13.resolve(rootDir, cleaned);
+  if (resolved === rootDir || resolved.startsWith(rootDir + path13.sep)) {
     return resolved;
   }
   return null;
@@ -60796,7 +61218,7 @@ function resolveSafePath(rootDir, relPath) {
 function buildFileTree(rootDir, currentDir = rootDir) {
   let entries;
   try {
-    entries = fs13.readdirSync(currentDir, { withFileTypes: true });
+    entries = fs14.readdirSync(currentDir, { withFileTypes: true });
   } catch {
     return [];
   }
@@ -60807,8 +61229,8 @@ function buildFileTree(rootDir, currentDir = rootDir) {
       continue;
     if (entry.name.startsWith(".DS_Store"))
       continue;
-    const full = path12.join(currentDir, entry.name);
-    const rel = path12.relative(rootDir, full).replace(/\\/g, "/");
+    const full = path13.join(currentDir, entry.name);
+    const rel = path13.relative(rootDir, full).replace(/\\/g, "/");
     if (entry.isDirectory()) {
       dirs.push({
         name: entry.name,
@@ -60831,18 +61253,18 @@ function buildFileTree(rootDir, currentDir = rootDir) {
 function walkFiles(rootDir, currentDir = rootDir, out = []) {
   let entries;
   try {
-    entries = fs13.readdirSync(currentDir, { withFileTypes: true });
+    entries = fs14.readdirSync(currentDir, { withFileTypes: true });
   } catch {
     return out;
   }
   for (const entry of entries) {
     if (IGNORED_DIRS.has(entry.name))
       continue;
-    const full = path12.join(currentDir, entry.name);
+    const full = path13.join(currentDir, entry.name);
     if (entry.isDirectory()) {
       walkFiles(rootDir, full, out);
     } else if (entry.isFile()) {
-      out.push(path12.relative(rootDir, full).replace(/\\/g, "/"));
+      out.push(path13.relative(rootDir, full).replace(/\\/g, "/"));
     }
   }
   return out;
@@ -60925,7 +61347,7 @@ var MIME_BY_EXT = {
   ".webm": "video/webm"
 };
 function detectBinaryBuffer(buf, relPath) {
-  const ext = relPath ? path12.extname(relPath).toLowerCase() : "";
+  const ext = relPath ? path13.extname(relPath).toLowerCase() : "";
   if (ext && BINARY_EXTENSIONS.has(ext))
     return true;
   if (buf.length >= 4) {
@@ -60966,7 +61388,7 @@ function isZipFile(buf, relPath) {
   return buf.length >= 4 && buf[0] === 80 && buf[1] === 75 && (buf[2] === 3 || buf[2] === 5);
 }
 function inferMimeType(relPath, isBinary, isZip) {
-  const ext = path12.extname(relPath).toLowerCase();
+  const ext = path13.extname(relPath).toLowerCase();
   if (MIME_BY_EXT[ext])
     return MIME_BY_EXT[ext];
   if (isZip)
@@ -60974,7 +61396,7 @@ function inferMimeType(relPath, isBinary, isZip) {
   return isBinary ? "application/octet-stream" : "text/plain; charset=utf-8";
 }
 function isLikelyTextFile(relPath) {
-  const ext = path12.extname(relPath).toLowerCase();
+  const ext = path13.extname(relPath).toLowerCase();
   if (BINARY_EXTENSIONS.has(ext))
     return false;
   const textExts = new Set([
@@ -60999,7 +61421,7 @@ function isLikelyTextFile(relPath) {
   return textExts.has(ext) && !relPath.endsWith(".zip") && !relPath.endsWith(".abyc") && !relPath.endsWith(".wasm");
 }
 function parseAbuyaToml(rootDir) {
-  const tomlPath = path12.join(rootDir, "Abuya.toml");
+  const tomlPath = path13.join(rootDir, "Abuya.toml");
   const fallback = {
     raw: "",
     name: "abuya",
@@ -61008,9 +61430,9 @@ function parseAbuyaToml(rootDir) {
     targets: ["bytecode", "wasm", "llvm"],
     capabilities: ["pure", "mut", "io"]
   };
-  if (!fs13.existsSync(tomlPath))
+  if (!fs14.existsSync(tomlPath))
     return fallback;
-  const raw = fs13.readFileSync(tomlPath, "utf-8");
+  const raw = fs14.readFileSync(tomlPath, "utf-8");
   const getStr = (key, def) => {
     const m = new RegExp(`^\\s*${key}\\s*=\\s*"([^"]*)"`, "m").exec(raw);
     return m ? m[1] : def;
@@ -61148,17 +61570,17 @@ function ensureAndLoadPlugins(rootDir) {
   return loadAllExtensions(rootDir);
 }
 function resolveCliRunner(rootDir) {
-  const cliMjs = path12.join(rootDir, "cli.mjs");
-  if (fs13.existsSync(cliMjs)) {
+  const cliMjs = path13.join(rootDir, "cli.mjs");
+  if (fs14.existsSync(cliMjs)) {
     return { bin: process.execPath, prefixArgs: [cliMjs], label: "node cli.mjs" };
   }
-  const tsxBin = path12.join(rootDir, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
-  const cliTs = path12.join(rootDir, "src", "cli.ts");
-  if (fs13.existsSync(tsxBin) && fs13.existsSync(cliTs)) {
+  const tsxBin = path13.join(rootDir, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
+  const cliTs = path13.join(rootDir, "src", "cli.ts");
+  if (fs14.existsSync(tsxBin) && fs14.existsSync(cliTs)) {
     return { bin: tsxBin, prefixArgs: [cliTs], label: "tsx src/cli.ts" };
   }
-  const distCli = path12.join(rootDir, "dist", "cli.js");
-  if (fs13.existsSync(distCli)) {
+  const distCli = path13.join(rootDir, "dist", "cli.js");
+  if (fs14.existsSync(distCli)) {
     return { bin: process.execPath, prefixArgs: [distCli], label: "node dist/cli.js" };
   }
   return { bin: "npx", prefixArgs: ["tsx", "src/cli.ts"], label: "npx tsx src/cli.ts" };
@@ -61239,7 +61661,7 @@ function createIdeRouter(rootDir) {
       gitAvailable = false;
     }
     res.json({
-      rootName: path12.basename(rootDir),
+      rootName: path13.basename(rootDir),
       workspaceRoot: rootDir,
       abuyaToml,
       gitAvailable,
@@ -61249,11 +61671,11 @@ function createIdeRouter(rootDir) {
   router.get("/file", (req, res) => {
     const relPath = typeof req.query.path === "string" ? req.query.path : "";
     const abs = resolveSafePath(rootDir, relPath);
-    if (!abs || !fs13.existsSync(abs) || fs13.statSync(abs).isDirectory()) {
+    if (!abs || !fs14.existsSync(abs) || fs14.statSync(abs).isDirectory()) {
       res.status(404).json({ error: "File not found" });
       return;
     }
-    const buf = fs13.readFileSync(abs);
+    const buf = fs14.readFileSync(abs);
     const isBinary = detectBinaryBuffer(buf, relPath);
     const isZip = isZipFile(buf, relPath);
     const mimeType = inferMimeType(relPath, isBinary, isZip);
@@ -61287,15 +61709,15 @@ function createIdeRouter(rootDir) {
   router.get("/file/raw", (req, res) => {
     const relPath = typeof req.query.path === "string" ? req.query.path : "";
     const abs = resolveSafePath(rootDir, relPath);
-    if (!abs || !fs13.existsSync(abs) || fs13.statSync(abs).isDirectory()) {
+    if (!abs || !fs14.existsSync(abs) || fs14.statSync(abs).isDirectory()) {
       res.status(404).json({ error: "File not found" });
       return;
     }
-    const buf = fs13.readFileSync(abs);
+    const buf = fs14.readFileSync(abs);
     const isBinary = detectBinaryBuffer(buf, relPath);
     const isZip = isZipFile(buf, relPath);
     const mimeType = inferMimeType(relPath, isBinary, isZip);
-    const fileName = path12.basename(abs).replace(/["\r\n]/g, "_");
+    const fileName = path13.basename(abs).replace(/["\r\n]/g, "_");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Type", mimeType);
     if (req.query.download === "1") {
@@ -61326,9 +61748,9 @@ function createIdeRouter(rootDir) {
       if (!absTarget || absTarget === rootDir)
         continue;
       const buf = Buffer.from(item.base64, "base64");
-      fs13.mkdirSync(path12.dirname(absTarget), { recursive: true });
-      fs13.writeFileSync(absTarget, buf);
-      const relOut = path12.relative(rootDir, absTarget).replace(/\\/g, "/");
+      fs14.mkdirSync(path13.dirname(absTarget), { recursive: true });
+      fs14.writeFileSync(absTarget, buf);
+      const relOut = path13.relative(rootDir, absTarget).replace(/\\/g, "/");
       const isBinary = detectBinaryBuffer(buf, relOut);
       const isZip = isZipFile(buf, relOut);
       const mimeType = inferMimeType(relOut, isBinary, isZip);
@@ -61356,12 +61778,12 @@ function createIdeRouter(rootDir) {
   router.post("/zip/inspect", async (req, res) => {
     const relPath = typeof req.body?.path === "string" ? req.body.path : "";
     const abs = resolveSafePath(rootDir, relPath);
-    if (!abs || !fs13.existsSync(abs) || fs13.statSync(abs).isDirectory()) {
+    if (!abs || !fs14.existsSync(abs) || fs14.statSync(abs).isDirectory()) {
       res.status(404).json({ error: "Zip file not found" });
       return;
     }
     try {
-      const buf = fs13.readFileSync(abs);
+      const buf = fs14.readFileSync(abs);
       const zip = await import_jszip3.default.loadAsync(buf);
       const entries = [];
       let fileCount = 0;
@@ -61407,12 +61829,12 @@ function createIdeRouter(rootDir) {
     const relPath = typeof req.body?.path === "string" ? req.body.path : "";
     const entryName = typeof req.body?.entryName === "string" ? req.body.entryName : "";
     const abs = resolveSafePath(rootDir, relPath);
-    if (!abs || !fs13.existsSync(abs) || fs13.statSync(abs).isDirectory()) {
+    if (!abs || !fs14.existsSync(abs) || fs14.statSync(abs).isDirectory()) {
       res.status(404).json({ error: "Zip file not found" });
       return;
     }
     try {
-      const zip = await import_jszip3.default.loadAsync(fs13.readFileSync(abs));
+      const zip = await import_jszip3.default.loadAsync(fs14.readFileSync(abs));
       const entry = zip.file(entryName);
       if (!entry || entry.dir) {
         res.status(404).json({ error: "Archive entry not found" });
@@ -61451,12 +61873,12 @@ function createIdeRouter(rootDir) {
     const relPath = typeof req.body?.path === "string" ? req.body.path : "";
     const requestedDest = typeof req.body?.destDir === "string" ? req.body.destDir.trim() : "";
     const absZip = resolveSafePath(rootDir, relPath);
-    if (!absZip || !fs13.existsSync(absZip) || fs13.statSync(absZip).isDirectory()) {
+    if (!absZip || !fs14.existsSync(absZip) || fs14.statSync(absZip).isDirectory()) {
       res.status(404).json({ error: "Zip file not found" });
       return;
     }
-    const parentDir = path12.posix.dirname(relPath.replace(/\\/g, "/"));
-    const zipBase = path12.basename(relPath, path12.extname(relPath)) || "extracted";
+    const parentDir = path13.posix.dirname(relPath.replace(/\\/g, "/"));
+    const zipBase = path13.basename(relPath, path13.extname(relPath)) || "extracted";
     const defaultDest = parentDir && parentDir !== "." ? `${parentDir}/${zipBase}` : zipBase;
     const cleanDestRel = (requestedDest || defaultDest).replace(/\\/g, "/").replace(/^[/]+/, "");
     const absDest = resolveSafePath(rootDir, cleanDestRel);
@@ -61465,8 +61887,8 @@ function createIdeRouter(rootDir) {
       return;
     }
     try {
-      const zip = await import_jszip3.default.loadAsync(fs13.readFileSync(absZip));
-      fs13.mkdirSync(absDest, { recursive: true });
+      const zip = await import_jszip3.default.loadAsync(fs14.readFileSync(absZip));
+      fs14.mkdirSync(absDest, { recursive: true });
       const extractedFiles = [];
       let skippedUnsafe = 0;
       for (const [rawName, entry] of Object.entries(zip.files)) {
@@ -61475,29 +61897,29 @@ function createIdeRouter(rootDir) {
           skippedUnsafe += 1;
           continue;
         }
-        const targetAbs = path12.resolve(absDest, normalized);
-        if (targetAbs !== absDest && !targetAbs.startsWith(absDest + path12.sep)) {
+        const targetAbs = path13.resolve(absDest, normalized);
+        if (targetAbs !== absDest && !targetAbs.startsWith(absDest + path13.sep)) {
           skippedUnsafe += 1;
           continue;
         }
-        if (targetAbs !== rootDir && !targetAbs.startsWith(rootDir + path12.sep)) {
+        if (targetAbs !== rootDir && !targetAbs.startsWith(rootDir + path13.sep)) {
           skippedUnsafe += 1;
           continue;
         }
         if (entry.dir) {
-          fs13.mkdirSync(targetAbs, { recursive: true });
+          fs14.mkdirSync(targetAbs, { recursive: true });
         } else {
-          fs13.mkdirSync(path12.dirname(targetAbs), { recursive: true });
+          fs14.mkdirSync(path13.dirname(targetAbs), { recursive: true });
           const contentBuf = await entry.async("nodebuffer");
-          fs13.writeFileSync(targetAbs, contentBuf);
-          const relExtracted = path12.relative(rootDir, targetAbs).replace(/\\/g, "/");
+          fs14.writeFileSync(targetAbs, contentBuf);
+          const relExtracted = path13.relative(rootDir, targetAbs).replace(/\\/g, "/");
           extractedFiles.push(relExtracted);
           if (!detectBinaryBuffer(contentBuf, relExtracted)) {
             baselineSnapshots.set(relExtracted, contentBuf.toString("utf-8"));
           }
         }
       }
-      const finalDestRel = path12.relative(rootDir, absDest).replace(/\\/g, "/");
+      const finalDestRel = path13.relative(rootDir, absDest).replace(/\\/g, "/");
       res.json({
         ok: true,
         destDir: finalDestRel,
@@ -61521,8 +61943,8 @@ function createIdeRouter(rootDir) {
       res.status(403).json({ error: "Forbidden path" });
       return;
     }
-    fs13.mkdirSync(path12.dirname(abs), { recursive: true });
-    fs13.writeFileSync(abs, content, "utf-8");
+    fs14.mkdirSync(path13.dirname(abs), { recursive: true });
+    fs14.writeFileSync(abs, content, "utf-8");
     res.json({ ok: true, path: relPath, bytes: Buffer.byteLength(content, "utf-8") });
   });
   router.post("/file", (req, res) => {
@@ -61536,16 +61958,16 @@ function createIdeRouter(rootDir) {
       res.status(403).json({ error: "Forbidden path" });
       return;
     }
-    if (fs13.existsSync(abs)) {
+    if (fs14.existsSync(abs)) {
       res.status(409).json({ error: "Path already exists" });
       return;
     }
     if (type === "folder") {
-      fs13.mkdirSync(abs, { recursive: true });
+      fs14.mkdirSync(abs, { recursive: true });
     } else {
-      fs13.mkdirSync(path12.dirname(abs), { recursive: true });
+      fs14.mkdirSync(path13.dirname(abs), { recursive: true });
       const text = typeof content === "string" ? content : "";
-      fs13.writeFileSync(abs, text, "utf-8");
+      fs14.writeFileSync(abs, text, "utf-8");
       baselineSnapshots.set(relPath, text);
     }
     res.json({ ok: true, path: relPath, tree: buildFileTree(rootDir) });
@@ -61558,22 +61980,22 @@ function createIdeRouter(rootDir) {
     }
     const absOld = resolveSafePath(rootDir, oldPath);
     const absNew = resolveSafePath(rootDir, newPath);
-    if (!absOld || !absNew || !fs13.existsSync(absOld)) {
+    if (!absOld || !absNew || !fs14.existsSync(absOld)) {
       res.status(404).json({ error: "Source path not found" });
       return;
     }
-    fs13.mkdirSync(path12.dirname(absNew), { recursive: true });
-    fs13.renameSync(absOld, absNew);
+    fs14.mkdirSync(path13.dirname(absNew), { recursive: true });
+    fs14.renameSync(absOld, absNew);
     res.json({ ok: true, oldPath, newPath, tree: buildFileTree(rootDir) });
   });
   router.delete("/file", (req, res) => {
     const relPath = typeof req.body?.path === "string" ? req.body.path : typeof req.query.path === "string" ? req.query.path : "";
     const abs = resolveSafePath(rootDir, relPath);
-    if (!abs || abs === rootDir || !fs13.existsSync(abs)) {
+    if (!abs || abs === rootDir || !fs14.existsSync(abs)) {
       res.status(404).json({ error: "Path not found" });
       return;
     }
-    fs13.rmSync(abs, { recursive: true, force: true });
+    fs14.rmSync(abs, { recursive: true, force: true });
     baselineSnapshots.delete(relPath);
     res.json({ ok: true, path: relPath, tree: buildFileTree(rootDir) });
   });
@@ -61598,11 +62020,11 @@ function createIdeRouter(rootDir) {
     const touchedFiles = new Set;
     for (const rel of allFiles) {
       const abs = resolveSafePath(rootDir, rel);
-      if (!abs || !fs13.existsSync(abs))
+      if (!abs || !fs14.existsSync(abs))
         continue;
       let text;
       try {
-        text = fs13.readFileSync(abs, "utf-8");
+        text = fs14.readFileSync(abs, "utf-8");
       } catch {
         continue;
       }
@@ -61636,7 +62058,7 @@ function createIdeRouter(rootDir) {
           replacedCount += 1;
           return replaceWith;
         });
-        fs13.writeFileSync(abs, updated, "utf-8");
+        fs14.writeFileSync(abs, updated, "utf-8");
       }
       if (matches.length >= 400 && !apply)
         break;
@@ -61817,7 +62239,7 @@ function createIdeRouter(rootDir) {
     try {
       await execGit(["rev-parse", "--is-inside-work-tree"]);
       const abs = resolveSafePath(rootDir, relPath);
-      if (abs && fs13.existsSync(abs)) {
+      if (abs && fs14.existsSync(abs)) {
         const { stdout: headShow } = await execGit(["show", `HEAD:${relPath}`]).catch(() => ({ stdout: "" }));
         if (headShow) {
           res.json(computeLineDiff(headShow, content));
@@ -62375,8 +62797,8 @@ function createIdeRouter(rootDir) {
       res.status(400).json({ ok: false, error: "API key or token required" });
       return;
     }
-    const specPath = path12.join(rootDir, "docs", "ABUYA_PHASE1_SPEC.md");
-    const hasSpec = fs13.existsSync(specPath);
+    const specPath = path13.join(rootDir, "docs", "ABUYA_PHASE1_SPEC.md");
+    const hasSpec = fs14.existsSync(specPath);
     const files = walkFiles(rootDir);
     res.json({
       ok: true,
@@ -62389,8 +62811,8 @@ function createIdeRouter(rootDir) {
   });
   router.post("/abuya/ai/complete", (req, res) => {
     const { provider, code, filePath } = req.body ?? {};
-    const specPath = path12.join(rootDir, "docs", "ABUYA_PHASE1_SPEC.md");
-    const specContent = fs13.existsSync(specPath) ? fs13.readFileSync(specPath, "utf-8") : "";
+    const specPath = path13.join(rootDir, "docs", "ABUYA_PHASE1_SPEC.md");
+    const specContent = fs14.existsSync(specPath) ? fs14.readFileSync(specPath, "utf-8") : "";
     const files = walkFiles(rootDir);
     let suggestion = `# Abuya EBNF context-aware suggestion
 `;
@@ -62474,8 +62896,8 @@ nyis result;
       const { meta, filePath } = await ensureInstallerArtifact(rootDir, rawPlatform);
       res.setHeader("Content-Type", meta.mimeType);
       res.setHeader("Content-Disposition", `attachment; filename="${meta.fileName}"`);
-      res.setHeader("Content-Length", String(meta.sizeBytes ?? fs13.statSync(filePath).size));
-      fs13.createReadStream(filePath).pipe(res);
+      res.setHeader("Content-Length", String(meta.sizeBytes ?? fs14.statSync(filePath).size));
+      fs14.createReadStream(filePath).pipe(res);
     } catch (err) {
       res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
     }
@@ -62494,7 +62916,7 @@ function attachIdePtyWebSocket(httpServer, rootDir) {
     });
   });
   wss.on("connection", (ws) => {
-    const usePythonPty = fs13.existsSync("/usr/bin/python3");
+    const usePythonPty = fs14.existsSync("/usr/bin/python3");
     const cmd = usePythonPty ? "python3" : "bash";
     const args = usePythonPty ? ["-c", 'import pty, os; os.environ["PS1"] = "\\[\\033[36m\\]abuya\\[\\033[0m\\]:\\W$ "; pty.spawn(["/bin/bash", "-i"])'] : ["-i"];
     const shell = spawn2(cmd, args, {
@@ -64983,6 +65405,7 @@ function compileAndRunAbuya(source, opts = {}) {
     execution = vm.run({
       capabilities: opts.capabilities,
       maxSteps: opts.maxSteps,
+      args: opts.args,
       traceHook: opts.traceHook
     });
     if (!execution.ok) {
@@ -65181,19 +65604,19 @@ function buildAbuyaProject(manifestSource, entrySource, existingLock) {
 
 // src/server.ts
 var ROOT = process.cwd();
-var EXAMPLES_DIR = path13.join(ROOT, "examples");
+var EXAMPLES_DIR = path14.join(ROOT, "examples");
 var PORT = 3000;
 function loadExamples() {
   const main = {};
   const tests = {};
   try {
-    const files = fs14.readdirSync(EXAMPLES_DIR).filter((f) => (f.endsWith(".abu") || f.endsWith(".aby")) && !f.endsWith(".test.abu")).sort();
+    const files = fs15.readdirSync(EXAMPLES_DIR).filter((f) => (f.endsWith(".abu") || f.endsWith(".aby")) && !f.endsWith(".test.abu")).sort();
     for (const file of files) {
-      main[file] = fs14.readFileSync(path13.join(EXAMPLES_DIR, file), "utf-8");
+      main[file] = fs15.readFileSync(path14.join(EXAMPLES_DIR, file), "utf-8");
       if (file.endsWith(".abu")) {
-        const testPath = path13.join(EXAMPLES_DIR, file.slice(0, -4) + ".test.abu");
-        if (fs14.existsSync(testPath)) {
-          tests[file] = fs14.readFileSync(testPath, "utf-8");
+        const testPath = path14.join(EXAMPLES_DIR, file.slice(0, -4) + ".test.abu");
+        if (fs15.existsSync(testPath)) {
+          tests[file] = fs15.readFileSync(testPath, "utf-8");
         }
       }
     }
@@ -65610,7 +66033,7 @@ tich pim_abuya_arch():
   }
 ];
 function loadDocsPayload() {
-  const raw = JSON.parse(fs14.readFileSync(VOCAB_PATH, "utf-8"));
+  const raw = JSON.parse(fs15.readFileSync(VOCAB_PATH, "utf-8"));
   const entries = raw.entries ?? [];
   const builtins = raw.builtins ?? [];
   const stdlib_terms = raw.stdlib_terms ?? [];
@@ -67849,10 +68272,10 @@ require(['vs/editor/editor.main'],function(){
 });
 </script>`;
 var app = import_express2.default();
-app.use("/vendor/monaco", import_express2.default.static(path13.join(ROOT, "node_modules", "monaco-editor", "min")));
-app.use("/vendor/prism", import_express2.default.static(path13.join(ROOT, "node_modules", "prismjs")));
-app.use("/vendor/d3", import_express2.default.static(path13.join(ROOT, "node_modules", "d3", "dist")));
-app.use("/public", import_express2.default.static(path13.join(ROOT, "public")));
+app.use("/vendor/monaco", import_express2.default.static(path14.join(ROOT, "node_modules", "monaco-editor", "min")));
+app.use("/vendor/prism", import_express2.default.static(path14.join(ROOT, "node_modules", "prismjs")));
+app.use("/vendor/d3", import_express2.default.static(path14.join(ROOT, "node_modules", "d3", "dist")));
+app.use("/public", import_express2.default.static(path14.join(ROOT, "public")));
 app.use("/api/ide", import_express2.default.json({ limit: "50mb" }), createIdeRouter(ROOT));
 app.use((req, res, next) => {
   const len = Number(req.headers["content-length"] || 0);
@@ -68156,12 +68579,12 @@ app.post("/test", async (req, res) => {
 async function startServer() {
   const server = http.createServer(app);
   attachIdePtyWebSocket(server, ROOT);
-  const clientDist = path13.join(ROOT, "dist", "client");
+  const clientDist = path14.join(ROOT, "dist", "client");
   if (true) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
-      configFile: path13.join(ROOT, "vite.config.ts"),
-      server: { middlewareMode: true, hmr: false },
+      configFile: path14.join(ROOT, "vite.config.ts"),
+      server: { middlewareMode: true, hmr: false, allowedHosts: true },
       appType: "spa"
     });
     app.use(vite.middlewares);

@@ -51,11 +51,57 @@ export interface FfiFunctionSpec {
   impl: (args: RuntimeValue[], ctx: FfiExecutionContext) => RuntimeValue;
 }
 
+import fs from "node:fs";
+import path from "node:path";
+
 export interface FfiExecutionContext {
   capabilities: CapabilitySet;
   stdout: string[];
   appPreview?: AppPreviewState;
   actors?: ActorScheduler;
+  args?: string[];
+}
+
+interface StringScalarCacheEntry {
+  str: string;
+  len: number;
+  chars: string[] | null;
+}
+
+const STRING_SCALAR_CACHE: StringScalarCacheEntry[] = [];
+
+function getStringScalarInfo(s: string): StringScalarCacheEntry {
+  for (let i = 0; i < STRING_SCALAR_CACHE.length; i++) {
+    if (STRING_SCALAR_CACHE[i].str === s) return STRING_SCALAR_CACHE[i];
+  }
+  let hasSurrogate = false;
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdfff) {
+      hasSurrogate = true;
+      break;
+    }
+  }
+  const chars = hasSurrogate ? [...s] : null;
+  const entry: StringScalarCacheEntry = {
+    str: s,
+    len: chars ? chars.length : s.length,
+    chars,
+  };
+  if (STRING_SCALAR_CACHE.length >= 8) STRING_SCALAR_CACHE.shift();
+  STRING_SCALAR_CACHE.push(entry);
+  return entry;
+}
+
+function fastStrLen(s: string): number {
+  return getStringScalarInfo(s).len;
+}
+
+function fastCharAt(s: string, idx: number): string {
+  if (idx < 0) return "";
+  const info = getStringScalarInfo(s);
+  if (info.chars) return info.chars[idx] ?? "";
+  return idx < s.length ? s[idx] : "";
 }
 
 function unwrapVal(v: RuntimeValue): RuntimeValue {
@@ -866,7 +912,7 @@ export class FfiRegistry {
       effects: ["ler"],
       arity: 1,
       description: "Calculate length of string in bytes/characters.",
-      impl: ([s]) => ({ kind: "Int", value: BigInt([...toStr(s)].length) }),
+      impl: ([s]) => ({ kind: "Int", value: BigInt(fastStrLen(toStr(s))) }),
     });
 
     this.register({
@@ -1076,11 +1122,7 @@ export class FfiRegistry {
       effects: ["ler"],
       arity: 2,
       description: "Get character at Unicode index.",
-      impl: ([s, idx]) => {
-        const chars = [...toStr(s)];
-        const i = Number(toBigInt(idx));
-        return { kind: "Str", value: chars[i] ?? "" };
-      },
+      impl: ([s, idx]) => ({ kind: "Str", value: fastCharAt(toStr(s), Number(toBigInt(idx))) }),
     });
 
     this.register({
@@ -1090,7 +1132,8 @@ export class FfiRegistry {
       arity: 2,
       description: "Get Unicode code point integer at index.",
       impl: ([s, idx]) => {
-        const cp = toStr(s).codePointAt(Number(toBigInt(idx))) ?? 0;
+        const ch = fastCharAt(toStr(s), Number(toBigInt(idx)));
+        const cp = ch ? (ch.codePointAt(0) ?? 0) : 0;
         return { kind: "Int", value: BigInt(cp) };
       },
     });
@@ -1170,7 +1213,8 @@ export class FfiRegistry {
       impl: ([v]) => {
         const u = unwrapVal(v);
         if (u.kind === "Array") return { kind: "Int", value: BigInt(u.items.length) };
-        if (u.kind === "Str") return { kind: "Int", value: BigInt([...u.value].length) };
+        if (u.kind === "Map") return { kind: "Int", value: BigInt(u.entries.size) };
+        if (u.kind === "Str") return { kind: "Int", value: BigInt(fastStrLen(u.value)) };
         return { kind: "Int", value: 0n };
       },
     });
@@ -1185,7 +1229,8 @@ export class FfiRegistry {
         const u = unwrapVal(target);
         const i = Number(toBigInt(idx));
         if (u.kind === "Array") return u.items[i] ?? { kind: "Unit" };
-        if (u.kind === "Str") return { kind: "Str", value: [...u.value][i] ?? "" };
+        if (u.kind === "Map") return u.entries.get(toStr(idx)) ?? { kind: "Unit" };
+        if (u.kind === "Str") return { kind: "Str", value: fastCharAt(u.value, i) };
         return { kind: "Unit" };
       },
     });
@@ -2007,7 +2052,8 @@ export class FfiRegistry {
       impl: ([v]) => {
         const u = unwrapVal(v);
         if (u.kind === "Array") return { kind: "Int", value: BigInt(u.items.length) };
-        if (u.kind === "Str") return { kind: "Int", value: BigInt([...u.value].length) };
+        if (u.kind === "Map") return { kind: "Int", value: BigInt(u.entries.size) };
+        if (u.kind === "Str") return { kind: "Int", value: BigInt(fastStrLen(u.value)) };
         return { kind: "Int", value: 0n };
       },
     });
@@ -2814,6 +2860,305 @@ export class FfiRegistry {
       impl: ([actorId], ctx) => {
         const msg = ctx.actors?.receive(Number(toBigInt(actorId)));
         return msg ?? { kind: "Unit" };
+      },
+    });
+
+    // ==========================================
+    // 23. Pure Dholuo Self-Hosting & Native OS Builtins
+    // ==========================================
+    this.register({
+      name: "kwan_wach",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Kwan bor mar Wach e O(1) (code unit length).",
+      impl: ([s]) => ({ kind: "Int", value: BigInt(toStr(s).length) }),
+    });
+
+    this.register({
+      name: "wach_e",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 2,
+      description: "Kaw nukta achiel e kar Wach (O(1) charAt).",
+      impl: ([s, idx]) => {
+        const text = toStr(s);
+        const i = Number(toBigInt(idx));
+        return { kind: "Str", value: i >= 0 && i < text.length ? text[i] : "" };
+      },
+    });
+
+    this.register({
+      name: "sub_wach",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 3,
+      description: "Ngad Wach chakre kar start nyaka end.",
+      impl: ([s, startVal, endVal]) => {
+        const text = toStr(s);
+        const start = Math.max(0, Math.min(text.length, Number(toBigInt(startVal))));
+        const end = Math.max(start, Math.min(text.length, Number(toBigInt(endVal))));
+        return { kind: "Str", value: text.slice(start, end) };
+      },
+    });
+
+    this.register({
+      name: "nukta_namba",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok nukta mokwongo obed namba mar Unicode/ASCII.",
+      impl: ([s]) => {
+        const text = toStr(s);
+        return { kind: "Int", value: BigInt(text.length > 0 ? text.charCodeAt(0) : 0) };
+      },
+    });
+
+    this.register({
+      name: "namba_nukta",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok namba mar Unicode/ASCII obed Wach mar nukta achiel.",
+      impl: ([cp]) => {
+        const code = Number(toBigInt(cp));
+        return { kind: "Str", value: code > 0 ? String.fromCharCode(code) : "" };
+      },
+    });
+
+    this.register({
+      name: "wach",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok gi moro amora obed Wach.",
+      impl: ([v]) => ({ kind: "Str", value: toStr(v) }),
+    });
+
+    this.register({
+      name: "kawo_wach",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok gi moro amora obed Wach.",
+      impl: ([v]) => ({ kind: "Str", value: toStr(v) }),
+    });
+
+    this.register({
+      name: "namba",
+      module: "core.namba",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok gi moro amora obed Namba64.",
+      impl: ([v]) => ({ kind: "Int", value: toBigInt(v) }),
+    });
+
+    this.register({
+      name: "kawo_namba",
+      module: "core.namba",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok gi moro amora obed Namba64.",
+      impl: ([v]) => ({ kind: "Int", value: toBigInt(v) }),
+    });
+
+    this.register({
+      name: "kaw_e",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 2,
+      description: "Kaw gi man e kar idx mar Chan kata Wach.",
+      impl: ([col, idx]) => {
+        const u = unwrapVal(col);
+        const i = Number(toBigInt(idx));
+        if (u.kind === "Array") return u.items[i] ?? { kind: "Unit" };
+        if (u.kind === "Str") return { kind: "Str", value: i >= 0 && i < u.value.length ? u.value[i] : "" };
+        return { kind: "Unit" };
+      },
+    });
+
+    this.register({
+      name: "medo",
+      module: "core.chan",
+      effects: ["lok"],
+      arity: 2,
+      description: "Med gi e giko mar Chan.",
+      impl: ([col, item]) => {
+        const u = unwrapVal(col);
+        if (u.kind === "Array") u.items.push(item);
+        return col;
+      },
+    });
+
+    this.register({
+      name: "ket_e",
+      module: "core.chan",
+      effects: ["lok"],
+      arity: 3,
+      description: "Ket gi manyien e kar idx mar Chan.",
+      impl: ([col, idx, val]) => {
+        const u = unwrapVal(col);
+        const i = Number(toBigInt(idx));
+        if (u.kind === "Array" && i >= 0 && i < u.items.length) {
+          u.items[i] = val;
+        }
+        return col;
+      },
+    });
+
+    this.register({
+      name: "karloko_los",
+      module: "core.chan",
+      effects: ["lok"],
+      arity: 0,
+      description: "Los KarLoko manyien (hash map).",
+      impl: () => ({ kind: "Map", entries: new Map() }),
+    });
+
+    this.register({
+      name: "karloko_ket",
+      module: "core.chan",
+      effects: ["lok"],
+      arity: 3,
+      description: "Ket nying kod gi e KarLoko.",
+      impl: ([m, k, v]) => {
+        const u = unwrapVal(m);
+        if (u.kind === "Map") u.entries.set(toStr(k), v);
+        return m;
+      },
+    });
+
+    this.register({
+      name: "karloko_yud",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 3,
+      description: "Yud gi kuom KarLoko kata dwok fallback ka onge.",
+      impl: ([m, k, fallback]) => {
+        const u = unwrapVal(m);
+        if (u.kind === "Map") return u.entries.get(toStr(k)) ?? fallback;
+        return fallback;
+      },
+    });
+
+    this.register({
+      name: "karloko_nitie",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 2,
+      description: "Non ka nying nitie e KarLoko.",
+      impl: ([m, k]) => {
+        const u = unwrapVal(m);
+        return { kind: "Bool", value: u.kind === "Map" && u.entries.has(toStr(k)) };
+      },
+    });
+
+    this.register({
+      name: "karloko_kwan",
+      module: "core.chan",
+      effects: ["ler"],
+      arity: 1,
+      description: "Kwan bor mar KarLoko.",
+      impl: ([m]) => {
+        const u = unwrapVal(m);
+        return { kind: "Int", value: BigInt(u.kind === "Map" ? u.entries.size : 0) };
+      },
+    });
+
+    this.register({
+      name: "fnv1a_wach",
+      module: "core.hash",
+      effects: ["ler"],
+      arity: 1,
+      description: "Kwan 32-bit FNV-1a hash mar Wach.",
+      impl: ([v]) => {
+        const buf = Buffer.from(toStr(v), "utf8");
+        let h = 2166136261;
+        for (let i = 0; i < buf.length; i++) {
+          h ^= buf[i];
+          h = Math.imul(h, 16777619) >>> 0;
+        }
+        return { kind: "Int", value: BigInt(h) };
+      },
+    });
+
+    this.register({
+      name: "piny_som",
+      module: "core.sys",
+      effects: ["nyis"],
+      arity: 1,
+      description: "Som fayil kuom piny (filesystem).",
+      impl: ([filePath]) => {
+        const p = toStr(filePath);
+        if (this.virtualFiles.has(p)) {
+          return { kind: "Str", value: this.virtualFiles.get(p) ?? "" };
+        }
+        try {
+          return { kind: "Str", value: fs.readFileSync(p, "utf8") };
+        } catch {
+          return { kind: "Str", value: "" };
+        }
+      },
+    });
+
+    this.register({
+      name: "piny_ndik",
+      module: "core.sys",
+      effects: ["nyis"],
+      arity: 2,
+      description: "Ndik weche e fayil kuom piny (filesystem).",
+      impl: ([filePath, content]) => {
+        const p = toStr(filePath);
+        const data = toStr(content);
+        try {
+          fs.mkdirSync(path.dirname(p), { recursive: true });
+          fs.writeFileSync(p, data, "utf8");
+          return { kind: "Bool", value: true };
+        } catch {
+          return { kind: "Bool", value: false };
+        }
+      },
+    });
+
+    this.register({
+      name: "piny_ndik_abyc",
+      module: "core.sys",
+      effects: ["nyis"],
+      arity: 2,
+      description: "Ndik fayil mar .abyc gi 12-byte ABYC header kod JSON payload.",
+      impl: ([filePath, jsonPayload]) => {
+        const p = toStr(filePath);
+        const payload = Buffer.from(toStr(jsonPayload), "utf8");
+        const header = Buffer.alloc(12);
+        header.write("ABYC", 0, "ascii");
+        header.writeUInt8(0, 4);
+        header.writeUInt8(1, 5);
+        header.writeUInt8(0, 6);
+        header.writeUInt8(0, 7);
+        header.writeUInt32BE(payload.length, 8);
+        try {
+          fs.mkdirSync(path.dirname(p), { recursive: true });
+          fs.writeFileSync(p, Buffer.concat([header, payload]));
+          return { kind: "Bool", value: true };
+        } catch {
+          return { kind: "Bool", value: false };
+        }
+      },
+    });
+
+    this.register({
+      name: "piny_args",
+      module: "core.sys",
+      effects: ["ler"],
+      arity: "variadic",
+      description: "Som kwan kata nying argument mar CLI.",
+      impl: (args, ctx) => {
+        const cli = ctx.args ?? [];
+        if (args.length >= 1) {
+          const idx = Number(toBigInt(args[0]));
+          return { kind: "Str", value: idx >= 0 && idx < cli.length ? cli[idx] : "" };
+        }
+        return { kind: "Int", value: BigInt(cli.length) };
       },
     });
   }

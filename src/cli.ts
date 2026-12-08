@@ -15,8 +15,10 @@ import { runTestSuite } from "./abuya/testing.js";
 import { compileToBytecode, disassemble, runBytecode } from "./abuya/vm.js";
 import { defaultTerminologyRegistry } from "./abuya/TerminologyRegistry.js";
 import { formatAbuya } from "./abuya/lang/formatter.js";
+import { deserializeAbyc } from "./abuya/lang/codegen.js";
 import { compileAndRunAbuya } from "./abuya/lang/pkg.js";
 import { formatRuntimeValue } from "./abuya/lang/runtime.js";
+import { RegisterVm } from "./abuya/lang/vm.js";
 import { startAbuyaLspStdioServer } from "./abuya/lang/lspStdio.js";
 import { runBootstrapPipeline, auditPureDholuoDirectory } from "./abuya/bootstrap.js";
 
@@ -387,6 +389,29 @@ async function main(): Promise<number> {
       }
       throw e;
     }
+  }
+
+  if (cmd === "vm" || ((cmd === "ring" || cmd === "run") && file.endsWith(".abyc"))) {
+    const abycBytes = fs.readFileSync(file);
+    const mod = deserializeAbyc(abycBytes);
+    const fullCaps = ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "sawa"] as const;
+    const vm = new RegisterVm(mod, { capabilities: [...fullCaps] });
+    const fileArgIdx = args.indexOf(file);
+    const vmArgs = fileArgIdx >= 0 ? args.slice(fileArgIdx) : [file, ...positional.slice(2)];
+    const res = vm.run({
+      capabilities: [...fullCaps],
+      maxSteps: 50_000_000,
+      args: vmArgs,
+    });
+    for (const line of res.stdout) process.stdout.write(line + "\n");
+    if (!res.ok) {
+      if (res.error) process.stderr.write(res.error + "\n");
+      return 1;
+    }
+    if (res.returnValue.kind !== "Unit" && cmd !== "vm") {
+      process.stdout.write(`=> ${formatRuntimeValue(res.returnValue)}\n`);
+    }
+    return 0;
   }
 
   if (cmd === "ring" || cmd === "run") {

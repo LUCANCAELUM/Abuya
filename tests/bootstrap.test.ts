@@ -145,4 +145,105 @@ describe("Abuya Pure Dholuo Bootstrapping Pipeline", () => {
     assert.ok(bootstrapOutput.includes("Stage 2 (Fixed-Point) : BER"));
     assert.ok(bootstrapOutput.includes("Status                : BOOTSTRAPPED_VERIFIED"));
   });
+
+  it("Test 7: verifies Stage 2 self-hosted compiler compiles standalone .aby programs and rejects English", async () => {
+    const { deserializeAbyc, RegisterVm } = await import("../src/abuya/lang/index.js");
+    const os = await import("node:os");
+    const stage2Bytes = fs.readFileSync(path.join(bootstrapDir, "artifacts", "stage2.abyc"));
+    const stage2Mod = deserializeAbyc(stage2Bytes);
+    const fullCaps = ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "sawa"] as const;
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "abuya-selfhost-test-"));
+    try {
+      const outAbyc = path.join(tmpDir, "indep.abyc");
+      const compileRes = new RegisterVm(stage2Mod, { capabilities: [...fullCaps] }).run({
+        capabilities: [...fullCaps],
+        maxSteps: 50_000_000,
+        args: ["abuya-stage2", path.join(rootDir, "examples", "abuya_independent.aby"), outAbyc],
+      });
+      assert.equal(compileRes.ok, true, `Self-hosted compile failed: ${compileRes.error}`);
+      assert.ok(fs.existsSync(outAbyc), "Compiled .abyc must be emitted by stage2.abyc");
+
+      const compiledMod = deserializeAbyc(fs.readFileSync(outAbyc));
+      const appRun = new RegisterVm(compiledMod, { capabilities: [...fullCaps] }).run({
+        capabilities: [...fullCaps],
+        maxSteps: 5_000_000,
+      });
+      assert.equal(appRun.ok, true, `Executed compiled app failed: ${appRun.error}`);
+      assert.ok(appRun.stdout.join("\n").includes("Wiye mar Abuya: ABUYA v0.1.0"));
+
+      // Verify Pure Dholuo enforcement inside the self-hosted compiler
+      const badFile = path.join(tmpDir, "bad_english.aby");
+      fs.writeFileSync(badFile, "function bad() { return 1; }", "utf-8");
+      const badAbyc = path.join(tmpDir, "bad.abyc");
+      const rejectRes = new RegisterVm(stage2Mod, { capabilities: [...fullCaps] }).run({
+        capabilities: [...fullCaps],
+        maxSteps: 5_000_000,
+        args: ["abuya-stage2", badFile, badAbyc],
+      });
+      assert.equal(rejectRes.ok, true);
+      assert.ok(
+        rejectRes.stdout.join("\n").includes("E_PURE_DHOLUO"),
+        `Expected E_PURE_DHOLUO from self-hosted compiler, got: ${rejectRes.stdout.join("\n")}`,
+      );
+      assert.equal(fs.existsSync(badAbyc), false, "Invalid program must not emit .abyc");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("Test 8: verifies standalone native C VM runs stage2.abyc & compiles without Node.js/TypeScript", async () => {
+    const os = await import("node:os");
+    const crypto = await import("node:crypto");
+    const { execFileSync } = await import("node:child_process");
+
+    const nativeBin = path.join(bootstrapDir, "artifacts", "abuya-native");
+    assert.ok(fs.existsSync(nativeBin), "Native C VM binary bootstrap/artifacts/abuya-native must exist");
+
+    const stage2Path = path.join(bootstrapDir, "artifacts", "stage2.abyc");
+    const stage2Bytes = fs.readFileSync(stage2Path);
+    const stage2Sha = crypto.createHash("sha256").update(stage2Bytes).digest("hex");
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "abuya-native-test-"));
+    try {
+      // 1. Native VM runs stage2.abyc to recompile bootstrap/compiler.aby -> native-stage3.abyc
+      const nativeStage3 = path.join(tmpDir, "native-stage3.abyc");
+      const out = execFileSync(
+        nativeBin,
+        [stage2Path, path.join(bootstrapDir, "compiler.aby"), nativeStage3],
+        { cwd: rootDir, encoding: "utf-8" },
+      );
+      assert.ok(out.includes("ABUYA_SELF_HOST_OK"));
+      const nativeStage3Bytes = fs.readFileSync(nativeStage3);
+      const nativeStage3Sha = crypto.createHash("sha256").update(nativeStage3Bytes).digest("hex");
+      assert.equal(nativeStage3Sha, stage2Sha, "Native C VM self-compilation must match stage2.abyc bit-for-bit");
+
+      // 2. Native VM runs stage2.abyc with --c to emit standalone C99, compiles with gcc, and runs native binary
+      const indepC = path.join(tmpDir, "indep.c");
+      const indepBin = path.join(tmpDir, "indep_bin");
+      execFileSync(
+        nativeBin,
+        [stage2Path, path.join(rootDir, "examples", "abuya_independent.aby"), indepC, "--c"],
+        { cwd: rootDir, encoding: "utf-8" },
+      );
+      execFileSync(
+        "gcc",
+        ["-O2", `-I${path.join(rootDir, "runtime")}`, indepC, path.join(rootDir, "runtime", "abuya_rt.c"), "-lm", "-o", indepBin],
+        { cwd: rootDir, encoding: "utf-8" },
+      );
+      let exitCode = 0;
+      let binOut = "";
+      try {
+        binOut = execFileSync(indepBin, [], { encoding: "utf-8" });
+      } catch (e: unknown) {
+        const err = e as { status?: number; stdout?: Buffer | string };
+        exitCode = err.status ?? 0;
+        binOut = String(err.stdout ?? "");
+      }
+      assert.equal(exitCode, 45, "Compiled C99 binary of abuya_independent.aby should return 45");
+      assert.ok(binOut.includes("Wiye mar Abuya: ABUYA v0.1.0"));
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

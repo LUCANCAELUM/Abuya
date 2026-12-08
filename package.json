@@ -17,6 +17,7 @@
     "lint": "tsc --noEmit && tsc -p ide/tsconfig.json --noEmit && tsc -p electron/tsconfig.json --noEmit",
     "abuya": "tsx src/cli.ts",
     "bootstrap": "tsx src/cli.ts bootstrap",
+    "build:native": "gcc -O2 -Wall -Wextra -Iruntime runtime/abuya_vm.c runtime/abuya_rt.c -lm -o bootstrap/artifacts/abuya-native",
     "test": "tsx --test tests/abuya_lang.test.ts tests/lsp_autofix.test.ts tests/installer_extensions.test.ts tests/multi_cursor.test.ts tests/telemetry_git.test.ts tests/bootstrap.test.ts"
   },
   "dependencies": {
