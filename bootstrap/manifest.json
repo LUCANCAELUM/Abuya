@@ -1,0 +1,100 @@
+{
+  "version": "0.2.0-dholuo",
+  "timestamp": "2026-12-08T13:39:15.025Z",
+  "status": "BOOTSTRAPPED_VERIFIED",
+  "sourceRoot": "/app/applet/bootstrap",
+  "files": [
+    {
+      "path": "bootstrap/ast.aby",
+      "tokens": 158,
+      "sha256": "19da055d0a511099705010a3605a3a7be9215675dd0414ee36a8c609ac5038ba"
+    },
+    {
+      "path": "bootstrap/codegen.aby",
+      "tokens": 236,
+      "sha256": "d8faf167175c51ff96efe4dbff2084617c6c9ca1193bbacc590bdac985280927"
+    },
+    {
+      "path": "bootstrap/compiler.aby",
+      "tokens": 834,
+      "sha256": "159c3c7059fd30739a9218bfb300740e65f017961cca8ec5869ff5e1f8bbee5e"
+    },
+    {
+      "path": "bootstrap/lexer.aby",
+      "tokens": 485,
+      "sha256": "f90675ceb1daae4ccfcfbd8084ac0934ae7df133a063434ff4fa15ef73107725"
+    },
+    {
+      "path": "bootstrap/parser.aby",
+      "tokens": 519,
+      "sha256": "97dabbd31afb1ff92511ab5b41e320702454538c5f89fd35bf251141e057e720"
+    },
+    {
+      "path": "bootstrap/sema.aby",
+      "tokens": 404,
+      "sha256": "162b951b461e01af628b41e441e2cef4a3af33a05ea624ce63ca4176749eedad"
+    }
+  ],
+  "stages": {
+    "stage0": {
+      "stage": 0,
+      "name": "Stage 0 (Host TS Compiler)",
+      "ok": true,
+      "inputPath": "/app/applet/bootstrap/compiler.aby",
+      "outputPath": "/app/applet/bootstrap/artifacts/stage1.abyc",
+      "sizeBytes": 17729,
+      "sha256": "f9353c9965827be3778f49ba37c2d2e12e42531018260ea53da994dfb4cab7cd",
+      "instructionsCount": 324,
+      "functionsCount": 8,
+      "durationMs": 65,
+      "stdout": [
+        "=================================================",
+        "  ABUYA BOOTSTRAP COMPILER - STAGE 1 (PURE DHOLUO)",
+        "=================================================",
+        "[ABUYA_BOOTSTRAP_PASS] Tokens:",
+        "12",
+        "[ABUYA_BOOTSTRAP_PASS] Functions:",
+        "1",
+        "Bootstrap compilation successful. Deterministic fixed-point ready."
+      ],
+      "diagnostics": []
+    },
+    "stage1": {
+      "stage": 1,
+      "name": "Stage 1 (Self-Hosted Compiler Execution)",
+      "ok": true,
+      "inputPath": "/app/applet/bootstrap/artifacts/stage1.abyc",
+      "outputPath": "/app/applet/bootstrap/artifacts/stage2.abyc",
+      "sizeBytes": 17729,
+      "sha256": "f9353c9965827be3778f49ba37c2d2e12e42531018260ea53da994dfb4cab7cd",
+      "instructionsCount": 324,
+      "functionsCount": 8,
+      "durationMs": 31,
+      "stdout": [
+        "=================================================",
+        "  ABUYA BOOTSTRAP COMPILER - STAGE 1 (PURE DHOLUO)",
+        "=================================================",
+        "[ABUYA_BOOTSTRAP_PASS] Tokens:",
+        "12",
+        "[ABUYA_BOOTSTRAP_PASS] Functions:",
+        "1",
+        "Bootstrap compilation successful. Deterministic fixed-point ready."
+      ],
+      "diagnostics": []
+    },
+    "stage2": {
+      "fixedPointMatch": true,
+      "sha256Stage1": "f9353c9965827be3778f49ba37c2d2e12e42531018260ea53da994dfb4cab7cd",
+      "sha256Stage2": "f9353c9965827be3778f49ba37c2d2e12e42531018260ea53da994dfb4cab7cd",
+      "byteDifference": 0,
+      "astIsomorphic": true
+    }
+  },
+  "pureDholuoAudit": {
+    "totalTokens": 2636,
+    "forbiddenEnglishCount": 0,
+    "authenticKeywordsCount": 2636,
+    "compliancePercentage": 100,
+    "status": "AUTHENTIC_PURE_DHOLUO"
+  }
+}

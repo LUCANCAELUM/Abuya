@@ -1,0 +1,132 @@
+// Abuya Bootstrap Compiler - Semantic Analyzer (bootstrap/sema.aby)
+// Authentic Dholuo type system and capability analyzer
+
+tich is_native_dholuo_type(type_name: wach) -> adier_miriambo !{ler} {
+    ka type_name == "namba_lilo" {
+        dok adier;
+    } to {
+        ka type_name == "ratong" {
+            dok adier;
+        } to {
+            ka type_name == "wach" {
+                dok adier;
+            } to {
+                ka type_name == "adier_miriambo" {
+                    dok adier;
+                } to {
+                    ka type_name == "onge" {
+                        dok adier;
+                    } to {
+                        ka type_name == "Chan" {
+                            dok adier;
+                        } to {
+                            ka type_name == "mep" {
+                                dok adier;
+                            } to {
+                                ka type_name == "kanyakla" {
+                                    dok adier;
+                                } to {
+                                    dok miriambo;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+tich is_native_dholuo_effect(effect_name: wach) -> adier_miriambo !{ler} {
+    ka effect_name == "ler" {
+        dok adier;
+    } to {
+        ka effect_name == "lok" {
+            dok adier;
+        } to {
+            ka effect_name == "nyis" {
+                dok adier;
+            } to {
+                ka effect_name == "sawa" {
+                    dok adier;
+                } to {
+                    ka effect_name == "neno" {
+                        dok adier;
+                    } to {
+                        ka effect_name == "sim" {
+                            dok adier;
+                        } to {
+                            ka effect_name == "mbui" {
+                                dok adier;
+                            } to {
+                                ka effect_name == "kanyo" {
+                                    dok adier;
+                                } to {
+                                    ka effect_name == "rieko" {
+                                        dok adier;
+                                    } to {
+                                        ka effect_name == "keth" {
+                                            dok adier;
+                                        } to {
+                                            dok miriambo;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+tich analyze_function_capabilities(effect_name: wach) -> namba_lilo !{ler} {
+    ka effect_name == "ler" {
+        dok 0;
+    } to {
+        ka effect_name == "lok" {
+            dok 1;
+        } to {
+            ka effect_name == "nyis" {
+                dok 2;
+            } to {
+                dok 3;
+            }
+        }
+    }
+}
+
+tich check_pure_dholuo_vocabulary(identifier: wach) -> adier_miriambo !{lok} {
+    ket length: namba_lilo = kar_wach(identifier);
+    ka length == 0 {
+        dok miriambo;
+    }
+
+    // Prohibit forbidden foreign keywords
+    ka identifier == "function" {
+        dok miriambo;
+    } to {
+        ka identifier == "let" {
+            dok miriambo;
+        } to {
+            ka identifier == "if" {
+                dok miriambo;
+            } to {
+                ka identifier == "return" {
+                    dok miriambo;
+                } to {
+                    ka identifier == "while" {
+                        dok miriambo;
+                    } to {
+                        ka identifier == "for" {
+                            dok miriambo;
+                        } to {
+                            dok adier;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

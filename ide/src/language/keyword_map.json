@@ -41,6 +41,16 @@
         "category": "Abuya",
         "description": "Rieyo ndiko mar Abuya"
       },
+      "abuya.autoFix": {
+        "title": "Rieko: Refactor & Auto-Fix Diagnostics",
+        "category": "Abuya",
+        "description": "Rieko ketho duto e ndiko mar sani (Refactor & Auto-Fix)"
+      },
+      "editor.collapseCursors": {
+        "title": "Dok: Return to Single Cursor (Collapse)",
+        "category": "Edit",
+        "description": "Dok kuonde achiel (Escape/Return to primary cursor)"
+      },
       "file.openLocal": {
         "title": "Yao Fayil, Mbui, kata .zip kuom Kompyuta…",
         "category": "Fayil",
@@ -67,9 +77,14 @@
         "description": "Neno fayil ariyo kanyachiel"
       },
       "view.inspector": {
-        "title": "Lok Rang'i Yo mar Chenro (Pipeline Inspector)",
+        "title": "Nyis: Display Pipeline Inspector & SSA IR",
         "category": "Neno",
-        "description": "Neno yadh AST kod SSA IR"
+        "description": "Nyiso rang'i mar yadh AST kod IR (Display Pipeline Inspector)"
+      },
+      "view.neno": {
+        "title": "Neno: Display AST Interactive Cards Visualizer",
+        "category": "Neno",
+        "description": "Nyiso kadi mag yadh AST e yo maber (Display AST Cards)"
       },
       "view.minimap": {
         "title": "Lok Minimap mar Ndiko",
@@ -132,6 +147,10 @@
       "all_clear": "Gik moko duto nitiere maber"
     },
     "actions": {
+      "refactor": "Rieko",
+      "return": "Dok",
+      "display": "Nyis",
+      "visualize": "Neno",
       "run": "Ring",
       "build": "Ger",
       "check": "Rang",

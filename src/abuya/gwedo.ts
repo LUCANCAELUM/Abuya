@@ -173,6 +173,7 @@ export function renderGwedo(topic?: string): string {
     "  pogo / dis <F>      Nyiso bytecode mar Abuya VM",
     "  ger / build <F>     Loso fayil mar wasm, c, llvm, kata ssa (--target wasm|c|llvm|ssa -o F)",
     "  weche / terms       Nyiso weche duto mag Dholuo e vocabulary.json (--rang/--check)",
+    "  chako / bootstrap   Chako compiler mar bootstrap gi Stages 0, 1, 2 fixed-point",
     "  kwan_f / version    Nyiso kwan mar Abuya",
     "  gwedo [wach]        Nyiso gwedo ni (tem: gwedo chik | nyasaye | ndik | stdlib)",
     "",

@@ -18,6 +18,7 @@ import { formatAbuya } from "./abuya/lang/formatter.js";
 import { compileAndRunAbuya } from "./abuya/lang/pkg.js";
 import { formatRuntimeValue } from "./abuya/lang/runtime.js";
 import { startAbuyaLspStdioServer } from "./abuya/lang/lspStdio.js";
+import { runBootstrapPipeline, auditPureDholuoDirectory } from "./abuya/bootstrap.js";
 
 const VERSION = "0.2.0-dholuo";
 
@@ -129,6 +130,51 @@ async function main(): Promise<number> {
   if (cmd === "aby-terminology") {
     process.stdout.write(defaultTerminologyRegistry.toMarkdownReport() + "\n");
     return 0;
+  }
+
+  if (cmd === "bootstrap" || cmd === "chako") {
+    const auditOnly = flags.has("--audit") || flags.has("--rang");
+    const rootDir = process.cwd();
+    const bootstrapDir = path.resolve(rootDir, "bootstrap");
+    if (auditOnly) {
+      const auditRes = auditPureDholuoDirectory(bootstrapDir);
+      if (auditRes.ok) {
+        process.stdout.write(`Bootstrap Audit: BER (100% authentic Dholuo, ${auditRes.totalTokens} tokens, 0 forbidden keywords)\n`);
+        return 0;
+      } else {
+        process.stderr.write(`Bootstrap Audit: KETHO (${auditRes.forbiddenCount} errors)\n`);
+        for (const f of auditRes.files) {
+          for (const e of f.errors) {
+            process.stderr.write(`  ${f.path}: ${e}\n`);
+          }
+        }
+        return 1;
+      }
+    }
+
+    process.stdout.write("===================================================\n");
+    process.stdout.write(" ABUYA BOOTSTRAP PIPELINE (STAGE 0 -> 1 -> 2)\n");
+    process.stdout.write("===================================================\n");
+    try {
+      const res = await runBootstrapPipeline({
+        rootDir,
+        verbose: flags.has("-v") || flags.has("--verbose"),
+      });
+      if (!res.ok) {
+        process.stderr.write(`Bootstrap failed: ${res.error ?? "verification mismatch"}\n`);
+        return 1;
+      }
+      process.stdout.write(`Stage 0 (Host TS)     : BER (${res.manifest.stages.stage0.sizeBytes} bytes, ${res.manifest.stages.stage0.durationMs}ms)\n`);
+      process.stdout.write(`Stage 1 (Self-Hosted) : BER (${res.manifest.stages.stage1.sizeBytes} bytes, ${res.manifest.stages.stage1.durationMs}ms)\n`);
+      process.stdout.write(`Stage 2 (Fixed-Point) : BER (sha256=${res.manifest.stages.stage2.sha256Stage1.slice(0, 16)}..., diff=0 bytes)\n`);
+      process.stdout.write(`Pure Dholuo Audit     : BER (${res.manifest.pureDholuoAudit.totalTokens} tokens, 0 foreign keywords)\n`);
+      process.stdout.write(`Artifacts emitted     : bootstrap/artifacts/stage1.abyc, stage2.abyc, manifest.json\n`);
+      process.stdout.write(`Status                : ${res.manifest.status}\n`);
+      return 0;
+    } catch (err) {
+      process.stderr.write(`ketho bootstrap: ${err instanceof Error ? err.message : String(err)}\n`);
+      return 1;
+    }
   }
 
   const file = positional[1];

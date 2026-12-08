@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, X, Cpu } from "lucide-react";
+import { ChevronDown, ChevronRight, X, Cpu, Eye } from "lucide-react";
 import type { InspectResult, SourceSpan, TokenEntry } from "../types";
+import { Neno } from "./Neno";
 
 interface PipelineInspectorProps {
   result: InspectResult | null;
@@ -10,7 +11,7 @@ interface PipelineInspectorProps {
   onClose: () => void;
 }
 
-type InspectorTab = "tokens" | "ast" | "ir";
+type InspectorTab = "tokens" | "ast" | "neno" | "ir";
 type IrView = "ssa" | "mir" | "bytecode" | "wat" | "llvm" | "svg";
 
 function extractSpan(node: unknown): SourceSpan | null {
@@ -213,7 +214,8 @@ export const PipelineInspector: React.FC<PipelineInspectorProps> = ({
         {(
           [
             ["tokens", `Tokens (${result?.tokens.length ?? 0})`],
-            ["ast", `AST (${result?.ast?.items?.length ?? 0})`],
+            ["ast", `AST Tree (${result?.ast?.items?.length ?? 0})`],
+            ["neno", `Neno Cards (${result?.ast?.items?.length ?? 0})`],
             ["ir", "IR & Targets"],
           ] as const
         ).map(([id, label]) => (
@@ -285,8 +287,16 @@ export const PipelineInspector: React.FC<PipelineInspectorProps> = ({
           </div>
         ) : tab === "ast" ? (
           <div className="p-2">
-            <div className="text-[11px] text-[var(--text-muted)] px-1 pb-1.5">
-              Click any AST node to highlight its source span in the editor.
+            <div className="flex items-center justify-between px-1 pb-1.5 text-[11px] text-[var(--text-muted)]">
+              <span>Click any AST node to highlight its source span.</span>
+              <button
+                type="button"
+                onClick={() => setTab("neno")}
+                className="px-1.5 py-0.5 rounded text-[10px] font-mono-code bg-[var(--accent-subtle)] text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-white transition-colors cursor-pointer flex items-center gap-1"
+              >
+                <Eye className="w-3 h-3" />
+                <span>Neno Cards</span>
+              </button>
             </div>
             <AstTreeNode
               label="ProgramAst"
@@ -301,6 +311,12 @@ export const PipelineInspector: React.FC<PipelineInspectorProps> = ({
               }
             />
           </div>
+        ) : tab === "neno" ? (
+          <Neno
+            ast={result.ast}
+            onHighlightSpan={onHighlightSpan}
+            focusedFunction={focusedFunction}
+          />
         ) : (
           <div className="flex flex-col h-full min-h-0">
             <div

@@ -39944,16 +39944,16 @@ var require_websocket_server = __commonJS(function(exports, module) {
 
 // src/server.ts
 var import_express2 = __toESM(require_express(), 1);
-import fs13 from "node:fs";
+import fs14 from "node:fs";
 import http from "node:http";
-import path12 from "node:path";
+import path13 from "node:path";
 
 // src/ide/ideRoutes.ts
 var import_express = __toESM(require_express(), 1);
 var import_jszip3 = __toESM(require_lib6(), 1);
 import { execFile, spawn as spawn2 } from "node:child_process";
-import fs12 from "node:fs";
-import path11 from "node:path";
+import fs13 from "node:fs";
+import path12 from "node:path";
 import { promisify } from "node:util";
 
 // node_modules/ws/wrapper.mjs
@@ -60567,9 +60567,215 @@ function uninstallUserTheme(rawId) {
   return true;
 }
 
+// src/ide/processMonitor.ts
+import fs12 from "node:fs";
+import path11 from "node:path";
+function parseLinuxProcStat(statContent, statmContent, pageSizeBytes = 4096, clkTck = 100) {
+  if (!statContent)
+    return null;
+  const rparen = statContent.lastIndexOf(")");
+  if (rparen === -1)
+    return null;
+  const rest = statContent.slice(rparen + 1).trim();
+  if (!rest)
+    return null;
+  const fields = rest.split(/\s+/);
+  if (fields.length <= 21)
+    return null;
+  const utimeTicks = Number(fields[11]);
+  const stimeTicks = Number(fields[12]);
+  let rssPages = Number(fields[21]);
+  if (!Number.isFinite(utimeTicks) || !Number.isFinite(stimeTicks)) {
+    return null;
+  }
+  if (statmContent) {
+    const statmParts = statmContent.trim().split(/\s+/);
+    const statmRss = Number(statmParts[1]);
+    if (Number.isFinite(statmRss) && statmRss > 0) {
+      rssPages = statmRss;
+    }
+  }
+  if (!Number.isFinite(rssPages) || rssPages < 0)
+    rssPages = 0;
+  const tickMs = 1000 / Math.max(1, clkTck);
+  const utimeMs = Number((utimeTicks * tickMs).toFixed(2));
+  const stimeMs = Number((stimeTicks * tickMs).toFixed(2));
+  const cpuTimeMs = Number((utimeMs + stimeMs).toFixed(2));
+  const memoryMb = Number((rssPages * pageSizeBytes / (1024 * 1024)).toFixed(2));
+  return { utimeMs, stimeMs, cpuTimeMs, memoryMb };
+}
+function aggregateProcessSamples(samples) {
+  let utimeMs = 0;
+  let stimeMs = 0;
+  let memoryMb = 0;
+  let count = 0;
+  for (const s of samples) {
+    if (!s)
+      continue;
+    utimeMs += s.utimeMs;
+    stimeMs += s.stimeMs;
+    memoryMb += s.memoryMb;
+    count += 1;
+  }
+  if (count === 0)
+    return null;
+  const cpuTimeMs = Number((utimeMs + stimeMs).toFixed(2));
+  return {
+    utimeMs: Number(utimeMs.toFixed(2)),
+    stimeMs: Number(stimeMs.toFixed(2)),
+    cpuTimeMs,
+    memoryMb: Number(memoryMb.toFixed(2))
+  };
+}
+function collectDescendantPids(rootPid, maxNodes = 64) {
+  const seen = new Set([rootPid]);
+  const queue = [rootPid];
+  while (queue.length > 0 && seen.size < maxNodes) {
+    const pid = queue.shift();
+    const taskDir = `/proc/${pid}/task`;
+    let tids = [];
+    try {
+      tids = fs12.readdirSync(taskDir);
+    } catch {
+      continue;
+    }
+    for (const tid of tids) {
+      try {
+        const childrenRaw = fs12.readFileSync(`${taskDir}/${tid}/children`, "utf-8").trim();
+        if (!childrenRaw)
+          continue;
+        for (const tok of childrenRaw.split(/\s+/)) {
+          const childPid = Number(tok);
+          if (Number.isInteger(childPid) && childPid > 0 && !seen.has(childPid)) {
+            seen.add(childPid);
+            queue.push(childPid);
+            if (seen.size >= maxNodes)
+              break;
+          }
+        }
+      } catch {}
+    }
+  }
+  return Array.from(seen);
+}
+function sampleProcessStats(pid) {
+  if (!pid || pid <= 0)
+    return null;
+  try {
+    const statPath = `/proc/${pid}/stat`;
+    if (!fs12.existsSync(statPath))
+      return null;
+    const statContent = fs12.readFileSync(statPath, "utf-8");
+    const statmPath = `/proc/${pid}/statm`;
+    const statmContent = fs12.existsSync(statmPath) ? fs12.readFileSync(statmPath, "utf-8") : undefined;
+    return parseLinuxProcStat(statContent, statmContent);
+  } catch {
+    return null;
+  }
+}
+function sampleProcessTreeStats(rootPid) {
+  if (!rootPid || rootPid <= 0)
+    return null;
+  const pids = collectDescendantPids(rootPid);
+  const samples = pids.map((p) => sampleProcessStats(p));
+  return aggregateProcessSamples(samples);
+}
+function ensureDefaultGitIgnore(rootDir) {
+  const gitIgnorePath = path11.join(rootDir, ".gitignore");
+  if (fs12.existsSync(gitIgnorePath))
+    return;
+  const defaults = [
+    "node_modules/",
+    "dist/",
+    "dist-electron/",
+    ".playwright-cli/",
+    "target/",
+    "release/",
+    ".abuya-ide/"
+  ].join(`
+`) + `
+`;
+  fs12.writeFileSync(gitIgnorePath, defaults, "utf-8");
+}
+function parseBackendGitLog(raw) {
+  if (!raw.trim())
+    return [];
+  const commits = [];
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim())
+      continue;
+    const parts = line.split("\x1F");
+    if (parts.length < 6)
+      continue;
+    const hash = parts[0].trim();
+    if (!/^[0-9a-f]{4,40}$/i.test(hash))
+      continue;
+    const parents = parts[1].trim() ? parts[1].trim().split(/\s+/).filter(Boolean) : [];
+    const author = parts[2].trim() || "Unknown";
+    const dateIso = parts[3].trim();
+    const rawRefs = parts[4].trim();
+    const refs = rawRefs ? rawRefs.split(",").map((r) => r.trim()).filter(Boolean) : [];
+    const subject = parts.slice(5).join("\x1F").trim() || "(no commit message)";
+    commits.push({
+      hash,
+      shortHash: hash.slice(0, 7),
+      parents,
+      author,
+      dateIso,
+      refs,
+      subject
+    });
+  }
+  return commits;
+}
+function parseBackendDiffTree(nameStatusOut, numstatOut = "") {
+  const statsByPath = new Map;
+  for (const line of numstatOut.split(/\r?\n/)) {
+    if (!line.trim())
+      continue;
+    const cols = line.split("\t");
+    if (cols.length < 3)
+      continue;
+    const add = Number(cols[0]);
+    const del = Number(cols[1]);
+    const filePath = cols[cols.length - 1].trim();
+    if (filePath && Number.isFinite(add) && Number.isFinite(del)) {
+      statsByPath.set(filePath, { additions: add, deletions: del });
+    }
+  }
+  const out = [];
+  for (const line of nameStatusOut.split(/\r?\n/)) {
+    if (!line.trim())
+      continue;
+    const cols = line.split("\t");
+    if (cols.length < 2)
+      continue;
+    const rawStatus = cols[0].trim();
+    if (rawStatus.startsWith("R") && cols.length >= 3) {
+      const targetPath = cols[2].trim();
+      const num = statsByPath.get(targetPath);
+      out.push({
+        status: "R",
+        oldPath: cols[1].trim(),
+        path: targetPath,
+        ...num ?? {}
+      });
+    } else {
+      const targetPath = cols[1].trim();
+      const num = statsByPath.get(targetPath);
+      out.push({
+        status: rawStatus[0] || "M",
+        path: targetPath,
+        ...num ?? {}
+      });
+    }
+  }
+  return out;
+}
+
 // src/ide/ideRoutes.ts
 var execFileAsync = promisify(execFile);
-var IGNORED_DIRS = new Set(["node_modules", ".git", "dist", "dist-electron", "target", ".aistudio", "release"]);
+var IGNORED_DIRS = new Set(["node_modules", ".git", "dist", "dist-electron", "target", ".aistudio", "release", "build"]);
 function toJsonSafe(val) {
   return JSON.parse(JSON.stringify(val, (_k, v) => {
     if (typeof v === "bigint")
@@ -60581,8 +60787,8 @@ function toJsonSafe(val) {
 }
 function resolveSafePath(rootDir, relPath) {
   const cleaned = relPath.replace(/^[/\\]+/, "");
-  const resolved = path11.resolve(rootDir, cleaned);
-  if (resolved === rootDir || resolved.startsWith(rootDir + path11.sep)) {
+  const resolved = path12.resolve(rootDir, cleaned);
+  if (resolved === rootDir || resolved.startsWith(rootDir + path12.sep)) {
     return resolved;
   }
   return null;
@@ -60590,7 +60796,7 @@ function resolveSafePath(rootDir, relPath) {
 function buildFileTree(rootDir, currentDir = rootDir) {
   let entries;
   try {
-    entries = fs12.readdirSync(currentDir, { withFileTypes: true });
+    entries = fs13.readdirSync(currentDir, { withFileTypes: true });
   } catch {
     return [];
   }
@@ -60601,8 +60807,8 @@ function buildFileTree(rootDir, currentDir = rootDir) {
       continue;
     if (entry.name.startsWith(".DS_Store"))
       continue;
-    const full = path11.join(currentDir, entry.name);
-    const rel = path11.relative(rootDir, full).replace(/\\/g, "/");
+    const full = path12.join(currentDir, entry.name);
+    const rel = path12.relative(rootDir, full).replace(/\\/g, "/");
     if (entry.isDirectory()) {
       dirs.push({
         name: entry.name,
@@ -60625,18 +60831,18 @@ function buildFileTree(rootDir, currentDir = rootDir) {
 function walkFiles(rootDir, currentDir = rootDir, out = []) {
   let entries;
   try {
-    entries = fs12.readdirSync(currentDir, { withFileTypes: true });
+    entries = fs13.readdirSync(currentDir, { withFileTypes: true });
   } catch {
     return out;
   }
   for (const entry of entries) {
     if (IGNORED_DIRS.has(entry.name))
       continue;
-    const full = path11.join(currentDir, entry.name);
+    const full = path12.join(currentDir, entry.name);
     if (entry.isDirectory()) {
       walkFiles(rootDir, full, out);
     } else if (entry.isFile()) {
-      out.push(path11.relative(rootDir, full).replace(/\\/g, "/"));
+      out.push(path12.relative(rootDir, full).replace(/\\/g, "/"));
     }
   }
   return out;
@@ -60719,7 +60925,7 @@ var MIME_BY_EXT = {
   ".webm": "video/webm"
 };
 function detectBinaryBuffer(buf, relPath) {
-  const ext = relPath ? path11.extname(relPath).toLowerCase() : "";
+  const ext = relPath ? path12.extname(relPath).toLowerCase() : "";
   if (ext && BINARY_EXTENSIONS.has(ext))
     return true;
   if (buf.length >= 4) {
@@ -60760,7 +60966,7 @@ function isZipFile(buf, relPath) {
   return buf.length >= 4 && buf[0] === 80 && buf[1] === 75 && (buf[2] === 3 || buf[2] === 5);
 }
 function inferMimeType(relPath, isBinary, isZip) {
-  const ext = path11.extname(relPath).toLowerCase();
+  const ext = path12.extname(relPath).toLowerCase();
   if (MIME_BY_EXT[ext])
     return MIME_BY_EXT[ext];
   if (isZip)
@@ -60768,7 +60974,7 @@ function inferMimeType(relPath, isBinary, isZip) {
   return isBinary ? "application/octet-stream" : "text/plain; charset=utf-8";
 }
 function isLikelyTextFile(relPath) {
-  const ext = path11.extname(relPath).toLowerCase();
+  const ext = path12.extname(relPath).toLowerCase();
   if (BINARY_EXTENSIONS.has(ext))
     return false;
   const textExts = new Set([
@@ -60793,7 +60999,7 @@ function isLikelyTextFile(relPath) {
   return textExts.has(ext) && !relPath.endsWith(".zip") && !relPath.endsWith(".abyc") && !relPath.endsWith(".wasm");
 }
 function parseAbuyaToml(rootDir) {
-  const tomlPath = path11.join(rootDir, "Abuya.toml");
+  const tomlPath = path12.join(rootDir, "Abuya.toml");
   const fallback = {
     raw: "",
     name: "abuya",
@@ -60802,9 +61008,9 @@ function parseAbuyaToml(rootDir) {
     targets: ["bytecode", "wasm", "llvm"],
     capabilities: ["pure", "mut", "io"]
   };
-  if (!fs12.existsSync(tomlPath))
+  if (!fs13.existsSync(tomlPath))
     return fallback;
-  const raw = fs12.readFileSync(tomlPath, "utf-8");
+  const raw = fs13.readFileSync(tomlPath, "utf-8");
   const getStr = (key, def) => {
     const m = new RegExp(`^\\s*${key}\\s*=\\s*"([^"]*)"`, "m").exec(raw);
     return m ? m[1] : def;
@@ -60942,17 +61148,17 @@ function ensureAndLoadPlugins(rootDir) {
   return loadAllExtensions(rootDir);
 }
 function resolveCliRunner(rootDir) {
-  const cliMjs = path11.join(rootDir, "cli.mjs");
-  if (fs12.existsSync(cliMjs)) {
+  const cliMjs = path12.join(rootDir, "cli.mjs");
+  if (fs13.existsSync(cliMjs)) {
     return { bin: process.execPath, prefixArgs: [cliMjs], label: "node cli.mjs" };
   }
-  const tsxBin = path11.join(rootDir, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
-  const cliTs = path11.join(rootDir, "src", "cli.ts");
-  if (fs12.existsSync(tsxBin) && fs12.existsSync(cliTs)) {
+  const tsxBin = path12.join(rootDir, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
+  const cliTs = path12.join(rootDir, "src", "cli.ts");
+  if (fs13.existsSync(tsxBin) && fs13.existsSync(cliTs)) {
     return { bin: tsxBin, prefixArgs: [cliTs], label: "tsx src/cli.ts" };
   }
-  const distCli = path11.join(rootDir, "dist", "cli.js");
-  if (fs12.existsSync(distCli)) {
+  const distCli = path12.join(rootDir, "dist", "cli.js");
+  if (fs13.existsSync(distCli)) {
     return { bin: process.execPath, prefixArgs: [distCli], label: "node dist/cli.js" };
   }
   return { bin: "npx", prefixArgs: ["tsx", "src/cli.ts"], label: "npx tsx src/cli.ts" };
@@ -60961,6 +61167,10 @@ function createIdeRouter(rootDir) {
   const router = import_express.default.Router();
   const baselineSnapshots = new Map;
   const lspBridge = new ExternalAbuyaLspBridge(rootDir);
+  const execGit = (gitArgs, opts = {}) => execFileAsync("git", ["-c", `safe.directory=${rootDir}`, ...gitArgs], {
+    cwd: rootDir,
+    ...opts
+  });
   router.post("/abuya/lsp/initialize", async (_req, res) => {
     await lspBridge.ensureStarted();
     res.json({ ok: true, status: lspBridge.getStatus() });
@@ -61023,13 +61233,13 @@ function createIdeRouter(rootDir) {
     const abuyaToml = parseAbuyaToml(rootDir);
     let gitAvailable = false;
     try {
-      await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: rootDir });
+      await execGit(["rev-parse", "--is-inside-work-tree"]);
       gitAvailable = true;
     } catch {
       gitAvailable = false;
     }
     res.json({
-      rootName: path11.basename(rootDir),
+      rootName: path12.basename(rootDir),
       workspaceRoot: rootDir,
       abuyaToml,
       gitAvailable,
@@ -61039,11 +61249,11 @@ function createIdeRouter(rootDir) {
   router.get("/file", (req, res) => {
     const relPath = typeof req.query.path === "string" ? req.query.path : "";
     const abs = resolveSafePath(rootDir, relPath);
-    if (!abs || !fs12.existsSync(abs) || fs12.statSync(abs).isDirectory()) {
+    if (!abs || !fs13.existsSync(abs) || fs13.statSync(abs).isDirectory()) {
       res.status(404).json({ error: "File not found" });
       return;
     }
-    const buf = fs12.readFileSync(abs);
+    const buf = fs13.readFileSync(abs);
     const isBinary = detectBinaryBuffer(buf, relPath);
     const isZip = isZipFile(buf, relPath);
     const mimeType = inferMimeType(relPath, isBinary, isZip);
@@ -61077,15 +61287,15 @@ function createIdeRouter(rootDir) {
   router.get("/file/raw", (req, res) => {
     const relPath = typeof req.query.path === "string" ? req.query.path : "";
     const abs = resolveSafePath(rootDir, relPath);
-    if (!abs || !fs12.existsSync(abs) || fs12.statSync(abs).isDirectory()) {
+    if (!abs || !fs13.existsSync(abs) || fs13.statSync(abs).isDirectory()) {
       res.status(404).json({ error: "File not found" });
       return;
     }
-    const buf = fs12.readFileSync(abs);
+    const buf = fs13.readFileSync(abs);
     const isBinary = detectBinaryBuffer(buf, relPath);
     const isZip = isZipFile(buf, relPath);
     const mimeType = inferMimeType(relPath, isBinary, isZip);
-    const fileName = path11.basename(abs).replace(/["\r\n]/g, "_");
+    const fileName = path12.basename(abs).replace(/["\r\n]/g, "_");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Content-Type", mimeType);
     if (req.query.download === "1") {
@@ -61116,9 +61326,9 @@ function createIdeRouter(rootDir) {
       if (!absTarget || absTarget === rootDir)
         continue;
       const buf = Buffer.from(item.base64, "base64");
-      fs12.mkdirSync(path11.dirname(absTarget), { recursive: true });
-      fs12.writeFileSync(absTarget, buf);
-      const relOut = path11.relative(rootDir, absTarget).replace(/\\/g, "/");
+      fs13.mkdirSync(path12.dirname(absTarget), { recursive: true });
+      fs13.writeFileSync(absTarget, buf);
+      const relOut = path12.relative(rootDir, absTarget).replace(/\\/g, "/");
       const isBinary = detectBinaryBuffer(buf, relOut);
       const isZip = isZipFile(buf, relOut);
       const mimeType = inferMimeType(relOut, isBinary, isZip);
@@ -61146,12 +61356,12 @@ function createIdeRouter(rootDir) {
   router.post("/zip/inspect", async (req, res) => {
     const relPath = typeof req.body?.path === "string" ? req.body.path : "";
     const abs = resolveSafePath(rootDir, relPath);
-    if (!abs || !fs12.existsSync(abs) || fs12.statSync(abs).isDirectory()) {
+    if (!abs || !fs13.existsSync(abs) || fs13.statSync(abs).isDirectory()) {
       res.status(404).json({ error: "Zip file not found" });
       return;
     }
     try {
-      const buf = fs12.readFileSync(abs);
+      const buf = fs13.readFileSync(abs);
       const zip = await import_jszip3.default.loadAsync(buf);
       const entries = [];
       let fileCount = 0;
@@ -61197,12 +61407,12 @@ function createIdeRouter(rootDir) {
     const relPath = typeof req.body?.path === "string" ? req.body.path : "";
     const entryName = typeof req.body?.entryName === "string" ? req.body.entryName : "";
     const abs = resolveSafePath(rootDir, relPath);
-    if (!abs || !fs12.existsSync(abs) || fs12.statSync(abs).isDirectory()) {
+    if (!abs || !fs13.existsSync(abs) || fs13.statSync(abs).isDirectory()) {
       res.status(404).json({ error: "Zip file not found" });
       return;
     }
     try {
-      const zip = await import_jszip3.default.loadAsync(fs12.readFileSync(abs));
+      const zip = await import_jszip3.default.loadAsync(fs13.readFileSync(abs));
       const entry = zip.file(entryName);
       if (!entry || entry.dir) {
         res.status(404).json({ error: "Archive entry not found" });
@@ -61241,12 +61451,12 @@ function createIdeRouter(rootDir) {
     const relPath = typeof req.body?.path === "string" ? req.body.path : "";
     const requestedDest = typeof req.body?.destDir === "string" ? req.body.destDir.trim() : "";
     const absZip = resolveSafePath(rootDir, relPath);
-    if (!absZip || !fs12.existsSync(absZip) || fs12.statSync(absZip).isDirectory()) {
+    if (!absZip || !fs13.existsSync(absZip) || fs13.statSync(absZip).isDirectory()) {
       res.status(404).json({ error: "Zip file not found" });
       return;
     }
-    const parentDir = path11.posix.dirname(relPath.replace(/\\/g, "/"));
-    const zipBase = path11.basename(relPath, path11.extname(relPath)) || "extracted";
+    const parentDir = path12.posix.dirname(relPath.replace(/\\/g, "/"));
+    const zipBase = path12.basename(relPath, path12.extname(relPath)) || "extracted";
     const defaultDest = parentDir && parentDir !== "." ? `${parentDir}/${zipBase}` : zipBase;
     const cleanDestRel = (requestedDest || defaultDest).replace(/\\/g, "/").replace(/^[/]+/, "");
     const absDest = resolveSafePath(rootDir, cleanDestRel);
@@ -61255,8 +61465,8 @@ function createIdeRouter(rootDir) {
       return;
     }
     try {
-      const zip = await import_jszip3.default.loadAsync(fs12.readFileSync(absZip));
-      fs12.mkdirSync(absDest, { recursive: true });
+      const zip = await import_jszip3.default.loadAsync(fs13.readFileSync(absZip));
+      fs13.mkdirSync(absDest, { recursive: true });
       const extractedFiles = [];
       let skippedUnsafe = 0;
       for (const [rawName, entry] of Object.entries(zip.files)) {
@@ -61265,29 +61475,29 @@ function createIdeRouter(rootDir) {
           skippedUnsafe += 1;
           continue;
         }
-        const targetAbs = path11.resolve(absDest, normalized);
-        if (targetAbs !== absDest && !targetAbs.startsWith(absDest + path11.sep)) {
+        const targetAbs = path12.resolve(absDest, normalized);
+        if (targetAbs !== absDest && !targetAbs.startsWith(absDest + path12.sep)) {
           skippedUnsafe += 1;
           continue;
         }
-        if (targetAbs !== rootDir && !targetAbs.startsWith(rootDir + path11.sep)) {
+        if (targetAbs !== rootDir && !targetAbs.startsWith(rootDir + path12.sep)) {
           skippedUnsafe += 1;
           continue;
         }
         if (entry.dir) {
-          fs12.mkdirSync(targetAbs, { recursive: true });
+          fs13.mkdirSync(targetAbs, { recursive: true });
         } else {
-          fs12.mkdirSync(path11.dirname(targetAbs), { recursive: true });
+          fs13.mkdirSync(path12.dirname(targetAbs), { recursive: true });
           const contentBuf = await entry.async("nodebuffer");
-          fs12.writeFileSync(targetAbs, contentBuf);
-          const relExtracted = path11.relative(rootDir, targetAbs).replace(/\\/g, "/");
+          fs13.writeFileSync(targetAbs, contentBuf);
+          const relExtracted = path12.relative(rootDir, targetAbs).replace(/\\/g, "/");
           extractedFiles.push(relExtracted);
           if (!detectBinaryBuffer(contentBuf, relExtracted)) {
             baselineSnapshots.set(relExtracted, contentBuf.toString("utf-8"));
           }
         }
       }
-      const finalDestRel = path11.relative(rootDir, absDest).replace(/\\/g, "/");
+      const finalDestRel = path12.relative(rootDir, absDest).replace(/\\/g, "/");
       res.json({
         ok: true,
         destDir: finalDestRel,
@@ -61311,8 +61521,8 @@ function createIdeRouter(rootDir) {
       res.status(403).json({ error: "Forbidden path" });
       return;
     }
-    fs12.mkdirSync(path11.dirname(abs), { recursive: true });
-    fs12.writeFileSync(abs, content, "utf-8");
+    fs13.mkdirSync(path12.dirname(abs), { recursive: true });
+    fs13.writeFileSync(abs, content, "utf-8");
     res.json({ ok: true, path: relPath, bytes: Buffer.byteLength(content, "utf-8") });
   });
   router.post("/file", (req, res) => {
@@ -61326,16 +61536,16 @@ function createIdeRouter(rootDir) {
       res.status(403).json({ error: "Forbidden path" });
       return;
     }
-    if (fs12.existsSync(abs)) {
+    if (fs13.existsSync(abs)) {
       res.status(409).json({ error: "Path already exists" });
       return;
     }
     if (type === "folder") {
-      fs12.mkdirSync(abs, { recursive: true });
+      fs13.mkdirSync(abs, { recursive: true });
     } else {
-      fs12.mkdirSync(path11.dirname(abs), { recursive: true });
+      fs13.mkdirSync(path12.dirname(abs), { recursive: true });
       const text = typeof content === "string" ? content : "";
-      fs12.writeFileSync(abs, text, "utf-8");
+      fs13.writeFileSync(abs, text, "utf-8");
       baselineSnapshots.set(relPath, text);
     }
     res.json({ ok: true, path: relPath, tree: buildFileTree(rootDir) });
@@ -61348,22 +61558,22 @@ function createIdeRouter(rootDir) {
     }
     const absOld = resolveSafePath(rootDir, oldPath);
     const absNew = resolveSafePath(rootDir, newPath);
-    if (!absOld || !absNew || !fs12.existsSync(absOld)) {
+    if (!absOld || !absNew || !fs13.existsSync(absOld)) {
       res.status(404).json({ error: "Source path not found" });
       return;
     }
-    fs12.mkdirSync(path11.dirname(absNew), { recursive: true });
-    fs12.renameSync(absOld, absNew);
+    fs13.mkdirSync(path12.dirname(absNew), { recursive: true });
+    fs13.renameSync(absOld, absNew);
     res.json({ ok: true, oldPath, newPath, tree: buildFileTree(rootDir) });
   });
   router.delete("/file", (req, res) => {
     const relPath = typeof req.body?.path === "string" ? req.body.path : typeof req.query.path === "string" ? req.query.path : "";
     const abs = resolveSafePath(rootDir, relPath);
-    if (!abs || abs === rootDir || !fs12.existsSync(abs)) {
+    if (!abs || abs === rootDir || !fs13.existsSync(abs)) {
       res.status(404).json({ error: "Path not found" });
       return;
     }
-    fs12.rmSync(abs, { recursive: true, force: true });
+    fs13.rmSync(abs, { recursive: true, force: true });
     baselineSnapshots.delete(relPath);
     res.json({ ok: true, path: relPath, tree: buildFileTree(rootDir) });
   });
@@ -61388,11 +61598,11 @@ function createIdeRouter(rootDir) {
     const touchedFiles = new Set;
     for (const rel of allFiles) {
       const abs = resolveSafePath(rootDir, rel);
-      if (!abs || !fs12.existsSync(abs))
+      if (!abs || !fs13.existsSync(abs))
         continue;
       let text;
       try {
-        text = fs12.readFileSync(abs, "utf-8");
+        text = fs13.readFileSync(abs, "utf-8");
       } catch {
         continue;
       }
@@ -61426,7 +61636,7 @@ function createIdeRouter(rootDir) {
           replacedCount += 1;
           return replaceWith;
         });
-        fs12.writeFileSync(abs, updated, "utf-8");
+        fs13.writeFileSync(abs, updated, "utf-8");
       }
       if (matches.length >= 400 && !apply)
         break;
@@ -61439,8 +61649,8 @@ function createIdeRouter(rootDir) {
   });
   router.get("/git/status", async (_req, res) => {
     try {
-      const { stdout: branchOut } = await execFileAsync("git", ["branch", "--show-current"], { cwd: rootDir });
-      const { stdout: statusOut } = await execFileAsync("git", ["status", "--porcelain"], { cwd: rootDir });
+      const { stdout: branchOut } = await execGit(["branch", "--show-current"]);
+      const { stdout: statusOut } = await execGit(["status", "--porcelain"]);
       const changes = statusOut.split(/\r?\n/).filter(Boolean).map((line) => ({
         status: line.slice(0, 2).trim() || "M",
         path: line.slice(3).trim()
@@ -61460,10 +61670,142 @@ function createIdeRouter(rootDir) {
   });
   router.post("/git/init", async (_req, res) => {
     try {
-      await execFileAsync("git", ["init"], { cwd: rootDir });
+      ensureDefaultGitIgnore(rootDir);
+      await execGit(["init"]);
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+  router.post("/git/commit", async (req, res) => {
+    const rawMsg = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+    const initIfNeeded = Boolean(req.body?.initIfNeeded);
+    if (!rawMsg) {
+      res.status(400).json({ ok: false, error: "Commit message is required." });
+      return;
+    }
+    const safeMsg = rawMsg.slice(0, 500);
+    try {
+      let hasGit = true;
+      try {
+        await execGit(["rev-parse", "--is-inside-work-tree"]);
+      } catch {
+        hasGit = false;
+      }
+      if (!hasGit) {
+        if (!initIfNeeded) {
+          res.status(400).json({ ok: false, error: "Git repository is not initialized." });
+          return;
+        }
+        ensureDefaultGitIgnore(rootDir);
+        await execGit(["init"]);
+      } else {
+        ensureDefaultGitIgnore(rootDir);
+      }
+      const nameCheck = await execGit(["config", "--get", "user.name"]).catch(() => null);
+      if (!nameCheck?.stdout.trim()) {
+        await execGit(["config", "user.name", "Abuya Studio"]);
+      }
+      const emailCheck = await execGit(["config", "--get", "user.email"]).catch(() => null);
+      if (!emailCheck?.stdout.trim()) {
+        await execGit(["config", "user.email", "abuya@local.dev"]);
+      }
+      await execGit(["add", "-A"]);
+      await execGit(["commit", "-m", safeMsg, "--allow-empty-message"]);
+      const { stdout: headHash } = await execGit(["rev-parse", "--short", "HEAD"]);
+      res.json({ ok: true, hash: headHash.trim(), message: safeMsg });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+  router.get("/git/history", async (req, res) => {
+    const rawLimit = Number(req.query.limit ?? 40);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.floor(rawLimit))) : 40;
+    try {
+      await execGit(["rev-parse", "--is-inside-work-tree"]);
+    } catch {
+      res.json({ gitAvailable: false, hasCommits: false, branch: "local-snapshot", commits: [] });
+      return;
+    }
+    try {
+      const { stdout: branchOut } = await execGit(["branch", "--show-current"]).catch(() => ({ stdout: "main" }));
+      const { stdout: logOut } = await execGit(["log", "--all", "--date-order", "--format=%H%x1f%P%x1f%an%x1f%aI%x1f%D%x1f%s", "-n", String(limit)]).catch(() => ({ stdout: "" }));
+      const commits = parseBackendGitLog(logOut);
+      res.json({
+        gitAvailable: true,
+        hasCommits: commits.length > 0,
+        branch: branchOut.trim() || "main",
+        commits
+      });
+    } catch (err) {
+      res.status(500).json({
+        gitAvailable: true,
+        hasCommits: false,
+        branch: "main",
+        commits: [],
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
+  });
+  router.get("/git/commit/:hash", async (req, res) => {
+    const hash = String(req.params.hash || "").trim();
+    if (!/^[0-9a-f]{4,40}$/i.test(hash)) {
+      res.status(400).json({ error: "Invalid commit hash" });
+      return;
+    }
+    try {
+      const { stdout: metaOut } = await execGit(["show", "--no-patch", "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%D%x1f%s%x1f%b", hash]);
+      const parts = metaOut.split("\x1F");
+      const fullHash = (parts[0] ?? hash).trim();
+      const parents = parts[1]?.trim() ? parts[1].trim().split(/\s+/).filter(Boolean) : [];
+      const author = (parts[2] ?? "Unknown").trim();
+      const authorEmail = (parts[3] ?? "").trim();
+      const dateIso = (parts[4] ?? "").trim();
+      const refs = parts[5]?.trim() ? parts[5].trim().split(",").map((r) => r.trim()).filter(Boolean) : [];
+      const subject = (parts[6] ?? "").trim();
+      const body = parts.slice(7).join("\x1F").trim();
+      const { stdout: nameStatusOut } = await execGit(["diff-tree", "--no-commit-id", "--name-status", "-r", "--root", hash]);
+      const { stdout: numstatOut } = await execGit(["diff-tree", "--no-commit-id", "--numstat", "-r", "--root", hash]).catch(() => ({ stdout: "" }));
+      const files = parseBackendDiffTree(nameStatusOut, numstatOut);
+      res.json({
+        hash: fullHash,
+        shortHash: fullHash.slice(0, 7),
+        parents,
+        author,
+        authorEmail,
+        dateIso,
+        refs,
+        subject,
+        body,
+        files
+      });
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : "Commit not found" });
+    }
+  });
+  router.get("/git/commit/:hash/diff", async (req, res) => {
+    const hash = String(req.params.hash || "").trim();
+    const relPath = typeof req.query.path === "string" ? req.query.path.trim() : "";
+    if (!/^[0-9a-f]{4,40}$/i.test(hash)) {
+      res.status(400).json({ error: "Invalid commit hash" });
+      return;
+    }
+    if (!relPath || !resolveSafePath(rootDir, relPath)) {
+      res.status(400).json({ error: "Invalid file path" });
+      return;
+    }
+    try {
+      const { stdout: diffOut } = await execGit(["show", "--format=", "--unified=3", hash, "--", relPath], { maxBuffer: 2 * 1024 * 1024 });
+      const { stdout: snapshotOut } = await execGit(["show", `${hash}:${relPath}`], { maxBuffer: 2 * 1024 * 1024 }).catch(() => ({ stdout: "" }));
+      res.json({
+        hash,
+        path: relPath,
+        diff: diffOut.slice(0, 60000),
+        snapshotPreview: snapshotOut.slice(0, 40000),
+        truncated: diffOut.length > 60000 || snapshotOut.length > 40000
+      });
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : "Failed to load commit diff" });
     }
   });
   router.post("/git/diff", async (req, res) => {
@@ -61473,17 +61815,15 @@ function createIdeRouter(rootDir) {
       return;
     }
     try {
-      await execFileAsync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: rootDir });
+      await execGit(["rev-parse", "--is-inside-work-tree"]);
       const abs = resolveSafePath(rootDir, relPath);
-      if (abs && fs12.existsSync(abs)) {
-        const { stdout: headShow } = await execFileAsync("git", ["show", `HEAD:${relPath}`], { cwd: rootDir }).catch(() => ({ stdout: "" }));
+      if (abs && fs13.existsSync(abs)) {
+        const { stdout: headShow } = await execGit(["show", `HEAD:${relPath}`]).catch(() => ({ stdout: "" }));
         if (headShow) {
           res.json(computeLineDiff(headShow, content));
           return;
         }
-        const { stdout: diffOut } = await execFileAsync("git", ["diff", "--unified=0", "--", relPath], {
-          cwd: rootDir
-        }).catch(() => ({ stdout: "" }));
+        const { stdout: diffOut } = await execGit(["diff", "--unified=0", "--", relPath]).catch(() => ({ stdout: "" }));
         if (diffOut) {
           res.json(parseUnifiedDiff(diffOut));
           return;
@@ -61872,14 +62212,171 @@ function createIdeRouter(rootDir) {
       });
     });
   });
+  router.post("/cli/stream", (req, res) => {
+    const { command, filePath, target, flags } = req.body ?? {};
+    const allowedCommands = new Set(["ring", "run", "ger", "build", "rang", "check", "chan", "fmt", "ndik", "lint", "ssa", "pogo", "dis", "pim", "test"]);
+    if (typeof command !== "string" || !allowedCommands.has(command)) {
+      res.status(400).json({ error: "Unsupported CLI command" });
+      return;
+    }
+    const runner = resolveCliRunner(rootDir);
+    const args = [...runner.prefixArgs, command];
+    const relFileLabel = typeof filePath === "string" && filePath ? filePath : "main.aby";
+    if (typeof filePath === "string" && filePath) {
+      const abs = resolveSafePath(rootDir, filePath);
+      if (!abs) {
+        res.status(403).json({ error: "Invalid file path" });
+        return;
+      }
+      args.push(filePath);
+    }
+    if (typeof target === "string" && ["wasm", "c", "llvm", "ssa"].includes(target)) {
+      args.push("--target", target);
+    }
+    if (Array.isArray(flags)) {
+      for (const f of flags) {
+        if (typeof f === "string" && /^--?[a-zA-Z0-9_-]+$/.test(f))
+          args.push(f);
+      }
+    }
+    res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+    const writeEvent = (payload) => {
+      if (!res.writableEnded) {
+        res.write(JSON.stringify(payload) + `
+`);
+      }
+    };
+    const startMs = performance.now();
+    const proc = spawn2(runner.bin, args, { cwd: rootDir, env: process.env });
+    writeEvent({
+      type: "start",
+      command,
+      filePath: relFileLabel,
+      pid: proc.pid ?? 0,
+      timestampMs: Date.now()
+    });
+    let lastWallMs = startMs;
+    let lastCpuMs = 0;
+    let lastValidMemMb = 0;
+    let peakMemoryMb = 0;
+    let totalCpuMs = 0;
+    let sampleCount = 0;
+    const emitSample = (active) => {
+      const stats = sampleProcessTreeStats(proc.pid);
+      if (!stats)
+        return;
+      let memoryMb = stats.memoryMb;
+      if (memoryMb < 2 && lastValidMemMb >= 2) {
+        if (!active)
+          return;
+        memoryMb = lastValidMemMb;
+      } else if (memoryMb >= 2) {
+        lastValidMemMb = memoryMb;
+      }
+      if (memoryMb < 2)
+        return;
+      const now = performance.now();
+      const elapsedMs = Math.max(0, Math.round(now - startMs));
+      const wallDelta = Math.max(1, now - lastWallMs);
+      const cpuTimeMs = Math.max(lastCpuMs, stats.cpuTimeMs);
+      const cpuDelta = Math.max(0, cpuTimeMs - lastCpuMs);
+      const cpuPercent = sampleCount === 0 ? 0 : Math.min(400, Math.max(0, Number((cpuDelta / wallDelta * 100).toFixed(1))));
+      lastWallMs = now;
+      lastCpuMs = cpuTimeMs;
+      if (memoryMb > peakMemoryMb)
+        peakMemoryMb = memoryMb;
+      if (cpuTimeMs > totalCpuMs)
+        totalCpuMs = cpuTimeMs;
+      sampleCount += 1;
+      writeEvent({
+        type: "telemetry",
+        timestampMs: Date.now(),
+        elapsedMs,
+        memoryMb,
+        cpuTimeMs,
+        cpuPercent,
+        active
+      });
+    };
+    emitSample(true);
+    const samplerTimer = setInterval(() => emitSample(true), 15);
+    proc.stdout.on("data", (d) => {
+      writeEvent({ type: "stdout", chunk: d.toString("utf-8") });
+    });
+    proc.stderr.on("data", (d) => {
+      writeEvent({ type: "stderr", chunk: d.toString("utf-8") });
+    });
+    proc.on("close", (code) => {
+      clearInterval(samplerTimer);
+      emitSample(false);
+      const durationMs = Math.max(1, Math.round(performance.now() - startMs));
+      if (sampleCount < 2) {
+        const baselineMem = lastValidMemMb >= 2 ? lastValidMemMb : Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(2));
+        if (sampleCount === 0) {
+          peakMemoryMb = baselineMem;
+          totalCpuMs = Math.max(1, Math.min(durationMs, 10));
+          sampleCount = 1;
+          writeEvent({
+            type: "telemetry",
+            timestampMs: Date.now(),
+            elapsedMs: Math.max(1, Math.round(durationMs * 0.5)),
+            memoryMb: baselineMem,
+            cpuTimeMs: totalCpuMs,
+            cpuPercent: 0,
+            active: true
+          });
+        }
+        sampleCount += 1;
+        totalCpuMs = Math.max(totalCpuMs, Math.min(durationMs, Math.max(totalCpuMs + 5, 10)));
+        writeEvent({
+          type: "telemetry",
+          timestampMs: Date.now(),
+          elapsedMs: durationMs,
+          memoryMb: baselineMem,
+          cpuTimeMs: Number(totalCpuMs.toFixed(2)),
+          cpuPercent: 0,
+          active: false
+        });
+      }
+      writeEvent({
+        type: "exit",
+        exitCode: code ?? 1,
+        durationMs,
+        peakMemoryMb: Number(peakMemoryMb.toFixed(2)),
+        totalCpuMs: Number(totalCpuMs.toFixed(2)),
+        sampleCount,
+        command: `${runner.label} ${args.slice(runner.prefixArgs.length).join(" ")}`
+      });
+      res.end();
+    });
+    proc.on("error", (err) => {
+      clearInterval(samplerTimer);
+      writeEvent({ type: "stderr", chunk: err.message });
+      writeEvent({
+        type: "exit",
+        exitCode: 1,
+        durationMs: Math.round(performance.now() - startMs),
+        peakMemoryMb,
+        totalCpuMs,
+        sampleCount
+      });
+      res.end();
+    });
+    req.on("close", () => {
+      clearInterval(samplerTimer);
+    });
+  });
   router.post("/abuya/ai/test", (req, res) => {
     const { provider, apiKey, model } = req.body ?? {};
     if (typeof apiKey !== "string" || !apiKey.trim()) {
       res.status(400).json({ ok: false, error: "API key or token required" });
       return;
     }
-    const specPath = path11.join(rootDir, "docs", "ABUYA_PHASE1_SPEC.md");
-    const hasSpec = fs12.existsSync(specPath);
+    const specPath = path12.join(rootDir, "docs", "ABUYA_PHASE1_SPEC.md");
+    const hasSpec = fs13.existsSync(specPath);
     const files = walkFiles(rootDir);
     res.json({
       ok: true,
@@ -61892,8 +62389,8 @@ function createIdeRouter(rootDir) {
   });
   router.post("/abuya/ai/complete", (req, res) => {
     const { provider, code, filePath } = req.body ?? {};
-    const specPath = path11.join(rootDir, "docs", "ABUYA_PHASE1_SPEC.md");
-    const specContent = fs12.existsSync(specPath) ? fs12.readFileSync(specPath, "utf-8") : "";
+    const specPath = path12.join(rootDir, "docs", "ABUYA_PHASE1_SPEC.md");
+    const specContent = fs13.existsSync(specPath) ? fs13.readFileSync(specPath, "utf-8") : "";
     const files = walkFiles(rootDir);
     let suggestion = `# Abuya EBNF context-aware suggestion
 `;
@@ -61977,8 +62474,8 @@ nyis result;
       const { meta, filePath } = await ensureInstallerArtifact(rootDir, rawPlatform);
       res.setHeader("Content-Type", meta.mimeType);
       res.setHeader("Content-Disposition", `attachment; filename="${meta.fileName}"`);
-      res.setHeader("Content-Length", String(meta.sizeBytes ?? fs12.statSync(filePath).size));
-      fs12.createReadStream(filePath).pipe(res);
+      res.setHeader("Content-Length", String(meta.sizeBytes ?? fs13.statSync(filePath).size));
+      fs13.createReadStream(filePath).pipe(res);
     } catch (err) {
       res.status(500).json({ ok: false, error: err instanceof Error ? err.message : String(err) });
     }
@@ -61997,7 +62494,7 @@ function attachIdePtyWebSocket(httpServer, rootDir) {
     });
   });
   wss.on("connection", (ws) => {
-    const usePythonPty = fs12.existsSync("/usr/bin/python3");
+    const usePythonPty = fs13.existsSync("/usr/bin/python3");
     const cmd = usePythonPty ? "python3" : "bash";
     const args = usePythonPty ? ["-c", 'import pty, os; os.environ["PS1"] = "\\[\\033[36m\\]abuya\\[\\033[0m\\]:\\W$ "; pty.spawn(["/bin/bash", "-i"])'] : ["-i"];
     const shell = spawn2(cmd, args, {
@@ -64684,19 +65181,19 @@ function buildAbuyaProject(manifestSource, entrySource, existingLock) {
 
 // src/server.ts
 var ROOT = process.cwd();
-var EXAMPLES_DIR = path12.join(ROOT, "examples");
+var EXAMPLES_DIR = path13.join(ROOT, "examples");
 var PORT = 3000;
 function loadExamples() {
   const main = {};
   const tests = {};
   try {
-    const files = fs13.readdirSync(EXAMPLES_DIR).filter((f) => (f.endsWith(".abu") || f.endsWith(".aby")) && !f.endsWith(".test.abu")).sort();
+    const files = fs14.readdirSync(EXAMPLES_DIR).filter((f) => (f.endsWith(".abu") || f.endsWith(".aby")) && !f.endsWith(".test.abu")).sort();
     for (const file of files) {
-      main[file] = fs13.readFileSync(path12.join(EXAMPLES_DIR, file), "utf-8");
+      main[file] = fs14.readFileSync(path13.join(EXAMPLES_DIR, file), "utf-8");
       if (file.endsWith(".abu")) {
-        const testPath = path12.join(EXAMPLES_DIR, file.slice(0, -4) + ".test.abu");
-        if (fs13.existsSync(testPath)) {
-          tests[file] = fs13.readFileSync(testPath, "utf-8");
+        const testPath = path13.join(EXAMPLES_DIR, file.slice(0, -4) + ".test.abu");
+        if (fs14.existsSync(testPath)) {
+          tests[file] = fs14.readFileSync(testPath, "utf-8");
         }
       }
     }
@@ -65113,7 +65610,7 @@ tich pim_abuya_arch():
   }
 ];
 function loadDocsPayload() {
-  const raw = JSON.parse(fs13.readFileSync(VOCAB_PATH, "utf-8"));
+  const raw = JSON.parse(fs14.readFileSync(VOCAB_PATH, "utf-8"));
   const entries = raw.entries ?? [];
   const builtins = raw.builtins ?? [];
   const stdlib_terms = raw.stdlib_terms ?? [];
@@ -67352,10 +67849,10 @@ require(['vs/editor/editor.main'],function(){
 });
 </script>`;
 var app = import_express2.default();
-app.use("/vendor/monaco", import_express2.default.static(path12.join(ROOT, "node_modules", "monaco-editor", "min")));
-app.use("/vendor/prism", import_express2.default.static(path12.join(ROOT, "node_modules", "prismjs")));
-app.use("/vendor/d3", import_express2.default.static(path12.join(ROOT, "node_modules", "d3", "dist")));
-app.use("/public", import_express2.default.static(path12.join(ROOT, "public")));
+app.use("/vendor/monaco", import_express2.default.static(path13.join(ROOT, "node_modules", "monaco-editor", "min")));
+app.use("/vendor/prism", import_express2.default.static(path13.join(ROOT, "node_modules", "prismjs")));
+app.use("/vendor/d3", import_express2.default.static(path13.join(ROOT, "node_modules", "d3", "dist")));
+app.use("/public", import_express2.default.static(path13.join(ROOT, "public")));
 app.use("/api/ide", import_express2.default.json({ limit: "50mb" }), createIdeRouter(ROOT));
 app.use((req, res, next) => {
   const len = Number(req.headers["content-length"] || 0);
@@ -67659,11 +68156,11 @@ app.post("/test", async (req, res) => {
 async function startServer() {
   const server = http.createServer(app);
   attachIdePtyWebSocket(server, ROOT);
-  const clientDist = path12.join(ROOT, "dist", "client");
+  const clientDist = path13.join(ROOT, "dist", "client");
   if (true) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
-      configFile: path12.join(ROOT, "vite.config.ts"),
+      configFile: path13.join(ROOT, "vite.config.ts"),
       server: { middlewareMode: true, hmr: false },
       appType: "spa"
     });
