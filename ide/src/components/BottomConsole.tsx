@@ -316,10 +316,10 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                     className="border-b text-[11px] text-[var(--text-muted)]"
                     style={{ borderColor: "var(--border-hairline)" }}
                   >
-                    <th className="py-1.5 px-3 font-medium">Code</th>
-                    <th className="py-1.5 px-3 font-medium">Message</th>
-                    <th className="py-1.5 px-3 font-medium">File</th>
-                    <th className="py-1.5 px-3 font-medium text-right">Location</th>
+                    <th className="py-1.5 px-3 font-medium">Kido</th>
+                    <th className="py-1.5 px-3 font-medium">Ketho / Wach</th>
+                    <th className="py-1.5 px-3 font-medium">Fayil</th>
+                    <th className="py-1.5 px-3 font-medium text-right">Ranyisi</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -334,11 +334,15 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
                         className="py-1.5 px-3 font-mono-code font-medium whitespace-nowrap"
                         style={{ color: d.severity === "error" ? "var(--status-error)" : "var(--status-warn)" }}
                       >
-                        {d.code}
+                        {d.dholuoTitle ? `${d.dholuoTitle}` : d.code}
                       </td>
                       <td className="py-1.5 px-3 text-[var(--text-primary)]">
-                        <div>{d.message}</div>
-                        {d.hint && <div className="text-[11px] text-[var(--text-muted)] mt-0.5">Hint: {d.hint}</div>}
+                        <div>{d.dholuoMessage || d.message}</div>
+                        {(d.dholuoHint || d.hint) && (
+                          <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                            Paro: {d.dholuoHint || d.hint}
+                          </div>
+                        )}
                       </td>
                       <td className="py-1.5 px-3 font-mono-code text-[var(--text-secondary)] whitespace-nowrap">
                         {d.file}

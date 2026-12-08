@@ -22,7 +22,13 @@ import {
   Sliders,
 } from "lucide-react";
 import { AbuyaEditor } from "./AbuyaEditor";
-import type { ParsedDiagnostic } from "../language/errorParser";
+import {
+  getDholuoCodeTitle,
+  getDholuoSeverity,
+  translateDiagnosticHint,
+  translateDiagnosticMessage,
+  type ParsedDiagnostic,
+} from "../language/errorParser";
 import type {
   AppPreviewState,
   MobileWidget,
@@ -321,6 +327,10 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
       message: d.message,
       hint: d.hint,
       source: "compiler",
+      dholuoSeverity: getDholuoSeverity(d.severity),
+      dholuoTitle: getDholuoCodeTitle(d.code),
+      dholuoMessage: translateDiagnosticMessage(d.message, d.code),
+      dholuoHint: translateDiagnosticHint(d.hint),
     }));
   }, [result, virtualPath]);
 
@@ -658,18 +668,18 @@ export const PlaygroundView: React.FC<PlaygroundViewProps> = ({
                               color: d.severity === "error" ? "var(--status-error)" : "var(--status-warn)",
                             }}
                           >
-                            {d.code}
+                            {d.dholuoTitle ? `${d.dholuoTitle} (${d.code})` : d.code}
                           </span>
                           <span className="text-[var(--text-muted)]">
                             Ln {d.line}:{d.col}
                           </span>
                         </div>
                         <div className="text-[11.5px] text-[var(--text-primary)] mt-0.5 break-words">
-                          {d.message}
+                          {d.dholuoMessage || d.message}
                         </div>
-                        {d.hint && (
+                        {(d.dholuoHint || d.hint) && (
                           <div className="text-[10.5px] text-[var(--text-muted)] mt-1 break-words">
-                            Hint: {d.hint}
+                            Paro: {d.dholuoHint || d.hint}
                           </div>
                         )}
                       </button>

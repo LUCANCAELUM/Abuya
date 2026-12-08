@@ -15,7 +15,12 @@ import { EducationalHub } from "./components/EducationalHub";
 import { PlaygroundView } from "./components/PlaygroundView";
 import { AbuyaLogoShowcaseModal } from "./components/AbuyaLogoShowcaseModal";
 import type { AbuyaLogoFinish, AbuyaTelemetryStatus } from "./components/three/abuyaLogoGeometry";
-import { parseCompilerStderr, type ParsedDiagnostic } from "./language/errorParser";
+import {
+  parseCompilerStderr,
+  type ParsedDiagnostic,
+  tUi,
+  getCommandTranslation,
+} from "./language/errorParser";
 import { pluginManager, type PluginHostSnapshot } from "./state/pluginManager";
 import {
   DEFAULT_COMMAND_SHORTCUTS,
@@ -270,7 +275,7 @@ export const App: React.FC = () => {
       };
 
       if (!res.ok || !data.uploaded || data.uploaded.length === 0) {
-        showNotice(data.error || "Failed to import local file(s)");
+        showNotice(data.error ? `${tUi("import_failed")}: ${data.error}` : tUi("import_failed"));
         return;
       }
 
@@ -332,8 +337,8 @@ export const App: React.FC = () => {
       void refreshGitStatus();
       showNotice(
         data.uploaded.length === 1
-          ? `Opened ${data.uploaded[0].path}`
-          : `Imported ${data.uploaded.length} files to ${targetDir || "workspace"}`,
+          ? tUi("opened_single", { path: data.uploaded[0].path })
+          : tUi("imported_multiple", { count: data.uploaded.length, target: targetDir || "alwora" }),
       );
     },
     [activeGroupId, refreshGitStatus, showNotice],
@@ -431,7 +436,7 @@ export const App: React.FC = () => {
         pluginManager.runDidSave(relPath, buf.content);
         void refreshGitStatus();
         void refreshDiffForFile(relPath, buf.content);
-        showNotice(`Saved ${relPath}`);
+        showNotice(tUi("saved_file", { path: relPath }));
       }
     },
     [buffers, refreshDiffForFile, refreshGitStatus, showNotice],
@@ -469,7 +474,7 @@ export const App: React.FC = () => {
           if (parsed.length > 0) setCliDiagnostics(parsed);
         }
         appendLog(
-          `[exit ${data.exitCode} in ${data.durationMs}ms]`,
+          `[Giko ${data.exitCode} kuom ${data.durationMs}ms]`,
           data.exitCode === 0 ? "info" : "stderr",
         );
       } finally {
@@ -496,10 +501,10 @@ export const App: React.FC = () => {
           isDirty: data.formatted !== prev[activeBuffer.path].savedContent,
         },
       }));
-      showNotice(`Formatted ${activeBuffer.path}`);
+      showNotice(tUi("formatted_file", { path: activeBuffer.path }));
     } else {
-      const err = (await res.json().catch(() => ({ error: "Format failed" }))) as { error?: string };
-      showNotice(err.error || "Format failed");
+      const err = (await res.json().catch(() => ({ error: tUi("format_failed") }))) as { error?: string };
+      showNotice(err.error || tUi("format_failed"));
     }
   }, [activeBuffer, showNotice]);
 
@@ -561,7 +566,7 @@ export const App: React.FC = () => {
   const resetAllShortcutOverrides = useCallback(() => {
     setKeybindingOverrides({});
     saveKeybindingOverrides({});
-    showNotice("Reset all keyboard shortcuts to defaults");
+    showNotice(tUi("reset_shortcuts"));
   }, [showNotice]);
 
   const handleLoadEducationSnippet = useCallback(
@@ -582,12 +587,12 @@ export const App: React.FC = () => {
           const data = (await res.json()) as { tree: FileTreeNode[] };
           setTree(data.tree);
           await openFile(fileName);
-          showNotice(`Okelo puonjruok e editor: ${fileName}`);
+          showNotice(tUi("loaded_education", { file: fileName }));
         } else {
           await openFile("examples/abuya_independent.aby");
         }
       } catch {
-        showNotice("Ketho e kelo puonjruok e editor");
+        showNotice(tUi("education_load_error"));
       }
     },
     [openFile, showNotice],
@@ -621,7 +626,7 @@ export const App: React.FC = () => {
           } else {
             appendLog(`[Giko] Dwoko: ${data.execution.returnValue} (${data.execution.steps} steps)`, "info");
           }
-          showNotice("Puonjruok oringo maber!");
+          showNotice(tUi("education_run_success"));
         }
       } catch (err) {
         appendLog(`[Ketho mar pipeline] ${err instanceof Error ? err.message : String(err)}`, "stderr");
@@ -681,8 +686,14 @@ export const App: React.FC = () => {
     ];
 
     const base: PaletteCommand[] = rawBase.map((c) => {
+      const trans = getCommandTranslation(c.id, c.title, c.category);
       const sc = resolveCommandShortcut(c.id, keybindingOverrides);
-      return { ...c, shortcut: sc || undefined };
+      return {
+        ...c,
+        title: trans.title,
+        category: trans.category,
+        shortcut: sc || undefined,
+      };
     });
 
     const fromPlugins: PaletteCommand[] = pluginSnapshot.commands.map((c) => {
@@ -994,7 +1005,7 @@ export const App: React.FC = () => {
                     const data = (await res.json()) as { tree: FileTreeNode[] };
                     setTree(data.tree);
                     await openFile(suggestedName);
-                    showNotice(`Saved playground snippet to ${suggestedName}`);
+                    showNotice(tUi("saved_playground", { path: suggestedName }));
                   }
                 }}
                 onClosePlayground={() => setPlaygroundOpen(false)}

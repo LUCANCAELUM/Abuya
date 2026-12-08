@@ -296,5 +296,49 @@ tich __main__() -> Namba64 !{ler, nyis, neno, sim, mbui, kanyo, rieko} {
   assert.ok(res.execution?.appPreview.aiOutputs.length === 1);
 });
 
+test("29. keyword_map.json maps English placeholders to Dholuo and errorParser enriches diagnostics", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
 
+  // Verify keyword_map.json exists at root and in ide
+  const rootMapPath = path.resolve("language/keyword_map.json");
+  const ideMapPath = path.resolve("ide/src/language/keyword_map.json");
+  assert.ok(fs.existsSync(rootMapPath), "Root language/keyword_map.json must exist");
+  assert.ok(fs.existsSync(ideMapPath), "IDE ide/src/language/keyword_map.json must exist");
 
+  const mapData = JSON.parse(fs.readFileSync(rootMapPath, "utf-8"));
+  assert.ok(mapData.ui.commands["abuya.run"].title.includes("Ring"));
+  assert.ok(mapData.ui.commands["abuya.build"].title.includes("Ger"));
+  assert.ok(mapData.ui.notifications["saved_file"].includes("Okan"));
+  assert.strictEqual(mapData.diagnostics.keywords["let"], "ket");
+  assert.strictEqual(mapData.diagnostics.keywords["function"], "tich");
+  assert.strictEqual(mapData.diagnostics.keywords["return"], "dwoko");
+
+  // Test errorParser with simulated compiler stderr
+  const { parseCompilerStderr, tUi, getCommandTranslation, getDholuoKeyword } = await import(
+    "../ide/src/language/errorParser.js"
+  );
+
+  const sampleStderr = `examples/sample.aby:14:5 [E_PURE_DHOLUO] English vocabulary 'let' is strictly forbidden in pure Dholuo Abuya. Use Dholuo keyword 'ket' instead.\n  = hint: Replace 'let' with 'ket'`;
+  const diags = parseCompilerStderr(sampleStderr);
+  assert.strictEqual(diags.length, 1);
+  const diag = diags[0];
+  assert.strictEqual(diag.code, "E_PURE_DHOLUO");
+  assert.strictEqual(diag.dholuoSeverity, "Ketho");
+  assert.strictEqual(diag.dholuoTitle, "Chik mar Dholuo Lilo");
+  assert.ok(diag.dholuoMessage.includes("Wach 'let' ok oyie e chik Abuya"));
+  assert.ok(diag.dholuoMessage.includes("'ket'"));
+
+  // Test tUi interpolation
+  const notice = tUi("saved_file", { path: "main.aby" });
+  assert.strictEqual(notice, "Okan main.aby maber");
+
+  const importedNotice = tUi("imported_multiple", { count: 3, target: "examples" });
+  assert.strictEqual(importedNotice, "Okel fayil 3 e examples");
+
+  // Test getCommandTranslation
+  const cmd = getCommandTranslation("file.save", "Save File", "File");
+  assert.strictEqual(cmd.title, "Kano Fayil ma Tiyo (Save File)");
+  assert.strictEqual(cmd.category, "Fayil");
+  assert.strictEqual(getDholuoKeyword("function"), "tich");
+});

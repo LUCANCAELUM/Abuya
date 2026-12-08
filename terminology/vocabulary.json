@@ -399,9 +399,7 @@
       "english_concept": "finally",
       "concept": "finally",
       "dholuo_term": "gikone",
-      "aliases": [
-        "PENDING_FINALLY"
-      ],
+      "aliases": [],
       "category": "keyword",
       "part_of_speech": "adverb",
       "term_gloss": "in the end / finally",
@@ -416,9 +414,7 @@
       "english_concept": "match",
       "concept": "match",
       "dholuo_term": "pimo",
-      "aliases": [
-        "PENDING_MATCH"
-      ],
+      "aliases": [],
       "category": "keyword",
       "part_of_speech": "verb",
       "term_gloss": "compare / match",
@@ -433,9 +429,7 @@
       "english_concept": "case",
       "concept": "case",
       "dholuo_term": "kaka_ni",
-      "aliases": [
-        "PENDING_CASE"
-      ],
+      "aliases": [],
       "category": "keyword",
       "part_of_speech": "phrase",
       "term_gloss": "like this / case",
@@ -450,9 +444,7 @@
       "english_concept": "class",
       "concept": "class",
       "dholuo_term": "kido_gik",
-      "aliases": [
-        "PENDING_CLASS"
-      ],
+      "aliases": [],
       "category": "keyword",
       "part_of_speech": "noun phrase",
       "term_gloss": "nature/class of things",
@@ -467,9 +459,7 @@
       "english_concept": "interface",
       "concept": "interface",
       "dholuo_term": "chik_tich",
-      "aliases": [
-        "PENDING_INTERFACE"
-      ],
+      "aliases": [],
       "category": "keyword",
       "part_of_speech": "noun phrase",
       "term_gloss": "contract/rule of work",
@@ -33520,9 +33510,7 @@
       "english_concept": "set",
       "concept": "set",
       "dholuo_term": "kanyakla",
-      "aliases": [
-        "PENDING_SET"
-      ],
+      "aliases": [],
       "category": "builtin",
       "part_of_speech": "noun",
       "term_gloss": "collection / group",
@@ -33541,9 +33529,7 @@
       "english_concept": "spawn",
       "concept": "spawn",
       "dholuo_term": "cwako_tich",
-      "aliases": [
-        "PENDING_SPAWN"
-      ],
+      "aliases": [],
       "category": "builtin",
       "part_of_speech": "verb phrase",
       "term_gloss": "launch concurrent task",
@@ -33562,9 +33548,7 @@
       "english_concept": "join",
       "concept": "join",
       "dholuo_term": "riwo_tich",
-      "aliases": [
-        "PENDING_JOIN"
-      ],
+      "aliases": [],
       "category": "builtin",
       "part_of_speech": "verb phrase",
       "term_gloss": "await task completion",
@@ -33580,9 +33564,7 @@
       "english_concept": "chan",
       "concept": "chan",
       "dholuo_term": "yo_oro",
-      "aliases": [
-        "PENDING_CHAN"
-      ],
+      "aliases": [],
       "category": "builtin",
       "part_of_speech": "noun phrase",
       "term_gloss": "message channel",
@@ -33601,9 +33583,7 @@
       "english_concept": "send",
       "concept": "send",
       "dholuo_term": "or_e_yo",
-      "aliases": [
-        "PENDING_SEND"
-      ],
+      "aliases": [],
       "category": "builtin",
       "part_of_speech": "verb phrase",
       "term_gloss": "send to channel",
@@ -33619,9 +33599,7 @@
       "english_concept": "recv",
       "concept": "recv",
       "dholuo_term": "yud_e_yo",
-      "aliases": [
-        "PENDING_RECV"
-      ],
+      "aliases": [],
       "category": "builtin",
       "part_of_speech": "verb phrase",
       "term_gloss": "receive from channel",
@@ -33637,9 +33615,7 @@
       "english_concept": "close",
       "concept": "close",
       "dholuo_term": "lor_yo",
-      "aliases": [
-        "PENDING_CLOSE"
-      ],
+      "aliases": [],
       "category": "builtin",
       "part_of_speech": "verb phrase",
       "term_gloss": "close channel",
@@ -33655,9 +33631,7 @@
       "english_concept": "implements",
       "concept": "implements",
       "dholuo_term": "luwo_chik_mar",
-      "aliases": [
-        "PENDING_IMPLEMENTS"
-      ],
+      "aliases": [],
       "category": "builtin",
       "part_of_speech": "verb phrase",
       "term_gloss": "check interface compliance",
