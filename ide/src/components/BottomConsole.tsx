@@ -2,7 +2,17 @@ import React, { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { Activity, AlertTriangle, CheckCircle2, Terminal, Wrench } from "lucide-react";
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Maximize2,
+  Minimize2,
+  Terminal,
+  Trash2,
+  Wrench,
+  X,
+} from "lucide-react";
 import type { TelemetrySamplePoint } from "../language/runtimeTelemetry";
 import keywordMap from "../language/keyword_map.json";
 import type { EditorDiagnosticItem } from "./AbuyaCodeEditor";
@@ -20,6 +30,8 @@ interface BottomConsoleProps {
   onJumpToLine?: (line: number, col?: number) => void;
   onApplyAutoFix?: (diag: EditorDiagnosticItem, replacement: string) => void;
   onFixAllEnglish?: () => void;
+  onClearOutput?: () => void;
+  onClose?: () => void;
 }
 
 export const BottomConsole: React.FC<BottomConsoleProps> = ({
@@ -32,12 +44,15 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   onJumpToLine,
   onApplyAutoFix,
   onFixAllEnglish,
+  onClearOutput,
+  onClose,
 }) => {
   const termHostRef = useRef<HTMLDivElement | null>(null);
   const termInstanceRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const [termConnected, setTermConnected] = useState(false);
+  const [maximized, setMaximized] = useState(false);
 
   const kwFixes = (keywordMap.diagnostics?.keywords ?? {}) as Record<string, string>;
 
@@ -111,7 +126,12 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
   }, [activeTab]);
 
   return (
-    <div className="flex h-44 shrink-0 flex-col border-t border-[#1F242D] bg-[#101318]">
+    <div
+      data-testid="vscode-bottom-panel"
+      className={`flex shrink-0 flex-col border-t border-[#1F242D] bg-[#101318] transition-all ${
+        maximized ? "h-80" : "h-44"
+      }`}
+    >
       <div className="flex items-center justify-between border-b border-[#1F242D] px-3 py-1">
         <div className="flex items-center gap-1 font-mono text-[11px]">
           <button
@@ -175,22 +195,57 @@ export const BottomConsole: React.FC<BottomConsoleProps> = ({
           </button>
         </div>
 
-        {activeTab === "problems" && diagnostics.some((d) => findFixForDiag(d) !== null) && onFixAllEnglish && (
+        <div className="flex items-center gap-1.5">
+          {activeTab === "problems" && diagnostics.some((d) => findFixForDiag(d) !== null) && onFixAllEnglish && (
+            <button
+              type="button"
+              onClick={onFixAllEnglish}
+              className="inline-flex items-center gap-1 rounded border border-teal-500/40 bg-teal-500/10 px-2 py-0.5 font-mono text-[10px] text-[#2DD4BF] hover:bg-teal-500/20"
+            >
+              <Wrench size={10} />
+              <span>Auto-Fix All Dholuo</span>
+            </button>
+          )}
+
+          {activeTab === "output" && onClearOutput && (
+            <button
+              type="button"
+              onClick={onClearOutput}
+              title="Clear Build Output"
+              className="rounded p-1 text-slate-500 hover:bg-[#161A21] hover:text-slate-200"
+            >
+              <Trash2 size={11} />
+            </button>
+          )}
+
+          {activeTab === "terminal" && (
+            <span className="font-mono text-[10px] text-slate-500">
+              {termConnected ? "PTY Connected" : "Disconnected"}
+            </span>
+          )}
+
           <button
             type="button"
-            onClick={onFixAllEnglish}
-            className="inline-flex items-center gap-1 rounded border border-teal-500/40 bg-teal-500/10 px-2 py-0.5 font-mono text-[10px] text-[#2DD4BF] hover:bg-teal-500/20"
+            data-testid="console-toggle-maximize"
+            onClick={() => setMaximized((v) => !v)}
+            title={maximized ? "Restore Panel Size" : "Maximize Panel Size"}
+            className="rounded p-1 text-slate-500 hover:bg-[#161A21] hover:text-slate-200"
           >
-            <Wrench size={10} />
-            <span>Auto-Fix All Dholuo</span>
+            {maximized ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
           </button>
-        )}
 
-        {activeTab === "terminal" && (
-          <span className="font-mono text-[10px] text-slate-500">
-            {termConnected ? "PTY Connected" : "Disconnected"}
-          </span>
-        )}
+          {onClose && (
+            <button
+              type="button"
+              data-testid="console-close"
+              onClick={onClose}
+              title="Hide Bottom Panel (Ctrl+J)"
+              className="rounded p-1 text-slate-500 hover:bg-[#161A21] hover:text-slate-200"
+            >
+              <X size={11} />
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-hidden bg-[#0A0D12]">

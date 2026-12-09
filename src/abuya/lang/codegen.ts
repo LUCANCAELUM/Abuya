@@ -324,10 +324,19 @@ export function emitWasmFromMir(mir: MirModule): { wat: string; bytes: Uint8Arra
     "(module",
   ];
 
-  for (const fn of mir.functions) {
+  // Track last index per export name so user-defined `tich __main__()` supersedes synthetic wrapper
+  const lastIndexByName = new Map<string, number>();
+  mir.functions.forEach((fn, idx) => {
+    lastIndexByName.set(fn.name, idx);
+  });
+
+  mir.functions.forEach((fn, idx) => {
     const safeName = fn.name.replace(/[^A-Za-z0-9_]/g, "_");
     const paramsWat = fn.params.map((p) => `(param $${p} i64)`).join(" ");
-    watLines.push(`  (func $${safeName} (export "${fn.name}") ${paramsWat} (result i64)`);
+    const isPrimaryExport = lastIndexByName.get(fn.name) === idx;
+    const exportClause = isPrimaryExport ? ` (export "${fn.name}")` : "";
+    const watSym = isPrimaryExport ? `$${safeName}` : `$${safeName}_${idx}`;
+    watLines.push(`  (func ${watSym}${exportClause} ${paramsWat} (result i64)`);
     let lastConst = 0n;
     for (const bb of fn.blocks) {
       watLines.push(`    ;; block ${bb.label}`);
@@ -345,19 +354,20 @@ export function emitWasmFromMir(mir: MirModule): { wat: string; bytes: Uint8Arra
     }
     watLines.push(`    i64.const ${lastConst.toString()}`);
     watLines.push("  )");
-  }
+  });
   watLines.push(")");
 
-  // Minimal valid WASM binary containing exported functions for MIR functions
+  // Minimal valid WASM binary containing unique exported functions for MIR functions
   const fnCount = Math.max(1, mir.functions.length);
   const typeSectionPayload: number[] = [1, 0x60, 0, 1, 0x7e]; // () -> i64
   const funcSectionPayload: number[] = [...encodeLeb128U(fnCount), ...new Array(fnCount).fill(0)];
 
-  const exportEntries: number[] = [...encodeLeb128U(mir.functions.length)];
-  mir.functions.forEach((fn, idx) => {
-    const nameBytes = Array.from(Buffer.from(fn.name, "utf8"));
+  const uniqueExports = Array.from(lastIndexByName.entries());
+  const exportEntries: number[] = [...encodeLeb128U(uniqueExports.length)];
+  for (const [fnName, idx] of uniqueExports) {
+    const nameBytes = Array.from(Buffer.from(fnName, "utf8"));
     exportEntries.push(...encodeLeb128U(nameBytes.length), ...nameBytes, 0x00, ...encodeLeb128U(idx));
-  });
+  }
 
   const codeEntries: number[] = [...encodeLeb128U(fnCount)];
   for (let i = 0; i < fnCount; i++) {
@@ -371,7 +381,7 @@ export function emitWasmFromMir(mir: MirModule): { wat: string; bytes: Uint8Arra
     0x01, 0x00, 0x00, 0x00, // version 1
     ...encodeWasmSection(1, typeSectionPayload),
     ...encodeWasmSection(3, funcSectionPayload),
-    ...(mir.functions.length > 0 ? encodeWasmSection(7, exportEntries) : []),
+    ...(uniqueExports.length > 0 ? encodeWasmSection(7, exportEntries) : []),
     ...encodeWasmSection(10, codeEntries),
   ]);
 

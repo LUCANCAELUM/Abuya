@@ -35,6 +35,7 @@ export type StdlibModuleName =
   | "core.rieko"
   | "core.jatich"
   | "core.yath"
+  | "core.uiux"
   | "c.stdio"
   | "c.stdlib"
   | "c.string"
@@ -3778,6 +3779,416 @@ export class FfiRegistry {
         }
         return { kind: "Str", value: newick };
       },
+    });
+
+    // ==========================================
+    // 25. core.uiux (UI/UX Design Systems, Tokens, Layout Grids & WCAG Accessibility)
+    // ==========================================
+    const parseHexRgb = (hexRaw: string): [number, number, number] => {
+      let clean = hexRaw.trim().replace(/^#/, "");
+      if (clean.length === 3) {
+        clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+      }
+      if (!/^[0-9a-fA-F]{6}$/.test(clean)) {
+        return [15, 23, 42];
+      }
+      const n = parseInt(clean, 16);
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    };
+
+    const relativeLuminance = (hex: string): number => {
+      const [r, g, b] = parseHexRgb(hex).map((c) => {
+        const s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+
+    const computeWcagContrast = (fgHex: string, bgHex: string): number => {
+      const l1 = relativeLuminance(fgHex);
+      const l2 = relativeLuminance(bgHex);
+      const hi = Math.max(l1, l2);
+      const lo = Math.min(l1, l2);
+      return Number(((hi + 0.05) / (lo + 0.05)).toFixed(2));
+    };
+
+    const registerTokenImpl = ([name, category, value]: RuntimeValue[], ctx: FfiExecutionContext): RuntimeValue => {
+      const n = toStr(name);
+      const catRaw = toStr(category).toLowerCase();
+      const cat: "color" | "spacing" | "radius" | "typography" | "elevation" =
+        catRaw === "color" || catRaw === "rangi"
+          ? "color"
+          : catRaw === "spacing" || catRaw === "thuolo"
+            ? "spacing"
+            : catRaw === "radius" || catRaw === "kona"
+              ? "radius"
+              : catRaw === "typography" || catRaw === "ndiko"
+                ? "typography"
+                : "elevation";
+      const val = toStr(value);
+      if (ctx.appPreview) {
+        ctx.appPreview.uiux.tokens.push({ name: n, category: cat, value: val });
+        ctx.appPreview.uiux.logs.push(`Token [${cat}] ${n} = ${val}`);
+      }
+      return { kind: "Str", value: `${n}: ${val}` };
+    };
+
+    this.register({
+      name: "ui_token",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 3,
+      description: "Define a UI/UX design token (color, spacing, radius, typography, elevation).",
+      impl: registerTokenImpl,
+    });
+    this.register({
+      name: "neno_token",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 3,
+      description: "Dholuo alias for ui_token.",
+      impl: registerTokenImpl,
+    });
+
+    const contrastImpl = ([fgHex, bgHex]: RuntimeValue[], ctx: FfiExecutionContext): RuntimeValue => {
+      const fg = toStr(fgHex);
+      const bg = toStr(bgHex);
+      const ratio = computeWcagContrast(fg, bg);
+      const wcagAA = ratio >= 4.5;
+      const wcagAAA = ratio >= 7.0;
+      const recommendation = wcagAAA
+        ? "WCAG AAA pass (>= 7.0:1)"
+        : wcagAA
+          ? "WCAG AA pass (>= 4.5:1)"
+          : "Below WCAG AA (< 4.5:1): darken/lighten foreground";
+      if (ctx.appPreview) {
+        ctx.appPreview.uiux.audits.push({
+          pair: `${fg} / ${bg}`,
+          fg,
+          bg,
+          ratio,
+          wcagAA,
+          wcagAAA,
+          recommendation,
+        });
+        ctx.appPreview.uiux.logs.push(`Contrast ${fg} on ${bg} = ${ratio}:1 (${recommendation})`);
+      }
+      return { kind: "Float", value: ratio };
+    };
+
+    this.register({
+      name: "ui_contrast",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 2,
+      description: "Compute exact WCAG 2.1 contrast ratio between foreground and background hex colors.",
+      impl: contrastImpl,
+    });
+    this.register({
+      name: "neno_pimo_rangi",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 2,
+      description: "Dholuo alias for ui_contrast.",
+      impl: contrastImpl,
+    });
+
+    this.register({
+      name: "ui_rangi_kit",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 3,
+      description: "Register base (bg, fg, accent) palette tokens and audit their WCAG AA/AAA contrast.",
+      impl: ([bgHex, fgHex, accentHex], ctx) => {
+        const bg = toStr(bgHex);
+        const fg = toStr(fgHex);
+        const accent = toStr(accentHex);
+        const fgRatio = computeWcagContrast(fg, bg);
+        const accRatio = computeWcagContrast(accent, bg);
+        if (ctx.appPreview) {
+          ctx.appPreview.uiux.tokens.push(
+            { name: "surface-bg", category: "color", value: bg, role: "Background" },
+            { name: "ink-fg", category: "color", value: fg, role: "Foreground Ink" },
+            { name: "brand-accent", category: "color", value: accent, role: "Primary Accent" },
+          );
+          ctx.appPreview.uiux.audits.push(
+            {
+              pair: "ink-fg / surface-bg",
+              fg,
+              bg,
+              ratio: fgRatio,
+              wcagAA: fgRatio >= 4.5,
+              wcagAAA: fgRatio >= 7.0,
+              recommendation: fgRatio >= 4.5 ? "Body text passes WCAG AA" : "Increase foreground contrast",
+            },
+            {
+              pair: "brand-accent / surface-bg",
+              fg: accent,
+              bg,
+              ratio: accRatio,
+              wcagAA: accRatio >= 4.5,
+              wcagAAA: accRatio >= 7.0,
+              recommendation: accRatio >= 3.0 ? "UI accent meets >= 3.0:1 graphical target" : "Increase accent contrast",
+            },
+          );
+          ctx.appPreview.uiux.logs.push(`Palette kit registered: bg=${bg}, fg=${fg} (${fgRatio}:1), accent=${accent} (${accRatio}:1)`);
+        }
+        return { kind: "Str", value: `${fgRatio}:1 | ${accRatio}:1` };
+      },
+    });
+
+    const typeScaleImpl = ([basePx, ratio, fontFamily]: RuntimeValue[], ctx: FfiExecutionContext): RuntimeValue => {
+      const base = Math.max(10, Math.min(32, toNum(basePx) || 16));
+      const mult = Math.max(1.05, Math.min(2.0, toNum(ratio) || 1.25));
+      const font = toStr(fontFamily) || "Inter, sans-serif";
+      const levels = [
+        { role: "display", step: 3, weight: 700, lineHeight: 1.1 },
+        { role: "h1", step: 2, weight: 700, lineHeight: 1.2 },
+        { role: "h2", step: 1, weight: 600, lineHeight: 1.25 },
+        { role: "body", step: 0, weight: 400, lineHeight: 1.5 },
+        { role: "caption", step: -1, weight: 500, lineHeight: 1.4 },
+      ].map((lv) => ({
+        role: lv.role,
+        fontFamily: font,
+        sizePx: Number((base * Math.pow(mult, lv.step)).toFixed(1)),
+        weight: lv.weight,
+        lineHeight: lv.lineHeight,
+      }));
+      if (ctx.appPreview) {
+        ctx.appPreview.uiux.typographyScale = levels;
+        ctx.appPreview.uiux.logs.push(`Typography scale (${font}, base=${base}px, ratio=${mult}) generated`);
+      }
+      return {
+        kind: "Array",
+        items: levels.map((lv) => ({ kind: "Float", value: lv.sizePx })),
+      };
+    };
+
+    this.register({
+      name: "ui_type_scale",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 3,
+      description: "Generate modular UI typography scale (display, h1, h2, body, caption) from base px, ratio, and font family.",
+      impl: typeScaleImpl,
+    });
+    this.register({
+      name: "neno_chan_ndiko",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 3,
+      description: "Dholuo alias for ui_type_scale.",
+      impl: typeScaleImpl,
+    });
+
+    const gridImpl = ([name, columns, gutterPx, breakpoint]: RuntimeValue[], ctx: FfiExecutionContext): RuntimeValue => {
+      const gridName = toStr(name);
+      const cols = Math.max(1, Math.min(24, Math.round(toNum(columns) || 12)));
+      const gutter = Math.max(0, Math.round(toNum(gutterPx) || 16));
+      const bpRaw = toStr(breakpoint).toLowerCase();
+      const bp: "mobile" | "tablet" | "desktop" =
+        bpRaw === "mobile" || bpRaw === "simu"
+          ? "mobile"
+          : bpRaw === "tablet"
+            ? "tablet"
+            : "desktop";
+      if (ctx.appPreview) {
+        ctx.appPreview.uiux.layouts.push({ name: gridName, columns: cols, gutterPx: gutter, breakpoint: bp });
+        ctx.appPreview.uiux.logs.push(`Layout grid '${gridName}': ${cols} cols, ${gutter}px gutter (${bp})`);
+      }
+      return { kind: "Str", value: `${gridName}:${cols}cols@${bp}` };
+    };
+
+    this.register({
+      name: "ui_grid",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 4,
+      description: "Define a responsive CSS/layout grid (name, columns, gutterPx, breakpoint).",
+      impl: gridImpl,
+    });
+    this.register({
+      name: "neno_grid",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 4,
+      description: "Dholuo alias for ui_grid.",
+      impl: gridImpl,
+    });
+
+    const componentImpl = ([name, kind, variant, label]: RuntimeValue[], ctx: FfiExecutionContext): RuntimeValue => {
+      const compName = toStr(name);
+      const compKind = toStr(kind).toLowerCase();
+      const compVar = toStr(variant);
+      const compLbl = toStr(label);
+      if (ctx.appPreview) {
+        ctx.appPreview.uiux.components.push({
+          name: compName,
+          kind: compKind,
+          variant: compVar,
+          label: compLbl,
+          state: "default",
+        });
+        ctx.appPreview.uiux.logs.push(`Component '${compName}' <${compKind} variant=${compVar}>`);
+      }
+      return { kind: "Str", value: `${compName}:${compKind}` };
+    };
+
+    this.register({
+      name: "ui_component",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 4,
+      description: "Register a UI/UX design component blueprint (name, kind, variant, label).",
+      impl: componentImpl,
+    });
+    this.register({
+      name: "neno_kido_ui",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 4,
+      description: "Dholuo alias for ui_component.",
+      impl: componentImpl,
+    });
+
+    const flowImpl = ([fromScreen, trigger, toScreen, transition]: RuntimeValue[], ctx: FfiExecutionContext): RuntimeValue => {
+      const from = toStr(fromScreen);
+      const trig = toStr(trigger);
+      const to = toStr(toScreen);
+      const trans = toStr(transition);
+      if (ctx.appPreview) {
+        ctx.appPreview.uiux.flows.push({ fromScreen: from, trigger: trig, toScreen: to, transition: trans });
+        ctx.appPreview.uiux.logs.push(`UX Flow: ${from} --(${trig})--> ${to} [${trans}]`);
+      }
+      return { kind: "Str", value: `${from}->${to}` };
+    };
+
+    this.register({
+      name: "ui_flow",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 4,
+      description: "Register a UX screen navigation / interaction flow edge.",
+      impl: flowImpl,
+    });
+    this.register({
+      name: "neno_yo_tich",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 4,
+      description: "Dholuo alias for ui_flow.",
+      impl: flowImpl,
+    });
+
+    const a11yScoreImpl = (_args: RuntimeValue[], ctx: FfiExecutionContext): RuntimeValue => {
+      const uiux = ctx.appPreview?.uiux;
+      if (!uiux) return { kind: "Int", value: 100n };
+      let score = 100;
+      const failAA = uiux.audits.filter((a) => !a.wcagAA).length;
+      score -= failAA * 18;
+      if (uiux.typographyScale.length === 0) score -= 8;
+      else {
+        const body = uiux.typographyScale.find((t) => t.role === "body");
+        if (body && body.sizePx < 14) score -= 10;
+      }
+      if (uiux.layouts.length === 0) score -= 6;
+      if (uiux.components.length === 0) score -= 6;
+      const bounded = Math.max(0, Math.min(100, Math.round(score)));
+      uiux.a11yScore = bounded;
+      uiux.logs.push(`UI/UX A11y & Design Heuristic Score: ${bounded}/100`);
+      return { kind: "Int", value: BigInt(bounded) };
+    };
+
+    this.register({
+      name: "ui_a11y_score",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 0,
+      description: "Compute overall UI/UX accessibility & design-system health score (0-100).",
+      impl: a11yScoreImpl,
+    });
+    this.register({
+      name: "neno_non_ber",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 0,
+      description: "Dholuo alias for ui_a11y_score.",
+      impl: a11yScoreImpl,
+    });
+
+    this.register({
+      name: "ui_audit_report",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 0,
+      description: "Return formatted UI/UX design system & accessibility audit summary.",
+      impl: (_args, ctx) => {
+        const u = ctx.appPreview?.uiux;
+        if (!u) return { kind: "Str", value: "No UI/UX design state recorded." };
+        const aaPass = u.audits.filter((a) => a.wcagAA).length;
+        return {
+          kind: "Str",
+          value: `UI/UX Audit: score=${u.a11yScore ?? 100}/100, tokens=${u.tokens.length}, grids=${u.layouts.length}, components=${u.components.length}, flows=${u.flows.length}, wcagAA=${aaPass}/${u.audits.length}`,
+        };
+      },
+    });
+
+    const exportTailwindImpl = (_args: RuntimeValue[], ctx: FfiExecutionContext): RuntimeValue => {
+      const u = ctx.appPreview?.uiux;
+      const fg = u?.tokens.find((t) => t.category === "color" && (t.name.includes("fg") || t.role === "ink-fg"))?.value || "#E2E8F0";
+      const acc = u?.tokens.find((t) => t.category === "color" && (t.name.includes("accent") || t.role === "brand-accent"))?.value || "#2DD4BF";
+
+      let comps = "";
+      if (u && u.components.length > 0) {
+        comps = u.components
+          .map((c) => {
+            return `    <div class="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-1">
+      <div class="text-xs font-semibold text-slate-100">${c.label || c.name}</div>
+      <div class="font-mono text-[10px] text-slate-400">&lt;${c.kind}&gt; · ${c.variant}</div>
+    </div>`;
+          })
+          .join("\n");
+      } else {
+        comps = `    <div class="rounded-xl border border-slate-800 bg-slate-900/60 p-6 text-center text-xs text-slate-300">
+      <h3 class="text-base font-bold text-slate-100 mb-1">Abuya UI Layout</h3>
+      <p class="text-slate-400 text-xs">Tailwind CSS export compiled from pure Dholuo UI/UX design tokens.</p>
+    </div>`;
+      }
+
+      const html = `<header class="border-b border-slate-800 bg-slate-950 px-6 py-4">
+  <div class="mx-auto flex max-w-7xl items-center justify-between">
+    <div class="flex items-center gap-2">
+      <span class="rounded bg-[${acc}]/15 px-2 py-1 font-mono text-xs font-bold text-[${acc}]">ABUYA</span>
+      <span class="font-bold text-sm text-[${fg}]">Design System</span>
+    </div>
+    <button class="rounded-lg bg-[${acc}] px-3 py-1.5 text-xs font-semibold text-slate-950 hover:opacity-90">Get Started</button>
+  </div>
+</header>
+<main class="mx-auto max-w-7xl px-6 py-8 space-y-6">
+${comps}
+</main>`;
+
+      if (u) {
+        u.logs.push(`Exported Tailwind CSS & HTML snippet (${html.length} chars)`);
+      }
+      return { kind: "Str", value: html };
+    };
+
+    this.register({
+      name: "ui_export_tailwind",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 0,
+      description: "Export current UI/UX layout and components into clean Tailwind CSS and HTML snippets.",
+      impl: exportTailwindImpl,
+    });
+    this.register({
+      name: "neno_los_tailwind",
+      module: "core.uiux",
+      effects: ["neno"],
+      arity: 0,
+      description: "Dholuo alias for ui_export_tailwind.",
+      impl: exportTailwindImpl,
     });
   }
 }

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { compileAndRunAbuya } from "../src/abuya/lang/pkg.js";
+import { computeGenomicDotplot, reverseComplementSeq } from "../ide/src/language/bioDotplot.js";
 
 test("Bio 1: FASTA parsing, GC%, RNA transcription, reverse complement, and nucleotide substitution scan", () => {
   const source = `
@@ -103,4 +104,29 @@ tich __main__() -> Namba64 !{ler, nyis} {
     capabilities: ["ler", "nyis"],
   });
   assert.equal(res.ok, false, "Calling yath_gc without !{yath} capability must fail");
+});
+
+test("Bio 5: computeGenomicDotplot detects forward synteny, SNP breaks, and reverse-complement inversions", () => {
+  const refSeq = "ATGGATTTATCTGCTCTTC";
+  const varSeq = "ATGGATTTATGTGCTCTTC"; // SNP C->G at pos 11
+  const exact = computeGenomicDotplot(refSeq, varSeq, {
+    windowSize: 3,
+    threshold: 3,
+    includeReverseComplement: true,
+  });
+
+  assert.equal(exact.diagonalMismatches.length, 1);
+  assert.equal(exact.diagonalMismatches[0].pos, 11);
+  assert.equal(exact.longestForwardRun, 10);
+  assert.ok(exact.identityPercent > 90 && exact.identityPercent < 100);
+  assert.ok(exact.forwardPoints.some((p) => p.x === 0 && p.y === 0));
+
+  const rc = reverseComplementSeq("ATGCGATCG");
+  assert.equal(rc, "CGATCGCAT");
+  const inv = computeGenomicDotplot("ATGCGATCG", rc, {
+    windowSize: 3,
+    threshold: 3,
+    includeReverseComplement: true,
+  });
+  assert.ok(inv.reversePoints.length > 0, "Expected reverse-complement diagonal hits");
 });

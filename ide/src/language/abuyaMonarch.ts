@@ -177,6 +177,29 @@ export const ABUYA_BUILTINS = [
   "yath_NJ",
   "yath_ndik_newick",
   "yath_analyze_fasta",
+  "ui_token",
+  "neno_token",
+  "ui_contrast",
+  "neno_pimo_rangi",
+  "ui_rangi_kit",
+  "ui_type_scale",
+  "neno_chan_ndiko",
+  "ui_grid",
+  "neno_grid",
+  "ui_component",
+  "neno_kido_ui",
+  "ui_flow",
+  "neno_yo_tich",
+  "ui_a11y_score",
+  "neno_non_ber",
+  "ui_audit_report",
+  "neno_skirin",
+  "neno_wach",
+  "neno_kad",
+  "neno_baton",
+  "neno_input",
+  "neno_pimo",
+  "neno_bach",
 ];
 
 export const ABUYA_FORBIDDEN_ENGLISH = [
@@ -315,6 +338,34 @@ export const ABUYA_HOVER_DOCS: Record<string, { title: string; body: string }> =
   yath_nj: {
     title: "yath_nj(labels: Chan<Wach>, matrix: YathMatrix) -> Wach !{yath}",
     body: "Builds an unrooted phylogenetic tree using Saitou–Nei Neighbor-Joining and outputs a Newick string.",
+  },
+  ui_rangi_kit: {
+    title: "ui_rangi_kit(bg: Wach, fg: Wach, accent: Wach) -> Wach !{neno}",
+    body: "Registers primary surface/ink/accent color tokens and runs automated WCAG 2.1 AA/AAA contrast audits.",
+  },
+  ui_contrast: {
+    title: "ui_contrast(fg: Wach, bg: Wach) -> Ratong64 !{neno}",
+    body: "Computes exact WCAG 2.1 relative luminance contrast ratio (1.0 - 21.0) between two hex colors.",
+  },
+  ui_type_scale: {
+    title: "ui_type_scale(basePx: Namba64, ratio: Ratong64, font: Wach) -> Chan !{neno}",
+    body: "Generates a modular typography hierarchy (display, h1, h2, body, caption) for the UI/UX preview.",
+  },
+  ui_grid: {
+    title: "ui_grid(name: Wach, cols: Namba64, gutterPx: Namba64, bp: Wach) -> Wach !{neno}",
+    body: "Defines a responsive layout grid (mobile / tablet / desktop) visualized inside the Studio UI/UX panel.",
+  },
+  ui_component: {
+    title: "ui_component(name: Wach, kind: Wach, variant: Wach, label: Wach) -> Wach !{neno}",
+    body: "Registers a reusable UI component blueprint (nav, hero, card, button, form, modal) in the UI/UX design system.",
+  },
+  ui_flow: {
+    title: "ui_flow(from: Wach, trigger: Wach, to: Wach, transition: Wach) -> Wach !{neno}",
+    body: "Defines a UX interaction flow transition between two wireframe screens.",
+  },
+  ui_a11y_score: {
+    title: "ui_a11y_score() -> Namba64 !{neno}",
+    body: "Audits all contrast ratios, typography sizes, grids, and components to produce an accessibility score (0-100).",
   },
 };
 

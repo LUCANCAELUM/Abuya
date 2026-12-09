@@ -1,6 +1,15 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from "react";
 import * as monaco from "monaco-editor";
-import { FoldVertical, MousePointerClick, UnfoldVertical } from "lucide-react";
+import {
+  Columns2,
+  FoldVertical,
+  MousePointerClick,
+  Search,
+  UnfoldVertical,
+  WrapText,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import editorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import { registerAbuyaMonacoLanguage } from "../language/abuyaTheme";
 
@@ -18,6 +27,9 @@ export interface AbuyaCodeEditorHandle {
   unfoldAll: () => void;
   addNextOccurrence: () => void;
   addCursorBelow: () => void;
+  openFind: () => void;
+  openReplace: () => void;
+  triggerRename: () => void;
 }
 
 interface AbuyaCodeEditorProps {
@@ -31,6 +43,12 @@ interface AbuyaCodeEditorProps {
   onToggleBreakpoint?: (line: number) => void;
   theme?: string;
   showMinimap?: boolean;
+  wordWrap?: boolean;
+  onToggleWordWrap?: () => void;
+  fontSize?: number;
+  onFontSizeChange?: (next: number) => void;
+  splitOpen?: boolean;
+  onToggleSplit?: () => void;
 }
 
 if (typeof self !== "undefined" && !(self as unknown as { MonacoEnvironment?: unknown }).MonacoEnvironment) {
@@ -54,6 +72,12 @@ export const AbuyaCodeEditor = React.forwardRef<AbuyaCodeEditorHandle, AbuyaCode
       onToggleBreakpoint,
       theme = "abuya-obsidian",
       showMinimap = true,
+      wordWrap = false,
+      onToggleWordWrap,
+      fontSize = 14,
+      onFontSizeChange,
+      splitOpen = false,
+      onToggleSplit,
     },
     ref,
   ) => {
@@ -91,6 +115,21 @@ export const AbuyaCodeEditor = React.forwardRef<AbuyaCodeEditorHandle, AbuyaCode
       editorRef.current?.getAction("editor.action.insertCursorBelow")?.run();
     };
 
+    const openFind = () => {
+      editorRef.current?.focus();
+      editorRef.current?.getAction("actions.find")?.run();
+    };
+
+    const openReplace = () => {
+      editorRef.current?.focus();
+      editorRef.current?.getAction("editor.action.startFindReplaceAction")?.run();
+    };
+
+    const triggerRename = () => {
+      editorRef.current?.focus();
+      editorRef.current?.getAction("editor.action.rename")?.run();
+    };
+
     useImperativeHandle(ref, () => ({
       focusLine: (line: number, col = 1) => {
         const ed = editorRef.current;
@@ -103,6 +142,9 @@ export const AbuyaCodeEditor = React.forwardRef<AbuyaCodeEditorHandle, AbuyaCode
       unfoldAll,
       addNextOccurrence,
       addCursorBelow,
+      openFind,
+      openReplace,
+      triggerRename,
     }));
 
     useEffect(() => {
@@ -127,6 +169,9 @@ export const AbuyaCodeEditor = React.forwardRef<AbuyaCodeEditorHandle, AbuyaCode
         fontLigatures: true,
         tabSize: 4,
         insertSpaces: true,
+        wordWrap: wordWrap ? "on" : "off",
+        stickyScroll: { enabled: true },
+        guides: { bracketPairs: true, indentation: true },
         minimap: {
           enabled: minimapEnabled,
           showSlider: "always",
@@ -195,8 +240,11 @@ export const AbuyaCodeEditor = React.forwardRef<AbuyaCodeEditorHandle, AbuyaCode
     useEffect(() => {
       editorRef.current?.updateOptions({
         minimap: { enabled: minimapEnabled, showSlider: "always", renderCharacters: true, maxColumn: 96 },
+        wordWrap: wordWrap ? "on" : "off",
+        fontSize,
+        lineHeight: Math.round(fontSize * 1.55),
       });
-    }, [minimapEnabled]);
+    }, [minimapEnabled, wordWrap, fontSize]);
 
     useEffect(() => {
       const instance = editorRef.current;
@@ -325,11 +373,57 @@ export const AbuyaCodeEditor = React.forwardRef<AbuyaCodeEditorHandle, AbuyaCode
               <span>+Cursor Below</span>
             </button>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             {cursorCount > 1 && (
               <span data-testid="editor-cursor-count" className="text-[#2DD4BF]">
                 {cursorCount} cursors
               </span>
+            )}
+            <button
+              type="button"
+              data-testid="editor-find-replace"
+              onClick={openReplace}
+              title="Find & Replace in File (Ctrl+H)"
+              className="inline-flex items-center gap-1 rounded border border-[#1F242D] bg-[#161A21] px-1.5 py-0.5 hover:border-slate-600 hover:text-slate-200"
+            >
+              <Search size={10} />
+              <span className="hidden sm:inline">Find</span>
+            </button>
+            {onToggleWordWrap && (
+              <button
+                type="button"
+                data-testid="editor-toggle-wordwrap"
+                onClick={onToggleWordWrap}
+                title="Toggle Word Wrap (Alt+Z)"
+                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 transition ${
+                  wordWrap
+                    ? "border-teal-500/40 bg-teal-500/10 text-[#2DD4BF]"
+                    : "border-[#1F242D] bg-[#161A21] text-slate-400"
+                }`}
+              >
+                <WrapText size={10} />
+                <span className="hidden md:inline">Wrap</span>
+              </button>
+            )}
+            {onFontSizeChange && (
+              <div className="hidden items-center gap-0.5 sm:flex">
+                <button
+                  type="button"
+                  onClick={() => onFontSizeChange(Math.max(11, fontSize - 1))}
+                  title="Zoom Out"
+                  className="rounded border border-[#1F242D] bg-[#161A21] p-0.5 hover:text-slate-200"
+                >
+                  <ZoomOut size={10} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onFontSizeChange(Math.min(22, fontSize + 1))}
+                  title="Zoom In"
+                  className="rounded border border-[#1F242D] bg-[#161A21] p-0.5 hover:text-slate-200"
+                >
+                  <ZoomIn size={10} />
+                </button>
+              </div>
             )}
             <button
               type="button"
@@ -343,6 +437,22 @@ export const AbuyaCodeEditor = React.forwardRef<AbuyaCodeEditorHandle, AbuyaCode
             >
               Minimap {minimapEnabled ? "On" : "Off"}
             </button>
+            {onToggleSplit && (
+              <button
+                type="button"
+                data-testid="editor-toggle-split"
+                onClick={onToggleSplit}
+                title="Split Editor Right (Ctrl+\)"
+                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 transition ${
+                  splitOpen
+                    ? "border-sky-500/50 bg-sky-500/15 text-sky-300"
+                    : "border-[#1F242D] bg-[#161A21] text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Columns2 size={10} />
+                <span className="hidden sm:inline">Split</span>
+              </button>
+            )}
           </div>
         </div>
         <div

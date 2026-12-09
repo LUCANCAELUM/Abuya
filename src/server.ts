@@ -33,7 +33,11 @@ function loadExamples(): { main: Record<string, string>; tests: Record<string, s
     const files = fs
       .readdirSync(EXAMPLES_DIR)
       .filter((f) => (f.endsWith(".abu") || f.endsWith(".aby")) && !f.endsWith(".test.abu"))
-      .sort();
+      .sort((a, b) => {
+        if (a === "acceptance.abu") return -1;
+        if (b === "acceptance.abu") return 1;
+        return a.localeCompare(b);
+      });
     for (const file of files) {
       main[file] = fs.readFileSync(path.join(EXAMPLES_DIR, file), "utf-8");
       if (file.endsWith(".abu")) {
@@ -815,7 +819,7 @@ const mainFileLabel=document.getElementById('main-file-label');
 function isAbyProgram(){
   if(ex.value&&ex.value.endsWith('.aby'))return true;
   const code=getCode();
-  return /\\b(chwech\\s+[\\^&]|function\\s+\\w+\\s*\\(|type\\s+\\w+\\s*<|\\!\\{(?:pure|mut|io|net|sys|clock|unsafe))/.test(code);
+  return /\\btich\\s+[A-Za-z_][\\w]*\\s*\\([^)]*\\)[^{]*\\{|\\!\\{(?:ler|lok|nyis|neno|sim|mbui|kanyo|rieko|yath|sawa|piny|keth|pure|mut|io|net|sys|clock|unsafe)|^\\s*\\/\\//m.test(code);
 }
 function updateMainFileLabel(){
   if(!mainFileLabel)return;
@@ -978,8 +982,9 @@ async function runCode(engine){
     }
     const stdout=j.execution&&Array.isArray(j.execution.stdout)?j.execution.stdout.join('\\n'):'';
     const mem=j.execution&&j.execution.memory?j.execution.memory:{liveHandles:0,totalDropped:0};
-    const opt=j.optimizationStats||{foldedConstants:0,deadInstsRemoved:0};
-    outEl.textContent='[ABUYA Register VM | .abyc '+j.abycBytesLength+' bytes | MIR folded='+opt.foldedConstants+' dce='+opt.deadInstsRemoved+' | dropped='+mem.totalDropped+' live='+mem.liveHandles+']\\n'+(stdout?stdout+'\\n':'');
+    const opt=j.optimizationStats||{foldedConstants:0,removedDeadInstructions:0};
+    const dceCount=opt.removedDeadInstructions??opt.deadInstsRemoved??0;
+    outEl.textContent='[ABUYA Register VM | .abyc '+j.abycBytesLength+' bytes | MIR folded='+(opt.foldedConstants||0)+' dce='+dceCount+' | dropped='+mem.totalDropped+' live='+mem.liveHandles+']\\n'+(stdout?stdout+'\\n':'');
     return;
   }
   const r=await fetch('/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:getCode(),lang:lang.value,engine:engine||'interp'})});
@@ -1160,7 +1165,7 @@ async function runBrowserCompileInspect(){
     return;
   }
   if(DOCS_DATA&&Array.isArray(DOCS_DATA.entries))window.AbuyaBrowserCompiler.setVocabulary(DOCS_DATA.entries);
-  const target=mode==='wat'?'wasm':mode;
+  const target=mode==='wat'?'wasm':(mode==='ssa-svg'||mode==='ssa-dot'?'ssa':mode);
   const comp=window.AbuyaBrowserCompiler.compile(getCode(),{target});
   applyMarkers(editor,comp.diagnostics);
   if(!comp.ok){
@@ -1172,6 +1177,35 @@ async function runBrowserCompileInspect(){
   const header='[In-Browser Compiler -> '+mode.toUpperCase()+' | Bi-tonal symbols: '+biCount+']\\n';
   if(mode==='wat')outEl.textContent=header+warns+(comp.text||'');
   else if(mode==='ssa')outEl.textContent=header+warns+(comp.ssaText||'');
+  else if(mode==='ssa-svg'){
+    const blocks=(comp.ssa&&Array.isArray(comp.ssa.blocks))?comp.ssa.blocks:[];
+    const rowH=78,boxW=420,pad=24;
+    const svgH=Math.max(140,pad*2+blocks.length*(rowH+22));
+    const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    const nodesSvg=blocks.map((b,idx)=>{
+      const y=pad+idx*(rowH+22);
+      const label=esc(b.label||('bb'+idx));
+      const instrs=esc((b.instrs||[]).slice(0,2).join(' | ')||'ret');
+      const arrow=idx<blocks.length-1?'<line x1="'+(pad+boxW/2)+'" y1="'+(y+rowH)+'" x2="'+(pad+boxW/2)+'" y2="'+(y+rowH+22)+'" stroke="#38bdf8" stroke-width="2" />':'';
+      return '<rect x="'+pad+'" y="'+y+'" width="'+boxW+'" height="'+rowH+'" rx="8" fill="#0f172a" stroke="#2dd4bf" stroke-width="1.5"/>'+
+        '<text x="'+(pad+12)+'" y="'+(y+22)+'" fill="#2dd4bf" font-family="monospace" font-size="12" font-weight="700">'+label+'</text>'+
+        '<text x="'+(pad+12)+'" y="'+(y+46)+'" fill="#cbd5e1" font-family="monospace" font-size="11">'+instrs.slice(0,56)+'</text>'+arrow;
+    }).join('');
+    const svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+(boxW+pad*2)+'" height="'+svgH+'" viewBox="0 0 '+(boxW+pad*2)+' '+svgH+'">'+nodesSvg+'</svg>';
+    resultsEl.className='results visible';
+    resultsEl.innerHTML='<div style="overflow:auto;padding:12px;background:#020617;border-radius:8px;">'+svg+'</div>';
+    outEl.textContent=header+warns+(comp.ssaText||'SSA CFG rendered successfully.');
+  }
+  else if(mode==='ssa-dot'){
+    const blocks=(comp.ssa&&Array.isArray(comp.ssa.blocks))?comp.ssa.blocks:[];
+    const dotLines=['digraph AbuyaSSA {','  node [shape=box,fontname="monospace"];'];
+    blocks.forEach((b,idx)=>{
+      dotLines.push('  bb'+idx+' [label="'+(b.label||('bb'+idx))+'"];');
+      if(idx<blocks.length-1)dotLines.push('  bb'+idx+' -> bb'+(idx+1)+';');
+    });
+    dotLines.push('}');
+    outEl.textContent=dotLines.join('\\n');
+  }
   else if(mode==='c')outEl.textContent=header+warns+(comp.code||'');
   else if(mode==='llvm')outEl.textContent=header+warns+(comp.ir||'');
 }
@@ -1338,6 +1372,34 @@ document.getElementById('phase1-btn').onclick=runPhase1Check;
 
 async function runTests(){
   stopDebugger();
+  if(isAbyProgram()){
+    const t0=performance.now();
+    const r=await fetch('/api/abuya/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:getCode(),target:'vm'})});
+    const j=await r.json();
+    const diags=mapAbyDiagnostics(j);
+    applyMarkers(editor,diags);
+    const dur=Math.max(1,Math.round(performance.now()-t0));
+    const stdout=j.execution&&Array.isArray(j.execution.stdout)?j.execution.stdout.join('\\n'):'';
+    renderTestResults({
+      ok:Boolean(j.ok),
+      code:j.ok?0:1,
+      passed:j.ok?1:0,
+      failed:j.ok?0:1,
+      total:1,
+      durationMs:dur,
+      results:[{
+        name:(ex.value||'main.aby')+' :: __main__()',
+        source:'main',
+        status:j.ok?'passed':'failed',
+        assertions:1,
+        durationMs:dur,
+        message:j.ok?'Executed cleanly on Register VM':(diags[0]?.message||j.execution?.error||'Execution failed'),
+        stdout
+      }]
+    });
+    outEl.textContent=stdout||(diags.map(d=>d.message).join('\\n'));
+    return;
+  }
   const r=await fetch('/test',{
     method:'POST',
     headers:{'Content-Type':'application/json'},
@@ -1792,6 +1854,37 @@ function renderNyisCharts(){
 }
 
 async function openNyis(){
+  if(isAbyProgram()){
+    const r=await fetch('/api/abuya/debug',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({code:getCode()})
+    });
+    const j=await r.json();
+    const diags=mapAbyDiagnostics(j);
+    applyMarkers(editor,diags);
+    const stdout=j.execution&&Array.isArray(j.execution.stdout)?j.execution.stdout.join('\\n'):'';
+    outEl.textContent=stdout||diags.map(d=>d.message).join('\\n');
+    let prevRegs={};
+    nyisSteps=(Array.isArray(j.snapshots)?j.snapshots:[]).map(s=>{
+      const cur=s.registers||{};
+      const vars=Object.entries(cur).map(([name,value])=>({
+        name,
+        value:String(value),
+        type:'namba_lilo',
+        changed:prevRegs[name]!==undefined&&prevRegs[name]!==String(value)
+      }));
+      prevRegs=Object.fromEntries(Object.entries(cur).map(([k,v])=>[k,String(v)]));
+      return{
+        line:s.line||1,
+        scopes:[{name:s.fnName||'__main__',vars}]
+      };
+    });
+    nyisHiddenVars.clear();
+    nyisPanel.className='nyis-panel visible';
+    renderNyisCharts();
+    return;
+  }
   const r=await fetch('/debug',{
     method:'POST',
     headers:{'Content-Type':'application/json'},
@@ -2699,7 +2792,7 @@ app.use((err: unknown, _req: express.Request, res: express.Response, next: expre
   next(err);
 });
 
-app.get("/legacy", (_req, res) => {
+app.get(["/playground", "/legacy"], (_req, res) => {
   const examples = loadExamples();
   const docs = loadDocsPayload();
   const html = PAGE
@@ -2959,13 +3052,16 @@ app.post("/api/abuya/debug", (req, res) => {
     res.status(400).json({ error: "bad request" });
     return;
   }
-  const compiled = compileAndRunAbuya(req.body.code, { target: "vm" });
+  const capabilities = Array.isArray(req.body.capabilities)
+    ? (req.body.capabilities as EffectKind[])
+    : (["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "yath"] as EffectKind[]);
+  const compiled = compileAndRunAbuya(req.body.code, { target: "vm", capabilities });
   if (!compiled.ok || !compiled.bytecode) {
     res.status(200).json(toJsonSafe(compiled));
     return;
   }
   const profiler = new AbuyaDebuggerProfiler();
-  const traced = profiler.runWithTrace(compiled.bytecode);
+  const traced = profiler.runWithTrace(compiled.bytecode, { capabilities });
   res.status(200).json(toJsonSafe({ ok: traced.execution.ok, ...traced }));
 });
 

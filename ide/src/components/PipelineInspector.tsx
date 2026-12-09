@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
   Layers,
   Network,
+  Palette,
 } from "lucide-react";
 import {
   exportPipelineAstVisualization,
@@ -45,7 +46,7 @@ export interface PipelineInspectionData {
   runtimeTrace?: RuntimeTracePayload | null;
 }
 
-export type InspectorTab = "ast" | "ssa" | "cfg" | "runtime" | "bio";
+export type InspectorTab = "ast" | "ssa" | "cfg" | "runtime" | "bio" | "uiux";
 
 interface PipelineInspectorProps {
   fileName: string;
@@ -216,7 +217,7 @@ export const PipelineInspector: React.FC<PipelineInspectorProps> = ({
       </div>
 
       {/* Stage Tabs */}
-      <div className="grid grid-cols-5 border-b border-[#1F242D] bg-[#0A0D12] p-1 text-xs">
+      <div className="grid grid-cols-6 border-b border-[#1F242D] bg-[#0A0D12] p-1 text-xs">
         <button
           type="button"
           onClick={() => handleSelectTab("ast")}
@@ -278,6 +279,19 @@ export const PipelineInspector: React.FC<PipelineInspectorProps> = ({
         >
           <Dna size={12} />
           <span>Yath</span>
+        </button>
+        <button
+          type="button"
+          data-testid="inspector-tab-uiux"
+          onClick={() => handleSelectTab("uiux")}
+          className={`flex items-center justify-center gap-1 whitespace-nowrap rounded px-1.5 py-1.5 font-medium transition ${
+            activeTab === "uiux"
+              ? "bg-[#161A21] text-pink-300 shadow-sm"
+              : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Palette size={12} />
+          <span>UI/UX</span>
         </button>
       </div>
 
@@ -459,7 +473,11 @@ export const PipelineInspector: React.FC<PipelineInspectorProps> = ({
         )}
 
         {activeTab === "bio" && (
-          <PlaygroundAndBioPanel appPreview={data?.execution?.appPreview ?? null} />
+          <PlaygroundAndBioPanel key="bio" appPreview={data?.execution?.appPreview ?? null} initialDomain="yath" />
+        )}
+
+        {activeTab === "uiux" && (
+          <PlaygroundAndBioPanel key="uiux" appPreview={data?.execution?.appPreview ?? null} initialDomain="uiux" />
         )}
       </div>
     </aside>

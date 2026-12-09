@@ -1,4 +1,6 @@
 import { ENGLISH_ALIAS_SUGGESTIONS, AbuyaError } from "./errors.js";
+import { tokenizeAbuya } from "./lang/lexer.js";
+import { compileAndRunAbuya } from "./lang/pkg.js";
 import { tokenize } from "./lexer.js";
 import { parse } from "./parser.js";
 import { Analyzer } from "./semantic.js";
@@ -74,7 +76,64 @@ function stripStringsAndComments(line: string): string {
   return out;
 }
 
+function looksLikeAbySource(src: string): boolean {
+  return (
+    /\btich\s+[A-Za-z_][\w]*\s*\([^)]*\)[^{]*\{/.test(src) ||
+    /\!\{[a-z,\s]+\}/.test(src) ||
+    /^\s*\/\/\s/m.test(src)
+  );
+}
+
+function lintAbyDholuo(src: string): NdikReport {
+  const findings: NdikFinding[] = [];
+  const lexRes = tokenizeAbuya(src);
+  for (const e of lexRes.errors) {
+    findings.push({
+      line: e.span.line,
+      col: e.span.col,
+      severity: "ketho",
+      code: e.code || "NDK_ABY_LEX",
+      message: e.message,
+      suggestion: "Ti gi weche Dholuo kaluwore gi chik Abuya.",
+    });
+  }
+
+  const compiled = compileAndRunAbuya(src, { target: "vm", trace: false });
+  for (const e of compiled.parseErrors) {
+    findings.push({
+      line: e.span.line,
+      col: e.span.col,
+      severity: "ketho",
+      code: e.code || "NDK_ABY_PARSE",
+      message: e.message,
+      suggestion: "Non chik mar ndiko (.aby) e layn ni.",
+    });
+  }
+  for (const e of compiled.semanticDiagnostics) {
+    findings.push({
+      line: e.span.line,
+      col: e.span.col,
+      severity: e.level === "warning" ? "siem" : "ketho",
+      code: e.code || "NDK_ABY_SEMA",
+      message: e.message,
+      suggestion: e.hint ?? "Non chik mar Abuya (.aby) e layn ni.",
+    });
+  }
+
+  const errors = findings.filter((f) => f.severity === "ketho").length;
+  const warnings = findings.filter((f) => f.severity === "siem").length;
+  return {
+    ok: errors === 0,
+    findings,
+    errors,
+    warnings,
+  };
+}
+
 export function lintDholuo(src: string): NdikReport {
+  if (looksLikeAbySource(src)) {
+    return lintAbyDholuo(src);
+  }
   const findings: NdikFinding[] = [];
   const lines = src.normalize("NFC").split("\n");
 

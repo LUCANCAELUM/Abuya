@@ -83,6 +83,64 @@ export interface BioPreviewState {
   logs: string[];
 }
 
+export interface UiUxToken {
+  name: string;
+  category: "color" | "spacing" | "radius" | "typography" | "elevation";
+  value: string;
+  role?: string;
+}
+
+export interface UiUxTypographyLevel {
+  role: string;
+  fontFamily: string;
+  sizePx: number;
+  weight: number;
+  lineHeight: number;
+}
+
+export interface UiUxLayoutGrid {
+  name: string;
+  columns: number;
+  gutterPx: number;
+  breakpoint: "mobile" | "tablet" | "desktop";
+}
+
+export interface UiUxComponentSpec {
+  name: string;
+  kind: string;
+  variant: string;
+  label: string;
+  state: string;
+}
+
+export interface UiUxContrastAudit {
+  pair: string;
+  fg: string;
+  bg: string;
+  ratio: number;
+  wcagAA: boolean;
+  wcagAAA: boolean;
+  recommendation: string;
+}
+
+export interface UiUxFlowEdge {
+  fromScreen: string;
+  trigger: string;
+  toScreen: string;
+  transition: string;
+}
+
+export interface UiUxPreviewState {
+  tokens: UiUxToken[];
+  typographyScale: UiUxTypographyLevel[];
+  layouts: UiUxLayoutGrid[];
+  components: UiUxComponentSpec[];
+  audits: UiUxContrastAudit[];
+  flows: UiUxFlowEdge[];
+  a11yScore: number | null;
+  logs: string[];
+}
+
 export interface AppPreviewState {
   screens: Array<{ title: string; theme: string; widgets: UiWidgetNode[] }>;
   mobileEvents: Array<{
@@ -94,6 +152,7 @@ export interface AppPreviewState {
   dbTables: Record<string, Record<string, string>>;
   aiOutputs: Array<{ op: string; input: string; output: string }>;
   bio: BioPreviewState;
+  uiux: UiUxPreviewState;
 }
 
 export function createEmptyAppPreviewState(): AppPreviewState {
@@ -109,6 +168,16 @@ export function createEmptyAppPreviewState(): AppPreviewState {
       alignment: null,
       distanceMatrix: null,
       newickTree: null,
+      logs: [],
+    },
+    uiux: {
+      tokens: [],
+      typographyScale: [],
+      layouts: [],
+      components: [],
+      audits: [],
+      flows: [],
+      a11yScore: null,
       logs: [],
     },
   };

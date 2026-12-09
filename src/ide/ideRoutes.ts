@@ -13,6 +13,7 @@ import { AbuyaLspServer } from "../abuya/lang/lsp.js";
 import { compileAndRunAbuya, type RuntimeTraceReport } from "../abuya/lang/pkg.js";
 import type { AllocationRecord } from "../abuya/lang/runtime.js";
 import type { RuntimeScopeFrame, RuntimeVariableEntry, VmStepSnapshot } from "../abuya/lang/vm.js";
+import { runBootstrapPipeline } from "../abuya/bootstrap.js";
 import { runTestSuite } from "../abuya/testing.js";
 import { startProcessMonitor } from "./processMonitor.js";
 
@@ -432,6 +433,7 @@ export function createIdeRouter(rootDir: string): express.Router {
   router.post("/search", (req, res) => {
     const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
     const useRegex = req.body?.regex === true;
+    const matchCase = req.body?.matchCase === true;
     if (!query) {
       res.status(200).json({ results: [] });
       return;
@@ -439,7 +441,7 @@ export function createIdeRouter(rootDir: string): express.Router {
     let rx: RegExp | null = null;
     if (useRegex) {
       try {
-        rx = new RegExp(query, "gi");
+        rx = new RegExp(query, matchCase ? "g" : "gi");
       } catch {
         res.status(400).json({ error: "Invalid regular expression" });
         return;
@@ -448,7 +450,7 @@ export function createIdeRouter(rootDir: string): express.Router {
 
     const hits: Array<{ path: string; line: number; col: number; snippet: string }> = [];
     const files = walkWorkspaceFiles(rootDir, rootDir);
-    const needleLower = query.toLowerCase();
+    const needleCmp = matchCase ? query : query.toLowerCase();
 
     for (const abs of files) {
       if (hits.length >= 250) break;
@@ -464,7 +466,8 @@ export function createIdeRouter(rootDir: string): express.Router {
             const m = rx.exec(line);
             if (m) col = m.index + 1;
           } else {
-            const idx = line.toLowerCase().indexOf(needleLower);
+            const hay = matchCase ? line : line.toLowerCase();
+            const idx = hay.indexOf(needleCmp);
             if (idx >= 0) col = idx + 1;
           }
           if (col > 0) {
@@ -482,6 +485,72 @@ export function createIdeRouter(rootDir: string): express.Router {
       }
     }
     res.status(200).json({ results: hits });
+  });
+
+  router.post("/replace", (req, res) => {
+    const query = typeof req.body?.query === "string" ? req.body.query : "";
+    const replaceWith = typeof req.body?.replaceWith === "string" ? req.body.replaceWith : "";
+    const targetPath = typeof req.body?.path === "string" ? req.body.path : "";
+    const useRegex = req.body?.regex === true;
+    const matchCase = req.body?.matchCase === true;
+    if (!query) {
+      res.status(400).json({ error: "Missing search query" });
+      return;
+    }
+
+    const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    let rx: RegExp;
+    try {
+      rx = new RegExp(useRegex ? query : escaped, matchCase ? "g" : "gi");
+    } catch {
+      res.status(400).json({ error: "Invalid regular expression" });
+      return;
+    }
+
+    const candidateFiles: string[] = [];
+    if (targetPath) {
+      const abs = resolveSafePath(rootDir, targetPath);
+      if (!abs || !fs.existsSync(abs)) {
+        res.status(404).json({ error: "Target file not found" });
+        return;
+      }
+      candidateFiles.push(abs);
+    } else {
+      for (const abs of walkWorkspaceFiles(rootDir, rootDir)) {
+        const rel = path.relative(rootDir, abs).replace(/\\/g, "/");
+        if (/\.(aby|abu|ts|tsx|js|json|md|toml|c|h)$/i.test(rel)) {
+          candidateFiles.push(abs);
+        }
+      }
+    }
+
+    let filesModified = 0;
+    let replacements = 0;
+    const modifiedPaths: string[] = [];
+    for (const abs of candidateFiles) {
+      try {
+        const raw = fs.readFileSync(abs, "utf8");
+        let countInFile = 0;
+        const next = raw.replace(rx, (...args) => {
+          countInFile++;
+          if (useRegex) {
+            const matchStr = args[0] as string;
+            return matchStr.replace(rx, replaceWith);
+          }
+          return replaceWith;
+        });
+        if (countInFile > 0 && next !== raw) {
+          fs.writeFileSync(abs, next, "utf8");
+          filesModified++;
+          replacements += countInFile;
+          modifiedPaths.push(path.relative(rootDir, abs).replace(/\\/g, "/"));
+        }
+      } catch {
+        // skip
+      }
+    }
+
+    res.status(200).json({ ok: true, filesModified, replacements, modifiedPaths });
   });
 
   // --------------------------------------------------------------------------
@@ -817,29 +886,101 @@ export function createIdeRouter(rootDir: string): express.Router {
     res.status(200).json({ ok: true, extension: record });
   });
 
-  router.get("/installer/info", (_req, res) => {
+  const detectOsFromRequest = (req: express.Request): { osId: "windows" | "macos" | "linux"; arch: string; osName: string } => {
+    const chPlat = String(req.headers["sec-ch-ua-platform"] || "").replace(/"/g, "");
+    const chArch = String(req.headers["sec-ch-ua-arch"] || "").replace(/"/g, "");
+    const ua = String(req.headers["user-agent"] || "");
+    const combined = `${chPlat} ${ua}`.toLowerCase();
+    let osId: "windows" | "macos" | "linux" = "linux";
+    if (/win|windows/.test(combined)) osId = "windows";
+    else if (/mac|darwin|iphone|ipad/.test(combined)) osId = "macos";
+    else if (/linux|x11|cros|android/.test(combined)) osId = "linux";
+
+    const archRaw = `${chArch} ${ua}`.toLowerCase();
+    let arch = "x64";
+    if (/arm64|aarch64/.test(archRaw)) arch = "arm64";
+    else if (osId === "macos") arch = "Universal (arm64/x64)";
+    else if (/i686|i386/.test(archRaw) && !/win64|wow64|x64|x86_64|amd64/.test(archRaw)) arch = "x86";
+
+    const osName = osId === "windows" ? "Windows" : osId === "macos" ? "macOS" : "Linux";
+    return { osId, arch, osName };
+  };
+
+  router.get("/installer/info", (req, res) => {
+    const detected = detectOsFromRequest(req);
+    const platforms = [
+      { id: "linux", label: "Linux (AppImage / CLI Bundle)", filename: "abuya-studio-linux.zip", arch: "x64" },
+      { id: "macos", label: "macOS (Universal Bundle)", filename: "abuya-studio-macos.zip", arch: "arm64/x64" },
+      { id: "windows", label: "Windows (Portable Bundle)", filename: "abuya-studio-windows.zip", arch: "x64" },
+    ].map((p) => ({ ...p, recommended: p.id === detected.osId }));
     res.status(200).json({
       appName: "Abuya Studio",
       version: "0.2.0",
-      platforms: [
-        { id: "linux", label: "Linux (AppImage / CLI Bundle)", filename: "abuya-studio-linux.zip", arch: "x64" },
-        { id: "macos", label: "macOS (Universal Bundle)", filename: "abuya-studio-macos.zip", arch: "arm64/x64" },
-        { id: "windows", label: "Windows (Portable Bundle)", filename: "abuya-studio-windows.zip", arch: "x64" },
-      ],
+      detected: {
+        ...detected,
+        recommendedUrl: `/api/ide/installer/download/${detected.osId}?arch=${encodeURIComponent(detected.arch)}`,
+      },
+      platforms,
     });
   });
 
   router.get("/installer/download/:platform", async (req, res) => {
-    const platform = req.params.platform || "linux";
+    const requested = (req.params.platform || "auto").toLowerCase();
+    const detected = detectOsFromRequest(req);
+    const platform: "windows" | "macos" | "linux" =
+      requested === "auto"
+        ? detected.osId
+        : requested === "windows" || requested === "macos" || requested === "linux"
+          ? requested
+          : detected.osId;
+    const arch = typeof req.query.arch === "string" && req.query.arch ? req.query.arch : detected.arch;
+    const osLabel = platform === "windows" ? "Windows" : platform === "macos" ? "macOS" : "Linux";
+
     const zip = new JSZip();
     zip.file(
       "README.txt",
-      `Abuya Studio (${platform}) Bundle\nRun: npm install && npm run build && npm start\nCLI: npx abuya ring examples/abuya_independent.aby\n`,
+      [
+        `Abuya Studio (${osLabel} · ${arch}) Desktop Bundle`,
+        `Auto-detected target: ${platform} (${arch})`,
+        "",
+        "Quick Start:",
+        platform === "windows"
+          ? "  1. Double-click install-windows.bat (or run in PowerShell/CMD)"
+          : platform === "macos"
+            ? "  1. Double-click install-macos.command (or run: bash install-macos.command)"
+            : "  1. Run: bash install-linux.sh",
+        "  2. Manual start: npm install && npm run build && npm start",
+        "  3. CLI: npx abuya ring examples/abuya_independent.aby",
+        "",
+      ].join("\n"),
     );
+
+    if (platform === "windows") {
+      zip.file(
+        "install-windows.bat",
+        `@echo off\r\necho === Abuya Studio (${osLabel} ${arch}) Setup ===\r\ncall npm install\r\ncall npm run build\r\ncall npm start\r\n`,
+      );
+    } else if (platform === "macos") {
+      zip.file(
+        "install-macos.command",
+        `#!/usr/bin/env bash\nset -e\ncd "$(dirname "$0")"\necho "=== Abuya Studio (${osLabel} ${arch}) Setup ==="\nnpm install && npm run build && npm start\n`,
+        { unixPermissions: "755" },
+      );
+    } else {
+      zip.file(
+        "install-linux.sh",
+        `#!/usr/bin/env bash\nset -e\necho "=== Abuya Studio (${osLabel} ${arch}) Setup ==="\nnpm install && npm run build && npm start\n`,
+        { unixPermissions: "755" },
+      );
+    }
+
     const pkgPath = path.join(rootDir, "package.json");
     if (fs.existsSync(pkgPath)) zip.file("package.json", fs.readFileSync(pkgPath, "utf8"));
     const rtH = path.join(rootDir, "runtime", "abuya_rt.h");
     if (fs.existsSync(rtH)) zip.file("runtime/abuya_rt.h", fs.readFileSync(rtH, "utf8"));
+    const electronMain = path.join(rootDir, "electron", "main.ts");
+    if (fs.existsSync(electronMain)) zip.file("electron/main.ts", fs.readFileSync(electronMain, "utf8"));
+
     const buf = await zip.generateAsync({ type: "nodebuffer" });
     res.setHeader("Content-Disposition", `attachment; filename="abuya-studio-${platform}.zip"`);
     res.status(200).type("application/zip").send(buf);
@@ -1039,6 +1180,18 @@ export function createIdeRouter(rootDir: string): express.Router {
       stdout: scrubPatFromText(syncRes.stdout, token),
       stderr: scrubPatFromText(syncRes.stderr, token),
     });
+  });
+
+  router.post("/bootstrap", async (_req, res) => {
+    try {
+      const result = await runBootstrapPipeline({ rootDir });
+      res.status(200).json(result);
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   });
 
   return router;
