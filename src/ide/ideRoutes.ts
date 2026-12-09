@@ -3,8 +3,11 @@ import type http from "node:http";
 import path from "node:path";
 import express from "express";
 import { WebSocketServer } from "ws";
+import { debugSource } from "../abuya/debugger.js";
 import { visualizeAbuyaAst } from "../abuya/lang/ast_visualizer.js";
-import { compileAndRunAbuya } from "../abuya/lang/pkg.js";
+import { compileAndRunAbuya, type RuntimeTraceReport } from "../abuya/lang/pkg.js";
+import type { AllocationRecord } from "../abuya/lang/runtime.js";
+import type { RuntimeScopeFrame, RuntimeVariableEntry, VmStepSnapshot } from "../abuya/lang/vm.js";
 
 const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", "dist-electron", "target", ".aistudio"]);
 
@@ -13,6 +16,142 @@ interface FileEntry {
   path: string;
   type: "file" | "dir";
   children?: FileEntry[];
+}
+
+async function adaptLegacyDebugToTrace(sourceText: string): Promise<RuntimeTraceReport | null> {
+  const dbg = await debugSource(sourceText, { maxSteps: 500 });
+  if (!dbg.steps || dbg.steps.length === 0) return null;
+
+  let peakBytes = 0;
+  let handleSeq = 0;
+  const liveHandleByKey = new Map<string, AllocationRecord>();
+  const allAllocHistory: AllocationRecord[] = [];
+  const dropEvents: Array<{ bindingName: string; handleId: number; step: number }> = [];
+  let totalDropped = 0;
+
+  const snapshots: VmStepSnapshot[] = dbg.steps.map((frame) => {
+    const step = frame.step;
+    const activeKeysThisStep = new Set<string>();
+
+    const scopes: RuntimeScopeFrame[] = frame.scopes.map((sc, depthIdx) => {
+      const fnName = sc.name === "<global>" ? "__main__" : sc.name;
+      const variables: RuntimeVariableEntry[] = sc.vars.map((v, varIdx) => {
+        const key = `${depthIdx}:${v.name}`;
+        activeKeysThisStep.add(key);
+        const bytes = 16 + v.value.length;
+        let rec = liveHandleByKey.get(key);
+        if (!rec || rec.valuePreview !== v.value) {
+          if (rec && !rec.dropped) {
+            rec.dropped = true;
+            rec.droppedAtStep = step;
+            totalDropped += 1;
+            dropEvents.push({ bindingName: rec.bindingName, handleId: rec.handleId, step });
+          }
+          rec = {
+            handleId: ++handleSeq,
+            bindingName: v.name,
+            fnName,
+            valueKind: v.type,
+            valuePreview: v.value,
+            sizeBytes: bytes,
+            scopeDepth: depthIdx,
+            dropped: false,
+            allocatedAtStep: step,
+          };
+          liveHandleByKey.set(key, rec);
+          allAllocHistory.push(rec);
+        }
+        return {
+          name: v.name,
+          register: `r${varIdx}`,
+          kind: v.type,
+          value: v.value,
+          ownership: v.isConst ? "value" : "owned",
+          bytes,
+          handleId: rec.handleId,
+          scopeDepth: depthIdx,
+          isParam: false,
+        };
+      });
+
+      return {
+        frameId: `${fnName}@${depthIdx}`,
+        fnName,
+        depth: depthIdx,
+        line: frame.line,
+        ip: step,
+        entryStep: 1,
+        effects: ["ler", "lok", "nyis"],
+        variables,
+      };
+    });
+
+    for (const [key, rec] of liveHandleByKey.entries()) {
+      if (!activeKeysThisStep.has(key) && !rec.dropped) {
+        rec.dropped = true;
+        rec.droppedAtStep = step;
+        totalDropped += 1;
+        dropEvents.push({ bindingName: rec.bindingName, handleId: rec.handleId, step });
+        liveHandleByKey.delete(key);
+      }
+    }
+
+    let liveBytes = 0;
+    let liveHandles = 0;
+    for (const rec of liveHandleByKey.values()) {
+      if (!rec.dropped) {
+        liveHandles += 1;
+        liveBytes += rec.sizeBytes;
+      }
+    }
+    if (liveBytes > peakBytes) peakBytes = liveBytes;
+
+    const regs: Record<string, string> = {};
+    for (const sf of scopes) {
+      for (const v of sf.variables) {
+        regs[v.name] = v.value;
+      }
+    }
+
+    return {
+      step,
+      fnName: scopes[scopes.length - 1]?.fnName ?? "__main__",
+      ip: step - 1,
+      line: frame.line,
+      op: { op: "CALL", dst: 0, callee: frame.stmtLabel, args: [] },
+      registers: regs,
+      temps: {},
+      scopes,
+      allocations: allAllocHistory.slice(-200).map((a) => ({ ...a })),
+      memory: {
+        totalAllocated: handleSeq,
+        totalDropped,
+        liveHandles,
+        liveBytes,
+        peakBytes,
+        doubleDropsPrevented: 0,
+        dropEvents: dropEvents.slice(-50),
+      },
+      stdout: frame.stdout ? frame.stdout.split("\n") : [],
+      liveHandles,
+      liveBytes,
+    };
+  });
+
+  return {
+    mode: "interpreter",
+    snapshots,
+    profile: {
+      totalSteps: snapshots.length,
+      instructionsByOpcode: { STEP: snapshots.length },
+      stepsByFunction: { __main__: snapshots.length },
+      callCounts: {},
+      dropCount: totalDropped,
+      peakLiveBytes: peakBytes,
+      snapshotsCaptured: snapshots.length,
+    },
+    truncated: dbg.truncated,
+  };
 }
 
 function listWorkspaceTree(rootDir: string, dirPath: string, depth = 0): FileEntry[] {
@@ -77,7 +216,7 @@ export function createIdeRouter(rootDir: string): express.Router {
     res.status(200).json({ ok: true, path: rel });
   });
 
-  router.post("/inspect", (req, res) => {
+  router.post("/inspect", async (req, res) => {
     const { code, mode, title } = req.body ?? {};
     if (typeof code !== "string") {
       res.status(400).json({ error: "Missing code string" });
@@ -87,7 +226,17 @@ export function createIdeRouter(rootDir: string): express.Router {
       mode: mode === "aby" || mode === "abu" ? mode : "auto",
       title: typeof title === "string" ? title : "ABUYA Abstract Syntax Tree",
     });
-    const pipeline = compileAndRunAbuya(code, { target: "all" });
+    const pipeline = compileAndRunAbuya(code, {
+      target: "all",
+      trace: true,
+      maxSteps: 10_000,
+      maxSnapshots: 500,
+    });
+    let runtimeTrace = pipeline.runtimeTrace ?? null;
+    if (!runtimeTrace && ast.mode === "abu") {
+      runtimeTrace = await adaptLegacyDebugToTrace(code);
+    }
+
     res.status(200).json(
       JSON.parse(
         JSON.stringify(
@@ -100,11 +249,11 @@ export function createIdeRouter(rootDir: string): express.Router {
             ssaStats: pipeline.ssa?.stats ?? null,
             mirText: pipeline.mirText ?? "",
             execution: pipeline.execution ?? null,
-            diagnostics: [
-              ...pipeline.lexErrors,
-              ...pipeline.parseErrors,
-              ...pipeline.semanticDiagnostics,
-            ],
+            runtimeTrace,
+            diagnostics:
+              ast.mode === "abu" && !pipeline.ok
+                ? []
+                : [...pipeline.lexErrors, ...pipeline.parseErrors, ...pipeline.semanticDiagnostics],
           },
           (_k, v) => (typeof v === "bigint" ? v.toString() : v),
         ),

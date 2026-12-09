@@ -18,6 +18,7 @@
     'nyis',
     'ka',
     'to',
+    'to_ka',
     'kinde',
     'kendo',
     'sa',
@@ -32,20 +33,66 @@
     'tem',
     'kawo',
     'chiw',
+    'chiw_achiel',
+    'chiw_oko',
     'kel',
     'kaka',
     'gikone',
     'pimo',
     'kaka_ni',
+    'kido',
+    'kido_kit',
     'kido_gik',
     'chik_tich',
     'chwech',
+    'chwêch',
+    'chwɛch',
     'nyiso',
+    'nyîso',
+    'nyïso',
     'dwoko',
+    'dwôko',
+    'dwɔkɔ',
     'miyo',
+    'mîyo',
+    'mïyo',
   ];
 
   var ABUYA_TYPES = [
+    'Namba8',
+    'Namba16',
+    'Namba32',
+    'Namba64',
+    'Namba128',
+    'Kwan8',
+    'Kwan16',
+    'Kwan32',
+    'Kwan64',
+    'Kwan128',
+    'Ratong32',
+    'Ratong64',
+    'AdierMiriambo',
+    'Nukta',
+    'Wach',
+    'Onge',
+    'OkBi',
+    'Chok',
+    'Ngado',
+    'Chan',
+    'KarLoko',
+    'Kanyakla',
+    'Riw',
+    'Yiero',
+    'Duoko',
+    'Aora',
+    'Jatich',
+    'KanoGik',
+    'Neno',
+    'WangNeno',
+    'MbuiDuoko',
+    'KanyoKar',
+    'PimSim',
+    'RiekoVekta',
     'namba_lilo',
     'ratong',
     'wach',
@@ -55,9 +102,13 @@
     'kanyakla',
   ];
 
+  var ABUYA_CONSTRUCTORS = ['Yie', 'yie', 'Ketho', 'ketho', 'Nitie', 'nitie', 'Onge', 'onge'];
+
+  var ABUYA_EFFECT_KINDS = ['ler', 'lok', 'nyis', 'mbui', 'piny', 'sawa', 'keth', 'neno', 'sim', 'kanyo', 'rieko'];
+
   var ABUYA_WORD_OPERATORS = ['kod', 'kata', 'ok', 'moloyo'];
 
-  var ABUYA_LITERALS = ['adier', 'miriambo', 'onge'];
+  var ABUYA_LITERALS = ['adiera', 'adier', 'miriambo', 'onge'];
 
   var ABUYA_BUILTINS = [
     'kwan',
@@ -335,7 +386,8 @@
 
   var ABUYA_LANGUAGE_CONFIGURATION = {
     comments: {
-      lineComment: '#',
+      lineComment: '//',
+      blockComment: ['/*', '*/'],
     },
     brackets: [
       ['{', '}'],
@@ -355,8 +407,8 @@
       { open: '"', close: '"' },
     ],
     indentationRules: {
-      increaseIndentPattern: /^.*:\s*(?:#.*)?$/,
-      decreaseIndentPattern: /^\s*(?:to|kawo|gikone)\b.*:\s*(?:#.*)?$/,
+      increaseIndentPattern: /^.*:\s*(?:(?:#|\/\/).*)?$/,
+      decreaseIndentPattern: /^\s*(?:to|kawo|gikone)\b.*:\s*(?:(?:#|\/\/).*)?$/,
     },
     wordPattern: /[\p{L}_][\p{L}\p{M}\p{N}_]*/u,
   };
@@ -366,21 +418,29 @@
     tokenPostfix: '.abuya',
     keywords: ABUYA_KEYWORDS,
     types: ABUYA_TYPES,
+    constructors: ABUYA_CONSTRUCTORS,
+    effects: ABUYA_EFFECT_KINDS,
     wordOperators: ABUYA_WORD_OPERATORS,
     literals: ABUYA_LITERALS,
     builtins: ABUYA_BUILTINS,
-    operators: ['==', '!=', '<=', '>=', '//', '->', '|>', '+', '-', '*', '/', '%', '<', '>', '='],
+    operators: ['|>', '->', '=>', '==', '!=', '<=', '>=', '+=', '-=', '*=', '/=', '//', '+', '-', '*', '/', '%', '<', '>', '=', '|'],
     symbols: /[=><!~?:&|+\-*\/\^%]+/,
-    escapes: /\\(?:[nt"\\])/,
+    escapes: /\\(?:[abfnrtv\\"']|x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4})/,
 
     tokenizer: {
       root: [
+        [/\/\/.*$/, 'comment'],
         [/#.*$/, 'comment'],
-        [/(\btich\s+)([\p{L}_][\p{L}\p{M}\p{N}_]*)/u, ['keyword', 'entity.name.function']],
+        [/\/\*/, 'comment', '@comment'],
+        [/!\{/, { token: 'annotation.effect', bracket: '@open', next: '@effectBlock' }],
+        [/(\b(?:tich|miyo)\s+)([\p{L}_][\p{L}\p{M}\p{N}_]*)/u, ['keyword', 'entity.name.function']],
         [
-          /(\b(?:kido_gik|chik_tich)\s+)([\p{L}_][\p{L}\p{M}\p{N}_]*)/u,
+          /(\b(?:kido|kido_kit|kido_gik|chik_tich)\s+)([\p{L}_][\p{L}\p{M}\p{N}_]*)/u,
           ['keyword', 'type.identifier'],
         ],
+        [/&!/, 'keyword.ownership'],
+        [/[\^&]/, 'keyword.ownership'],
+        [/@[a-zA-Z_][a-zA-Z0-9_]*/, 'support.module'],
         [
           /[\p{L}_][\p{L}\p{M}\p{N}_]*/u,
           {
@@ -388,6 +448,7 @@
               '@keywords': 'keyword',
               '@types': 'type.identifier',
               '@wordOperators': 'keyword.operator',
+              '@constructors': 'type.constructor',
               '@literals': 'constant.language',
               '@builtins': 'support.function',
               '@default': 'identifier',
@@ -395,12 +456,13 @@
           },
         ],
         [/[ \t\r\n]+/, 'white'],
-        [/\d+\.\d+/, 'number.float'],
-        [/\d+/, 'number'],
+        [/\d[\d_]*\.\d[\d_]*/, 'number.float'],
+        [/\d[\d_]*/, 'number'],
         [/"([^"\\]|\\.)*$/, 'string.invalid'],
         [/"/, { token: 'string.quote', bracket: '@open', next: '@string' }],
         [/[{}()\[\]]/, '@brackets'],
-        [/[.,:]/, 'delimiter'],
+        [/[.,:;]/, 'delimiter'],
+        [/\|>|->|=>|==|!=|<=|>=|\+=|-=|\*=|\/=|\/\//, 'operator'],
         [
           /@symbols/,
           {
@@ -410,6 +472,26 @@
             },
           },
         ],
+      ],
+
+      comment: [
+        [/[^/*]+/, 'comment'],
+        [/\*\//, 'comment', '@pop'],
+        [/[/*]/, 'comment'],
+      ],
+
+      effectBlock: [
+        [/\}/, { token: 'annotation.effect', bracket: '@close', next: '@pop' }],
+        [
+          /[\p{L}_][\p{L}\p{M}\p{N}_]*/u,
+          {
+            cases: {
+              '@effects': 'annotation.effect',
+              '@default': 'identifier',
+            },
+          },
+        ],
+        [/[, \t]+/, 'white'],
       ],
 
       string: [
@@ -579,7 +661,7 @@
 
     monaco.languages.register({
       id: 'abuya',
-      extensions: ['.abu'],
+      extensions: ['.abu', '.aby'],
       aliases: ['Abuya', 'abuya'],
     });
 
@@ -592,11 +674,16 @@
         inherit: true,
         rules: [
           { token: 'keyword', foreground: '6d28d9', fontStyle: 'bold' },
-          { token: 'keyword.operator', foreground: 'be185d', fontStyle: 'bold' },
+          { token: 'keyword.operator', foreground: '0284c7', fontStyle: 'bold' },
+          { token: 'keyword.ownership', foreground: '0f766e', fontStyle: 'bold' },
+          { token: 'annotation.effect', foreground: '0369a1', fontStyle: 'bold' },
+          { token: 'operator', foreground: '0284c7' },
           { token: 'constant.language', foreground: '0284c7', fontStyle: 'bold' },
           { token: 'support.function', foreground: '0f766e' },
+          { token: 'support.module', foreground: '6d28d9' },
           { token: 'entity.name.function', foreground: '1d4ed8' },
-          { token: 'type.identifier', foreground: 'b45309' },
+          { token: 'type.identifier', foreground: 'b45309', fontStyle: 'bold' },
+          { token: 'type.constructor', foreground: 'be185d', fontStyle: 'bold' },
           { token: 'string', foreground: '15803d' },
           { token: 'number', foreground: 'c2410c' },
           { token: 'number.float', foreground: 'c2410c' },

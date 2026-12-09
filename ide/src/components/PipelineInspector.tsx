@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
+  Cpu,
   Download,
   FileJson,
   GitBranch,
@@ -17,6 +18,8 @@ import {
   type AstVisualizationPayload,
   type PipelineAstDownloadFormat,
 } from "../utils/astExport";
+import type { RuntimeTracePayload } from "../utils/runtimeInspectorHelpers";
+import { RuntimeInspector } from "./RuntimeInspector";
 
 export interface SsaStatsPayload {
   functions?: number;
@@ -36,15 +39,31 @@ export interface PipelineInspectionData {
   ssaDot: string;
   ssaStats: SsaStatsPayload | null;
   mirText: string;
+  runtimeTrace?: RuntimeTracePayload | null;
 }
+
+export type InspectorTab = "ast" | "ssa" | "cfg" | "runtime";
 
 interface PipelineInspectorProps {
   fileName: string;
   loading: boolean;
   data: PipelineInspectionData | null;
+  onRunProgram?: () => void;
+  onActiveLineChange?: (line: number | null) => void;
+  activeTab?: InspectorTab;
+  onTabChange?: (tab: InspectorTab) => void;
+  stepIdx?: number;
+  onStepIdxChange?: (nextIdx: number) => void;
+  breakpoints?: number[];
+  onToggleBreakpoint?: (line: number) => void;
+  onClearBreakpoints?: () => void;
+  onStepOver?: () => void;
+  onStepInto?: () => void;
+  onStepOut?: () => void;
+  onContinue?: () => void;
+  onRestart?: () => void;
 }
 
-type InspectorTab = "ast" | "ssa" | "cfg";
 type AstViewMode = "svg" | "tree" | "json";
 
 const CATEGORY_BADGE_STYLES: Record<AstNodeCategory, string> = {
@@ -97,10 +116,40 @@ function AstTreeNodeRow({ node, depth = 0 }: { node: AstVisualNode; depth?: numb
   );
 }
 
-export const PipelineInspector: React.FC<PipelineInspectorProps> = ({ fileName, loading, data }) => {
-  const [activeTab, setActiveTab] = useState<InspectorTab>("ast");
+export const PipelineInspector: React.FC<PipelineInspectorProps> = ({
+  fileName,
+  loading,
+  data,
+  onRunProgram,
+  onActiveLineChange,
+  activeTab: controlledTab,
+  onTabChange,
+  stepIdx,
+  onStepIdxChange,
+  breakpoints,
+  onToggleBreakpoint,
+  onClearBreakpoints,
+  onStepOver,
+  onStepInto,
+  onStepOut,
+  onContinue,
+  onRestart,
+}) => {
+  const [internalTab, setInternalTab] = useState<InspectorTab>("ast");
   const [astViewMode, setAstViewMode] = useState<AstViewMode>("svg");
   const [exportNotice, setExportNotice] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  const activeTab = controlledTab ?? internalTab;
+
+  const handleSelectTab = (tab: InspectorTab) => {
+    if (controlledTab === undefined) {
+      setInternalTab(tab);
+    }
+    onTabChange?.(tab);
+    if (tab !== "runtime") {
+      onActiveLineChange?.(null);
+    }
+  };
 
   const astPayload = data?.ast ?? null;
   const canExportJson = Boolean(astPayload?.tree || astPayload?.json);
@@ -164,11 +213,11 @@ export const PipelineInspector: React.FC<PipelineInspectorProps> = ({ fileName, 
       </div>
 
       {/* Stage Tabs */}
-      <div className="grid grid-cols-3 border-b border-[#1F242D] bg-[#0A0D12] p-1 text-xs">
+      <div className="grid grid-cols-4 border-b border-[#1F242D] bg-[#0A0D12] p-1 text-xs">
         <button
           type="button"
-          onClick={() => setActiveTab("ast")}
-          className={`flex items-center justify-center gap-1.5 rounded px-2 py-1.5 font-medium transition ${
+          onClick={() => handleSelectTab("ast")}
+          className={`flex items-center justify-center gap-1 whitespace-nowrap rounded px-2 py-1.5 font-medium transition ${
             activeTab === "ast"
               ? "bg-[#161A21] text-[#2DD4BF] shadow-sm"
               : "text-slate-400 hover:text-slate-200"
@@ -179,8 +228,8 @@ export const PipelineInspector: React.FC<PipelineInspectorProps> = ({ fileName, 
         </button>
         <button
           type="button"
-          onClick={() => setActiveTab("ssa")}
-          className={`flex items-center justify-center gap-1.5 rounded px-2 py-1.5 font-medium transition ${
+          onClick={() => handleSelectTab("ssa")}
+          className={`flex items-center justify-center gap-1 whitespace-nowrap rounded px-2 py-1.5 font-medium transition ${
             activeTab === "ssa"
               ? "bg-[#161A21] text-[#C084FC] shadow-sm"
               : "text-slate-400 hover:text-slate-200"
@@ -191,8 +240,8 @@ export const PipelineInspector: React.FC<PipelineInspectorProps> = ({ fileName, 
         </button>
         <button
           type="button"
-          onClick={() => setActiveTab("cfg")}
-          className={`flex items-center justify-center gap-1.5 rounded px-2 py-1.5 font-medium transition ${
+          onClick={() => handleSelectTab("cfg")}
+          className={`flex items-center justify-center gap-1 whitespace-nowrap rounded px-2 py-1.5 font-medium transition ${
             activeTab === "cfg"
               ? "bg-[#161A21] text-[#38BDF8] shadow-sm"
               : "text-slate-400 hover:text-slate-200"
@@ -200,6 +249,19 @@ export const PipelineInspector: React.FC<PipelineInspectorProps> = ({ fileName, 
         >
           <Network size={13} />
           <span>CFG</span>
+        </button>
+        <button
+          type="button"
+          data-testid="inspector-tab-runtime"
+          onClick={() => handleSelectTab("runtime")}
+          className={`flex items-center justify-center gap-1 whitespace-nowrap rounded px-2 py-1.5 font-medium transition ${
+            activeTab === "runtime"
+              ? "bg-[#161A21] text-amber-300 shadow-sm"
+              : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Cpu size={13} />
+          <span>Runtime</span>
         </button>
       </div>
 
@@ -358,6 +420,26 @@ export const PipelineInspector: React.FC<PipelineInspectorProps> = ({ fileName, 
               )}
             </div>
           </div>
+        )}
+
+        {activeTab === "runtime" && (
+          <RuntimeInspector
+            trace={data?.runtimeTrace ?? null}
+            fileName={fileName}
+            loading={loading}
+            onRunProgram={onRunProgram}
+            onActiveLineChange={onActiveLineChange}
+            stepIdx={stepIdx}
+            onStepIdxChange={onStepIdxChange}
+            breakpoints={breakpoints}
+            onToggleBreakpoint={onToggleBreakpoint}
+            onClearBreakpoints={onClearBreakpoints}
+            onStepOver={onStepOver}
+            onStepInto={onStepInto}
+            onStepOut={onStepOut}
+            onContinue={onContinue}
+            onRestart={onRestart}
+          />
         )}
       </div>
     </aside>

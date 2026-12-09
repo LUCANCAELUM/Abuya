@@ -14,8 +14,9 @@ import { AbuyaSemanticAnalyzer, type SemanticDiagnostic, type SemaResult } from 
 import { ABUYA_LANGUAGE_IDENTITY, type EffectKind } from "./spec.js";
 import { formatSsaText, lowerAstToSsa, optimizeAbuyaSsa, type AbuyaSsaModule } from "./ssa.js";
 import { buildSsaVisualGraph, renderSsaGraphDot, renderSsaGraphSvg, type SsaVisualGraph } from "./visualizer.js";
+import { AbuyaDebuggerProfiler, type ProfileReport } from "./debugger.js";
 import { FfiRegistry } from "./stdlib_ffi.js";
-import { RegisterVm, type VmExecutionResult, type VmTraceHook } from "./vm.js";
+import { RegisterVm, type VmExecutionResult, type VmStepSnapshot, type VmTraceHook } from "./vm.js";
 
 export interface AbuyaManifest {
   package: {
@@ -46,6 +47,13 @@ export interface AbuyaLockfile {
   packages: AbuyaLockEntry[];
 }
 
+export interface RuntimeTraceReport {
+  mode: "vm" | "interpreter";
+  snapshots: VmStepSnapshot[];
+  profile: ProfileReport;
+  truncated: boolean;
+}
+
 export interface AbuyaCompileRunOptions {
   target?: "vm" | "wasm" | "llvm" | "all";
   capabilities?: EffectKind[];
@@ -54,6 +62,8 @@ export interface AbuyaCompileRunOptions {
   args?: string[];
   ffi?: FfiRegistry;
   traceHook?: VmTraceHook;
+  trace?: boolean;
+  maxSnapshots?: number;
 }
 
 export interface AbuyaPipelineResult {
@@ -77,6 +87,7 @@ export interface AbuyaPipelineResult {
   wasm?: { wat: string; bytes: Uint8Array };
   llvm?: { ir: string };
   execution?: VmExecutionResult;
+  runtimeTrace?: RuntimeTraceReport;
 }
 
 export function compileAndRunAbuya(source: string, opts: AbuyaCompileRunOptions = {}): AbuyaPipelineResult {
@@ -142,17 +153,36 @@ export function compileAndRunAbuya(source: string, opts: AbuyaCompileRunOptions 
   const llvm = target === "llvm" || target === "all" ? emitLlvmFromMir(mir) : undefined;
 
   let execution: VmExecutionResult | undefined;
+  let runtimeTrace: RuntimeTraceReport | undefined;
   if (target === "vm" || target === "all") {
-    const vm = new RegisterVm(bytecode, {
-      capabilities: opts.capabilities ?? ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"],
-      ffi: opts.ffi,
-    });
-    execution = vm.run({
-      capabilities: opts.capabilities,
-      maxSteps: opts.maxSteps,
-      args: opts.args,
-      traceHook: opts.traceHook,
-    });
+    const caps = opts.capabilities ?? ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"];
+    if (opts.trace && !opts.traceHook && !opts.ffi && !opts.args) {
+      const profiler = new AbuyaDebuggerProfiler();
+      const traced = profiler.runWithTrace(bytecode, {
+        capabilities: caps,
+        maxSteps: opts.maxSteps ?? 10_000,
+        captureSnapshots: true,
+        maxSnapshots: opts.maxSnapshots ?? 600,
+      });
+      execution = traced.execution;
+      runtimeTrace = {
+        mode: "vm",
+        snapshots: traced.snapshots,
+        profile: traced.profile,
+        truncated: Boolean(traced.truncated),
+      };
+    } else {
+      const vm = new RegisterVm(bytecode, {
+        capabilities: caps,
+        ffi: opts.ffi,
+      });
+      execution = vm.run({
+        capabilities: opts.capabilities,
+        maxSteps: opts.maxSteps,
+        args: opts.args,
+        traceHook: opts.traceHook,
+      });
+    }
     if (!execution.ok) {
       return {
         ok: false,
@@ -175,6 +205,7 @@ export function compileAndRunAbuya(source: string, opts: AbuyaCompileRunOptions 
         wasm,
         llvm,
         execution,
+        runtimeTrace,
       };
     }
   }
@@ -199,6 +230,7 @@ export function compileAndRunAbuya(source: string, opts: AbuyaCompileRunOptions 
     wasm,
     llvm,
     execution,
+    runtimeTrace,
   };
 }
 

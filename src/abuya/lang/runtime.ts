@@ -140,6 +140,9 @@ export class CapabilitySet {
 export interface AllocationRecord {
   handleId: number;
   bindingName: string;
+  fnName?: string;
+  valueKind?: string;
+  valuePreview?: string;
   sizeBytes: number;
   scopeDepth: number;
   dropped: boolean;
@@ -157,7 +160,7 @@ export interface MemoryStats {
   dropEvents: Array<{ bindingName: string; handleId: number; step: number }>;
 }
 
-function estimateValueBytes(v: RuntimeValue): number {
+export function estimateValueBytes(v: RuntimeValue): number {
   switch (v.kind) {
     case "Unit":
       return 0;
@@ -190,7 +193,8 @@ function estimateValueBytes(v: RuntimeValue): number {
 export class RegionMemoryManager {
   private nextHandleId = 1;
   private records = new Map<number, AllocationRecord>();
-  private bindingToHandle = new Map<string, number>();
+  private bindingHandles = new Map<string, number[]>();
+  private history: AllocationRecord[] = [];
   private totalAllocated = 0;
   private totalDropped = 0;
   private liveHandlesCount = 0;
@@ -199,22 +203,45 @@ export class RegionMemoryManager {
   private doubleDropsPrevented = 0;
   private dropEvents: Array<{ bindingName: string; handleId: number; step: number }> = [];
 
-  allocate(bindingName: string, value: RuntimeValue, scopeDepth: number, step: number): number {
-    // If re-assigning an existing binding, drop previous owned resource deterministically
-    if (this.bindingToHandle.has(bindingName)) {
-      this.dropBinding(bindingName, step);
+  allocate(
+    bindingName: string,
+    value: RuntimeValue,
+    scopeDepth: number,
+    step: number,
+    fnName?: string,
+  ): number {
+    // Drop any existing live handle for the same binding in this exact scope depth
+    const stack = this.bindingHandles.get(bindingName) ?? [];
+    for (let i = stack.length - 1; i >= 0; i--) {
+      const existingRec = this.records.get(stack[i]);
+      if (existingRec && !existingRec.dropped && existingRec.scopeDepth === scopeDepth) {
+        this.dropHandle(stack[i], step);
+        break;
+      }
     }
+
     const handleId = this.nextHandleId++;
     const sizeBytes = estimateValueBytes(value);
-    this.records.set(handleId, {
+    const rec: AllocationRecord = {
       handleId,
       bindingName,
+      fnName,
+      valueKind: value.kind,
+      valuePreview: formatRuntimeValue(value),
       sizeBytes,
       scopeDepth,
       dropped: false,
       allocatedAtStep: step,
-    });
-    this.bindingToHandle.set(bindingName, handleId);
+    };
+    this.records.set(handleId, rec);
+    const updatedStack = this.bindingHandles.get(bindingName) ?? [];
+    updatedStack.push(handleId);
+    this.bindingHandles.set(bindingName, updatedStack);
+    if (this.history.length >= 256) {
+      this.history.shift();
+    }
+    this.history.push(rec);
+
     this.totalAllocated += 1;
     this.liveHandlesCount += 1;
     this.liveBytes += sizeBytes;
@@ -224,9 +251,7 @@ export class RegionMemoryManager {
     return handleId;
   }
 
-  dropBinding(bindingName: string, step: number): boolean {
-    const handleId = this.bindingToHandle.get(bindingName);
-    if (handleId === undefined) return false;
+  private dropHandle(handleId: number, step: number): boolean {
     const rec = this.records.get(handleId);
     if (!rec) return false;
     if (rec.dropped) {
@@ -238,28 +263,59 @@ export class RegionMemoryManager {
     this.totalDropped += 1;
     this.liveHandlesCount = Math.max(0, this.liveHandlesCount - 1);
     this.liveBytes = Math.max(0, this.liveBytes - rec.sizeBytes);
-    this.bindingToHandle.delete(bindingName);
     this.records.delete(handleId);
+
+    const stack = this.bindingHandles.get(rec.bindingName);
+    if (stack) {
+      const idx = stack.lastIndexOf(handleId);
+      if (idx !== -1) stack.splice(idx, 1);
+      if (stack.length === 0) this.bindingHandles.delete(rec.bindingName);
+    }
+
     if (this.dropEvents.length >= 2048) {
       this.dropEvents.shift();
     }
-    this.dropEvents.push({ bindingName, handleId, step });
+    this.dropEvents.push({ bindingName: rec.bindingName, handleId, step });
     return true;
+  }
+
+  dropBinding(bindingName: string, step: number): boolean {
+    const stack = this.bindingHandles.get(bindingName);
+    if (!stack || stack.length === 0) return false;
+    const topHandleId = stack[stack.length - 1];
+    return this.dropHandle(topHandleId, step);
   }
 
   dropScope(scopeDepth: number, step: number): number {
     let count = 0;
-    const toDrop: string[] = [];
-    for (const [name, hid] of this.bindingToHandle.entries()) {
-      const rec = this.records.get(hid);
-      if (rec && !rec.dropped && rec.scopeDepth >= scopeDepth) {
-        toDrop.push(name);
+    const toDrop: number[] = [];
+    for (const [hid, rec] of this.records.entries()) {
+      if (!rec.dropped && rec.scopeDepth >= scopeDepth) {
+        toDrop.push(hid);
       }
     }
     for (let i = toDrop.length - 1; i >= 0; i--) {
-      if (this.dropBinding(toDrop[i], step)) count += 1;
+      if (this.dropHandle(toDrop[i], step)) count += 1;
     }
     return count;
+  }
+
+  getHandleForBinding(bindingName: string, scopeDepth?: number): number | undefined {
+    const stack = this.bindingHandles.get(bindingName);
+    if (!stack || stack.length === 0) return undefined;
+    if (scopeDepth !== undefined) {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        const rec = this.records.get(stack[i]);
+        if (rec && !rec.dropped && rec.scopeDepth === scopeDepth) {
+          return stack[i];
+        }
+      }
+    }
+    return stack[stack.length - 1];
+  }
+
+  snapshotAllocations(limit = 200): AllocationRecord[] {
+    return this.history.slice(-limit).map((r) => ({ ...r }));
   }
 
   stats(): MemoryStats {

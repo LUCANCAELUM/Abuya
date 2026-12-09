@@ -19,9 +19,9 @@ export type BytecodeOp =
   | { op: "UNARY_OP"; dst: number; unaryOp: string; src: number }
   | { op: "MAKE_ARRAY"; dst: number; items: number[] }
   | { op: "MAKE_ADT"; dst: number; tag: string; payload: number }
-  | { op: "EXTRACT_ADT"; dst: number; src: number; index: number }
+  | { op: "EXTRACT_ADT"; dst: number; src: number; index: number; name?: string }
   | { op: "MATCH_TAG"; dst: number; src: number; tag: string }
-  | { op: "CALL"; dst: number; callee: string; args: number[] }
+  | { op: "CALL"; dst: number; callee: string; args: number[]; name?: string }
   | { op: "YIELD"; src: number }
   | { op: "PRINT"; args: number[] }
   | { op: "JMP"; ip: number }
@@ -182,6 +182,7 @@ export function compileMirToBytecode(mir: MirModule): AbuyaBytecodeModule {
               dst: getReg(inst.dest),
               src: getReg(inst.src),
               index: inst.index,
+              name: inst.dest.startsWith("%") ? undefined : inst.dest,
             });
             break;
           case "MatchTag":
@@ -198,6 +199,7 @@ export function compileMirToBytecode(mir: MirModule): AbuyaBytecodeModule {
               dst: getReg(inst.dest),
               callee: inst.callee,
               args: inst.args.map(getReg),
+              name: inst.dest.startsWith("%") ? undefined : inst.dest,
             });
             break;
           case "Yield":

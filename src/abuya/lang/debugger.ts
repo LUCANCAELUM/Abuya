@@ -37,8 +37,8 @@ export class AbuyaDebuggerProfiler {
 
   runWithTrace(
     mod: AbuyaBytecodeModule,
-    options?: { capabilities?: EffectKind[]; maxSteps?: number; captureSnapshots?: boolean },
-  ): { execution: VmExecutionResult; profile: ProfileReport; snapshots: VmStepSnapshot[] } {
+    options?: { capabilities?: EffectKind[]; maxSteps?: number; captureSnapshots?: boolean; maxSnapshots?: number },
+  ): { execution: VmExecutionResult; profile: ProfileReport; snapshots: VmStepSnapshot[]; truncated?: boolean } {
     this.snapshots = [];
     this.opCounts.clear();
     this.fnSteps.clear();
@@ -46,6 +46,8 @@ export class AbuyaDebuggerProfiler {
     this.dropCount = 0;
 
     const capture = options?.captureSnapshots ?? true;
+    const maxSnaps = options?.maxSnapshots ?? 1000;
+    let truncated = false;
     const vm = new RegisterVm(mod, { capabilities: options?.capabilities });
 
     const execution = vm.run({
@@ -55,8 +57,12 @@ export class AbuyaDebuggerProfiler {
         onStep: (snap) => {
           this.opCounts.set(snap.op.op, (this.opCounts.get(snap.op.op) ?? 0) + 1);
           this.fnSteps.set(snap.fnName, (this.fnSteps.get(snap.fnName) ?? 0) + 1);
-          if (capture && this.snapshots.length < 2000) {
-            this.snapshots.push(snap);
+          if (capture) {
+            if (this.snapshots.length < maxSnaps) {
+              this.snapshots.push(snap);
+            } else {
+              truncated = true;
+            }
           }
           const hit = this.breakpoints.some((b) => b.fnName === snap.fnName && b.ip === snap.ip);
           if (hit) return false;
@@ -80,7 +86,7 @@ export class AbuyaDebuggerProfiler {
       snapshotsCaptured: this.snapshots.length,
     };
 
-    return { execution, profile, snapshots: [...this.snapshots] };
+    return { execution, profile, snapshots: [...this.snapshots], truncated };
   }
 
   getSnapshotAt(step1Based: number): VmStepSnapshot | undefined {

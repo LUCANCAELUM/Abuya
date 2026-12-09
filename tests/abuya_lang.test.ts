@@ -399,3 +399,302 @@ tich chan_namba(limit: Namba64) -> Namba64 !{ler, lok} {
   }
 });
 
+test("31. Editor syntax highlighter classifies Dholuo keywords, Namba64 & compound types, operators, ownership sigils, and effects", async () => {
+  const {
+    abuyaMonarchLanguage,
+    ABUYA_KEYWORDS,
+    ABUYA_TYPES,
+    ABUYA_WORD_OPERATORS,
+    tokenizeAbuyaForHighlight,
+  } = await import("../ide/src/language/abuyaMonarch.js");
+
+  assert.ok(ABUYA_KEYWORDS.includes("tich") && ABUYA_KEYWORDS.includes("chwech") && ABUYA_KEYWORDS.includes("dwoko"));
+  assert.ok(ABUYA_TYPES.includes("Namba64") && ABUYA_TYPES.includes("Wach") && ABUYA_TYPES.includes("Duoko"));
+  assert.ok(ABUYA_WORD_OPERATORS.includes("moloyo") && ABUYA_WORD_OPERATORS.includes("kod"));
+  assert.ok(Array.isArray(abuyaMonarchLanguage.tokenizer.root));
+
+  const sample = `
+// Dholuo comment
+# Legacy comment
+tich chano(^xs: KanoGik<Namba64>, &!out: Wach) -> Duoko<Namba64, Wach> !{ler, lok, nyis} {
+    ket i: Namba64 = 10_000;
+    chwech total: Ratong64 = 3.5;
+    ka i moloyo 0 kod adiera {
+        i += 1;
+        nyis("Ber!");
+    }
+    let bad = 1;
+    dwoko Yie(i |> kwan);
+}
+`;
+
+  const tokens = tokenizeAbuyaForHighlight(sample);
+  const byText = (txt: string) => tokens.find((t) => t.text === txt);
+
+  assert.strictEqual(byText("// Dholuo comment")?.category, "comment");
+  assert.strictEqual(byText("# Legacy comment")?.category, "comment");
+  assert.strictEqual(byText("tich")?.category, "keyword");
+  assert.strictEqual(byText("chwech")?.category, "keyword");
+  assert.strictEqual(byText("ket")?.category, "keyword");
+  assert.strictEqual(byText("ka")?.category, "keyword");
+  assert.strictEqual(byText("dwoko")?.category, "keyword");
+  assert.strictEqual(byText("Namba64")?.category, "type");
+  assert.strictEqual(byText("KanoGik")?.category, "type");
+  assert.strictEqual(byText("Wach")?.category, "type");
+  assert.strictEqual(byText("Duoko")?.category, "type");
+  assert.strictEqual(byText("Ratong64")?.category, "type");
+  assert.strictEqual(byText("^")?.category, "ownership");
+  assert.strictEqual(byText("&!")?.category, "ownership");
+  assert.strictEqual(byText("!{ler, lok, nyis}")?.category, "effect");
+  assert.strictEqual(byText("moloyo")?.category, "word-operator");
+  assert.strictEqual(byText("kod")?.category, "word-operator");
+  assert.strictEqual(byText("->")?.category, "operator");
+  assert.strictEqual(byText("+=")?.category, "operator");
+  assert.strictEqual(byText("|>")?.category, "operator");
+  assert.strictEqual(byText("10_000")?.category, "number");
+  assert.strictEqual(byText("3.5")?.category, "number");
+  assert.strictEqual(byText('"Ber!"')?.category, "string");
+  assert.strictEqual(byText("Yie")?.category, "constructor");
+  assert.strictEqual(byText("adiera")?.category, "literal");
+  assert.strictEqual(byText("let")?.category, "forbidden-english");
+});
+
+test("32. Runtime variable inspector tracks active nested scopes, memory allocations, and variable value transitions", async () => {
+  const { compileAndRunAbuya } = await import("../src/abuya/lang/pkg.js");
+  const {
+    findPeakActiveStepIndex,
+    diffScopeVariables,
+    filterAllocations,
+    filterScopeVariables,
+  } = await import("../ide/src/utils/runtimeInspectorHelpers.js");
+
+  const program = `
+tich medo_kwan(n: Namba64, delta: Namba64) -> Namba64 !{ler, lok} {
+    chwech acc: Namba64 = n + delta;
+    acc = acc + 5;
+    dwoko acc;
+}
+
+tich __main__() -> Namba64 !{ler, lok, nyis} {
+    ket n: Namba64 = 10;
+    chwech label: Wach = "Abuya";
+    chwech out: Namba64 = medo_kwan(n, 7);
+    nyis label, out;
+    dwoko out;
+}
+`;
+
+  const res = compileAndRunAbuya(program, { target: "vm", trace: true, maxSnapshots: 500 });
+  assert.strictEqual(res.ok, true);
+  assert.ok(res.runtimeTrace);
+  assert.strictEqual(res.runtimeTrace.mode, "vm");
+  const snaps = res.runtimeTrace.snapshots;
+  assert.ok(snaps.length > 5);
+
+  // Verify nested call frame snapshot captures both outer __main__ (depth 0) and inner medo_kwan (depth 1) with same-named 'n'
+  const nestedSnap = snaps.find(
+    (s) =>
+      s.scopes.length >= 2 &&
+      s.scopes[0].fnName === "__main__" &&
+      s.scopes[1].fnName === "medo_kwan" &&
+      s.scopes[1].variables.some((v) => v.name === "acc"),
+  );
+  assert.ok(nestedSnap, "Expected nested call frame with __main__ and medo_kwan");
+  const outerN = nestedSnap.scopes[0].variables.find((v) => v.name === "n");
+  const innerAcc = nestedSnap.scopes[1].variables.find((v) => v.name === "acc");
+  assert.strictEqual(outerN?.value, "10");
+  assert.ok(innerAcc && (innerAcc.value === "17" || innerAcc.value === "22"));
+
+  // Verify live and dropped memory allocations are tracked deterministically
+  assert.ok(nestedSnap.allocations.some((a) => !a.dropped && a.bindingName === "label"));
+  assert.ok(nestedSnap.memory.liveHandles >= 2 && nestedSnap.memory.liveBytes > 0);
+  const finalSnap = snaps[snaps.length - 1];
+  assert.ok(finalSnap.allocations.some((a) => a.dropped));
+  assert.ok(res.execution?.memory.peakBytes && res.execution.memory.peakBytes > 0);
+
+  // Verify IDE runtime inspector helpers
+  const peakIdx = findPeakActiveStepIndex(snaps);
+  assert.ok(peakIdx >= 0 && peakIdx < snaps.length);
+  assert.ok(snaps[peakIdx].scopes.some((sc) => sc.variables.length > 0));
+
+  const diffKeys = peakIdx > 0 ? diffScopeVariables(snaps[peakIdx], snaps[peakIdx - 1]) : new Set<string>();
+  assert.ok(diffKeys instanceof Set);
+
+  const liveOnly = filterAllocations(finalSnap.allocations, "live", "");
+  const droppedOnly = filterAllocations(finalSnap.allocations, "dropped", "");
+  const labelFiltered = filterAllocations(nestedSnap.allocations, "all", "label");
+  assert.ok(liveOnly.every((a) => !a.dropped));
+  assert.ok(droppedOnly.length > 0 && droppedOnly.every((a) => a.dropped));
+  assert.ok(labelFiltered.some((a) => a.bindingName === "label"));
+
+  const scopeFiltered = filterScopeVariables(nestedSnap.scopes[0].variables, "label");
+  assert.strictEqual(scopeFiltered.length, 1);
+  assert.strictEqual(scopeFiltered[0].name, "label");
+});
+
+test("33. Step-by-step execution controls, breakpoints, and stack/heap memory graph layout", async () => {
+  const { compileAndRunAbuya } = await import("../src/abuya/lang/pkg.js");
+  const {
+    computeStepIntoIndex,
+    computeStepOverIndex,
+    computeStepOutIndex,
+    computeContinueIndex,
+    buildMemoryGraphLayout,
+  } = await import("../ide/src/utils/runtimeInspectorHelpers.js");
+
+  const program = `
+tich medo_ler(v: Namba64) -> Namba64 !{ler, lok} {
+    chwech ranyisi: Namba64 = v * 2;
+    chwech wach_kwan: Wach = "Kwan";
+    dwoko ranyisi + 1;
+}
+
+tich __main__() -> Namba64 !{ler, lok, nyis} {
+    chwech n_kwongo: Namba64 = 12;
+    chwech ngima: Wach = "Dholuo";
+    chwech duoko_kwan: Namba64 = medo_ler(n_kwongo);
+    nyis ngima, duoko_kwan;
+    dwoko duoko_kwan;
+}
+`;
+
+  const res = compileAndRunAbuya(program, { target: "vm", trace: true, maxSnapshots: 500 });
+  assert.strictEqual(res.ok, true, JSON.stringify(res.lexErrors ?? res.parseErrors ?? res.semanticDiagnostics));
+  assert.ok(res.runtimeTrace);
+  const snaps = res.runtimeTrace.snapshots;
+
+  // Locate the snapshot on line 11 inside __main__ right when invoking medo_ler
+  const callSiteLine = 11;
+  const callIdx = snaps.findIndex(
+    (s) => s.fnName === "__main__" && s.line === callSiteLine && s.op.op === "CALL",
+  );
+  assert.ok(callIdx >= 0, "Expected CALL snapshot in __main__");
+
+  // Step Into from the CALL site should descend into medo_ler (deeper scope stack)
+  const intoIdx = computeStepIntoIndex(snaps, callIdx);
+  assert.ok(intoIdx > callIdx);
+  assert.ok(
+    snaps[intoIdx].scopes.length > snaps[callIdx].scopes.length ||
+      snaps[intoIdx].fnName === "medo_ler",
+    "Step Into should enter callee frame",
+  );
+
+  // Step Over from CALL site without breakpoints should land back in __main__ at depth <= caller depth
+  const callerDepth = snaps[callIdx].scopes.length;
+  const overIdx = computeStepOverIndex(snaps, callIdx, []);
+  assert.ok(overIdx > callIdx);
+  assert.ok(snaps[overIdx].scopes.length <= callerDepth);
+  assert.strictEqual(snaps[overIdx].fnName, "__main__");
+
+  // Step Over WITH a breakpoint inside medo_ler (line 4: chwech wach_kwan) stops early at breakpoint
+  const overWithBpIdx = computeStepOverIndex(snaps, callIdx, [4]);
+  assert.strictEqual(snaps[overWithBpIdx].line, 4);
+  assert.strictEqual(snaps[overWithBpIdx].fnName, "medo_ler");
+
+  // Step Out from inside medo_ler returns to __main__
+  const insideIdx = snaps.findIndex((s) => s.fnName === "medo_ler" && s.scopes.length >= 2);
+  assert.ok(insideIdx >= 0);
+  const outIdx = computeStepOutIndex(snaps, insideIdx, []);
+  assert.ok(outIdx > insideIdx);
+  assert.ok(snaps[outIdx].scopes.length < snaps[insideIdx].scopes.length);
+
+  // Continue from index 0 stops on the specified breakpoint line
+  const contIdx = computeContinueIndex(snaps, 0, [12]);
+  assert.strictEqual(snaps[contIdx].line, 12);
+
+  // Stack & Heap visual allocation graph layout links active bindings to heap handle blocks
+  const graphSnapIdx = snaps.findIndex(
+    (s) =>
+      s.scopes.length >= 2 &&
+      s.allocations.some((a) => !a.dropped) &&
+      s.scopes.some((f) => f.variables.some((v) => v.handleId !== undefined)),
+  );
+  assert.ok(graphSnapIdx >= 0, "Expected nested snapshot with live heap allocations");
+  const layout = buildMemoryGraphLayout(snaps[graphSnapIdx]);
+  assert.ok(layout.stackFrames.length >= 2);
+  assert.ok(layout.heapBlocks.length >= 1);
+  assert.ok(layout.edges.length >= 1, "Expected stack-to-heap ownership edges");
+  assert.ok(layout.peakBytes >= layout.liveBytes && layout.liveBytes > 0);
+  assert.ok(layout.utilizationPct > 0 && layout.utilizationPct <= 100);
+});
+
+test("34. Memory graph transition diffs and Runtime Inspector JSON export utility", async () => {
+  const { compileAndRunAbuya } = await import("../src/abuya/lang/pkg.js");
+  const { computeMemoryGraphDiff } = await import("../ide/src/utils/runtimeInspectorHelpers.js");
+  const { buildRuntimeTraceDownloadArtifact, buildRuntimeExportBundle } = await import(
+    "../ide/src/utils/runtimeExport.js"
+  );
+
+  const program = `
+tich lony(n: Namba64) -> Namba64 !{ler, lok} {
+    ket v: Namba64 = n + 3;
+    v = v + 2;
+    chwech s: Wach = "Ber";
+    dwoko v;
+}
+
+tich __main__() -> Namba64 !{ler, lok, nyis} {
+    chwech title: Wach = "AbuyaTrace";
+    chwech out: Namba64 = lony(10);
+    nyis title, out;
+    dwoko out;
+}
+`;
+
+  const res = compileAndRunAbuya(program, { target: "vm", trace: true, maxSnapshots: 500 });
+  assert.strictEqual(res.ok, true, JSON.stringify(res.lexErrors ?? res.parseErrors ?? res.semanticDiagnostics));
+  assert.ok(res.runtimeTrace);
+  const snaps = res.runtimeTrace.snapshots;
+  assert.ok(snaps.length > 5);
+
+  // Verify step-to-step transition diff detects frame push, slot change, allocation, and drop events
+  let sawEnteredFrame = false;
+  let sawChangedSlot = false;
+  let sawNewAlloc = false;
+  let sawNewDrop = false;
+
+  for (let i = 1; i < snaps.length; i++) {
+    const diff = computeMemoryGraphDiff(snaps[i], snaps[i - 1]);
+    if (diff.enteredFrameIds.size > 0) sawEnteredFrame = true;
+    if (diff.changedSlotIds.size > 0) sawChangedSlot = true;
+    if (diff.newlyAllocatedHandles.size > 0) sawNewAlloc = true;
+    if (diff.newlyDroppedHandles.size > 0) sawNewDrop = true;
+  }
+
+  assert.strictEqual(sawEnteredFrame, true, "Expected enteredFrameIds across callee invocation");
+  assert.strictEqual(sawChangedSlot, true, "Expected changedSlotIds when bindings initialize/mutate");
+  assert.strictEqual(sawNewAlloc, true, "Expected newlyAllocatedHandles on Wach allocation");
+  assert.strictEqual(sawNewDrop, true, "Expected newlyDroppedHandles when region cleanup drops allocations");
+
+  // Verify Runtime Inspector JSON export artifact contains both full trace and stack/heap memory graph timeline
+  const activeStepIdx = snaps.findIndex((s) => s.scopes.length >= 2);
+  assert.ok(activeStepIdx >= 0);
+
+  const bundle = buildRuntimeExportBundle(res.runtimeTrace, {
+    fileName: "examples/abuya_independent.aby",
+    activeStepIndex: activeStepIdx,
+    breakpoints: [9, 4],
+  });
+  assert.strictEqual(bundle.schema, "abuya.runtime-trace.v1");
+  assert.strictEqual(bundle.sourceName, "examples/abuya_independent.aby");
+  assert.deepStrictEqual(bundle.breakpoints, [4, 9]);
+  assert.strictEqual(bundle.activeStepIndex, activeStepIdx);
+  assert.ok(bundle.activeMemoryGraph);
+  assert.ok(bundle.activeMemoryGraph.layout.stackFrames.length >= 2);
+  assert.strictEqual(bundle.memoryHeapTimeline.length, snaps.length);
+  assert.strictEqual(bundle.executionTrace.snapshots.length, snaps.length);
+
+  const artifact = buildRuntimeTraceDownloadArtifact(res.runtimeTrace, {
+    fileName: "examples/abuya_independent.aby",
+    activeStepIndex: activeStepIdx,
+    breakpoints: [4],
+  });
+  assert.strictEqual(artifact.format, "json");
+  assert.strictEqual(artifact.filename, "abuya_independent-runtime-trace.json");
+  assert.strictEqual(artifact.mimeType, "application/json;charset=utf-8");
+  assert.ok(artifact.byteLength > 200);
+  const parsed = JSON.parse(artifact.content);
+  assert.strictEqual(parsed.schema, "abuya.runtime-trace.v1");
+  assert.ok(Array.isArray(parsed.memoryHeapTimeline));
+  assert.ok(Array.isArray(parsed.executionTrace.snapshots));
+});

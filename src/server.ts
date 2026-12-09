@@ -2783,6 +2783,7 @@ app.post("/api/abuya/run", (req, res) => {
     target,
     capabilities,
     optimize: req.body.optimize !== false,
+    trace: req.body.trace === true,
   });
   res.status(200).json(
     toJsonSafe({
@@ -2806,6 +2807,7 @@ app.post("/api/abuya/run", (req, res) => {
       wasmBytesBase64: result.wasm ? Buffer.from(result.wasm.bytes).toString("base64") : undefined,
       llvmIr: result.llvm?.ir,
       execution: result.execution,
+      runtimeTrace: result.runtimeTrace,
     }),
   );
 });

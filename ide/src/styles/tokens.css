@@ -37,3 +37,150 @@ body,
 ::-webkit-scrollbar-thumb:hover {
   background: #334155;
 }
+
+.abuya-debug-active-line {
+  background: rgba(45, 212, 191, 0.12);
+  box-shadow: inset 0 1px 0 rgba(45, 212, 191, 0.25), inset 0 -1px 0 rgba(45, 212, 191, 0.25);
+}
+
+.abuya-breakpoint-line {
+  background: rgba(244, 63, 94, 0.08);
+}
+
+.abuya-breakpoint-glyph {
+  display: inline-block;
+  margin-left: 4px;
+  width: 10px !important;
+  height: 10px !important;
+  border-radius: 9999px;
+  background: #f43f5e;
+  box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.28);
+  cursor: pointer;
+}
+
+@keyframes abuya-frame-enter {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes abuya-heap-enter {
+  0% {
+    opacity: 0;
+    filter: drop-shadow(0 0 8px rgba(45, 212, 191, 0.55));
+  }
+  55% {
+    opacity: 1;
+    filter: drop-shadow(0 0 6px rgba(45, 212, 191, 0.35));
+  }
+  100% {
+    opacity: 1;
+    filter: drop-shadow(0 0 0 rgba(45, 212, 191, 0));
+  }
+}
+
+@keyframes abuya-heap-drop {
+  0% {
+    opacity: 1;
+    filter: drop-shadow(0 0 6px rgba(244, 63, 94, 0.45));
+  }
+  100% {
+    opacity: 0.6;
+    filter: drop-shadow(0 0 0 rgba(244, 63, 94, 0));
+  }
+}
+
+@keyframes abuya-slot-flash {
+  0% {
+    stroke: #fbbf24;
+    fill: rgba(251, 191, 36, 0.2);
+  }
+  100% {
+    stroke: #1f242d;
+    fill: #161a21;
+  }
+}
+
+@keyframes abuya-edge-flow {
+  0% {
+    opacity: 0.25;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.abuya-mem-svg {
+  transition: height 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.abuya-mem-node {
+  transition:
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease-out;
+  will-change: transform, opacity;
+}
+
+.abuya-mem-rect {
+  transition:
+    stroke 220ms ease-out,
+    fill 220ms ease-out,
+    stroke-width 180ms ease-out,
+    height 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.abuya-mem-bar {
+  transition:
+    width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    fill 220ms ease-out;
+}
+
+.abuya-mem-edge {
+  transition: opacity 220ms ease-out;
+}
+
+.abuya-mem-edge-path {
+  transition:
+    d 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke 220ms ease-out,
+    stroke-width 180ms ease-out;
+  animation: abuya-edge-flow 220ms ease-out;
+}
+
+.abuya-mem-frame-enter {
+  animation: abuya-frame-enter 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.abuya-mem-heap-enter {
+  animation: abuya-heap-enter 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.abuya-mem-heap-drop {
+  animation: abuya-heap-drop 320ms ease-out;
+}
+
+.abuya-mem-slot-changed {
+  animation: abuya-slot-flash 450ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .abuya-mem-svg,
+  .abuya-mem-node,
+  .abuya-mem-rect,
+  .abuya-mem-bar,
+  .abuya-mem-edge,
+  .abuya-mem-edge-path {
+    transition: none !important;
+    animation: none !important;
+  }
+  .abuya-mem-frame-enter,
+  .abuya-mem-heap-enter,
+  .abuya-mem-heap-drop,
+  .abuya-mem-slot-changed {
+    animation: none !important;
+  }
+}
+
