@@ -18,7 +18,7 @@
     "abuya": "tsx src/cli.ts",
     "bootstrap": "tsx src/cli.ts bootstrap",
     "build:native": "gcc -O2 -Wall -Wextra -Iruntime runtime/abuya_vm.c runtime/abuya_rt.c -lm -o bootstrap/artifacts/abuya-native",
-    "test": "tsx --test tests/abuya_lang.test.ts tests/abuya_lexer.test.ts"
+    "test": "tsx --test tests/abuya_lang.test.ts tests/abuya_lexer.test.ts tests/bioinformatics.test.ts tests/bootstrap.test.ts tests/telemetry_git.test.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",

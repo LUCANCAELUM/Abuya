@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Code2,
   Cpu,
+  Dna,
   Download,
   FileJson,
   GitBranch,
@@ -19,6 +20,7 @@ import {
   type PipelineAstDownloadFormat,
 } from "../utils/astExport";
 import type { RuntimeTracePayload } from "../utils/runtimeInspectorHelpers";
+import { PlaygroundAndBioPanel, type AppPreviewPayload } from "./PlaygroundAndBioPanel";
 import { RuntimeInspector } from "./RuntimeInspector";
 
 export interface SsaStatsPayload {
@@ -39,10 +41,11 @@ export interface PipelineInspectionData {
   ssaDot: string;
   ssaStats: SsaStatsPayload | null;
   mirText: string;
+  execution?: { appPreview?: AppPreviewPayload } | null;
   runtimeTrace?: RuntimeTracePayload | null;
 }
 
-export type InspectorTab = "ast" | "ssa" | "cfg" | "runtime";
+export type InspectorTab = "ast" | "ssa" | "cfg" | "runtime" | "bio";
 
 interface PipelineInspectorProps {
   fileName: string;
@@ -213,55 +216,68 @@ export const PipelineInspector: React.FC<PipelineInspectorProps> = ({
       </div>
 
       {/* Stage Tabs */}
-      <div className="grid grid-cols-4 border-b border-[#1F242D] bg-[#0A0D12] p-1 text-xs">
+      <div className="grid grid-cols-5 border-b border-[#1F242D] bg-[#0A0D12] p-1 text-xs">
         <button
           type="button"
           onClick={() => handleSelectTab("ast")}
-          className={`flex items-center justify-center gap-1 whitespace-nowrap rounded px-2 py-1.5 font-medium transition ${
+          className={`flex items-center justify-center gap-1 whitespace-nowrap rounded px-1.5 py-1.5 font-medium transition ${
             activeTab === "ast"
               ? "bg-[#161A21] text-[#2DD4BF] shadow-sm"
               : "text-slate-400 hover:text-slate-200"
           }`}
         >
-          <GitBranch size={13} />
+          <GitBranch size={12} />
           <span>AST</span>
         </button>
         <button
           type="button"
           onClick={() => handleSelectTab("ssa")}
-          className={`flex items-center justify-center gap-1 whitespace-nowrap rounded px-2 py-1.5 font-medium transition ${
+          className={`flex items-center justify-center gap-1 whitespace-nowrap rounded px-1.5 py-1.5 font-medium transition ${
             activeTab === "ssa"
               ? "bg-[#161A21] text-[#C084FC] shadow-sm"
               : "text-slate-400 hover:text-slate-200"
           }`}
         >
-          <Code2 size={13} />
-          <span>SSA IR</span>
+          <Code2 size={12} />
+          <span>SSA</span>
         </button>
         <button
           type="button"
           onClick={() => handleSelectTab("cfg")}
-          className={`flex items-center justify-center gap-1 whitespace-nowrap rounded px-2 py-1.5 font-medium transition ${
+          className={`flex items-center justify-center gap-1 whitespace-nowrap rounded px-1.5 py-1.5 font-medium transition ${
             activeTab === "cfg"
               ? "bg-[#161A21] text-[#38BDF8] shadow-sm"
               : "text-slate-400 hover:text-slate-200"
           }`}
         >
-          <Network size={13} />
+          <Network size={12} />
           <span>CFG</span>
         </button>
         <button
           type="button"
           data-testid="inspector-tab-runtime"
           onClick={() => handleSelectTab("runtime")}
-          className={`flex items-center justify-center gap-1 whitespace-nowrap rounded px-2 py-1.5 font-medium transition ${
+          className={`flex items-center justify-center gap-1 whitespace-nowrap rounded px-1.5 py-1.5 font-medium transition ${
             activeTab === "runtime"
               ? "bg-[#161A21] text-amber-300 shadow-sm"
               : "text-slate-400 hover:text-slate-200"
           }`}
         >
-          <Cpu size={13} />
+          <Cpu size={12} />
           <span>Runtime</span>
+        </button>
+        <button
+          type="button"
+          data-testid="inspector-tab-bio"
+          onClick={() => handleSelectTab("bio")}
+          className={`flex items-center justify-center gap-1 whitespace-nowrap rounded px-1.5 py-1.5 font-medium transition ${
+            activeTab === "bio"
+              ? "bg-[#161A21] text-[#2DD4BF] shadow-sm"
+              : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Dna size={12} />
+          <span>Yath</span>
         </button>
       </div>
 
@@ -440,6 +456,10 @@ export const PipelineInspector: React.FC<PipelineInspectorProps> = ({
             onContinue={onContinue}
             onRestart={onRestart}
           />
+        )}
+
+        {activeTab === "bio" && (
+          <PlaygroundAndBioPanel appPreview={data?.execution?.appPreview ?? null} />
         )}
       </div>
     </aside>

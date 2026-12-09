@@ -10,7 +10,10 @@ import {
   CircleDot,
   Cpu,
   FileJson,
+  Pin,
+  PinOff,
   Play,
+  Plus,
   RotateCcw,
   Search,
   SkipForward,
@@ -114,6 +117,8 @@ export const RuntimeInspector: React.FC<RuntimeInspectorProps> = ({
   const [allocStatus, setAllocStatus] = useState<AllocationStatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [showTemps, setShowTemps] = useState<boolean>(false);
+  const [watchVars, setWatchVars] = useState<string[]>([]);
+  const [watchInput, setWatchInput] = useState<string>("");
   const [exportNotice, setExportNotice] = useState<{ text: string; isError?: boolean } | null>(null);
 
   const isControlled = controlledStepIdx !== undefined;
@@ -208,6 +213,57 @@ export const RuntimeInspector: React.FC<RuntimeInspectorProps> = ({
     () => diffScopeVariables(currentSnap, prevSnap),
     [currentSnap, prevSnap],
   );
+
+  const toggleWatchVar = useCallback((name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    setWatchVars((prev) =>
+      prev.includes(clean) ? prev.filter((item) => item !== clean) : [...prev, clean],
+    );
+  }, []);
+
+  const handleAddWatch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = watchInput.trim();
+    if (!clean) return;
+    setWatchVars((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+    setWatchInput("");
+  };
+
+  const watchEntries = useMemo(() => {
+    return watchVars.map((name) => {
+      if (!currentSnap) {
+        return { name, found: false, value: "<not captured>", kind: "-", ownership: "value" as const, frame: "-" };
+      }
+      const reversed = [...currentSnap.scopes].reverse();
+      for (const frame of reversed) {
+        const match = frame.variables.find((v) => v.name === name);
+        if (match) {
+          return {
+            name,
+            found: true,
+            value: match.value,
+            kind: match.kind,
+            ownership: match.ownership,
+            frame: frame.fnName,
+            changed: changedVars.has(`${frame.depth}:${frame.fnName}:${match.name}`),
+          };
+        }
+      }
+      if (currentSnap.registers && currentSnap.registers[name] !== undefined) {
+        return {
+          name,
+          found: true,
+          value: currentSnap.registers[name],
+          kind: "Reg",
+          ownership: "value" as const,
+          frame: currentSnap.fnName,
+          changed: false,
+        };
+      }
+      return { name, found: false, value: "<out of scope>", kind: "-", ownership: "value" as const, frame: "-" };
+    });
+  }, [watchVars, currentSnap, changedVars]);
 
   const filteredAllocations = useMemo(() => {
     if (!currentSnap) return [];
@@ -596,6 +652,69 @@ export const RuntimeInspector: React.FC<RuntimeInspectorProps> = ({
         )}
 
         {(sectionView === "all" || sectionView === "scopes") && (
+          <section aria-label="Pinned Variable Watch List" data-testid="runtime-watch-list" className="space-y-1.5">
+            <div className="flex items-center justify-between px-0.5 text-[11px]">
+              <span className="flex items-center gap-1 font-medium text-slate-200">
+                <Pin size={11} className="text-[#2DD4BF]" />
+                <span>Watch List ({watchVars.length})</span>
+              </span>
+              <form onSubmit={handleAddWatch} className="flex items-center gap-1">
+                <input
+                  type="text"
+                  value={watchInput}
+                  onChange={(e) => setWatchInput(e.target.value)}
+                  placeholder="Pin variable..."
+                  data-testid="runtime-watch-input"
+                  className="w-28 rounded border border-[#1F242D] bg-[#0A0D12] px-1.5 py-0.5 font-mono text-[10px] text-slate-200 placeholder-slate-500 focus:border-[#2DD4BF]/50 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  data-testid="runtime-watch-add"
+                  title="Add variable to Watch List"
+                  className="inline-flex items-center rounded border border-[#1F242D] bg-[#161A21] p-1 text-slate-300 hover:border-[#2DD4BF]/50 hover:text-[#2DD4BF]"
+                >
+                  <Plus size={10} />
+                </button>
+              </form>
+            </div>
+            {watchEntries.length === 0 ? (
+              <div className="rounded border border-dashed border-[#1F242D] bg-[#0A0D12]/60 px-2.5 py-1.5 font-mono text-[10px] text-slate-500">
+                Pin any scope binding or enter a variable name above to track values across steps.
+              </div>
+            ) : (
+              <div className="overflow-hidden rounded border border-[#1F242D] bg-[#0A0D12]">
+                <table className="w-full border-collapse text-left font-mono text-[11px]">
+                  <tbody className="divide-y divide-[#1F242D]/50">
+                    {watchEntries.map((w) => (
+                      <tr key={w.name} className={w.changed ? "bg-amber-500/10" : "hover:bg-[#161A21]/50"}>
+                        <td className="px-2 py-1 text-slate-200">
+                          <span>{w.name}</span>
+                          <span className="ml-1.5 text-[10px] text-slate-500">@{w.frame}</span>
+                        </td>
+                        <td className="px-2 py-1 text-[10px] text-slate-400">{w.kind}</td>
+                        <td className={`max-w-[140px] truncate px-2 py-1 text-right tabular-nums ${w.found ? valueColorClass(w.kind) : "text-slate-500"}`} title={w.value}>
+                          {w.value}
+                        </td>
+                        <td className="w-6 px-1 py-1 text-right">
+                          <button
+                            type="button"
+                            onClick={() => toggleWatchVar(w.name)}
+                            title={`Unpin ${w.name}`}
+                            className="text-slate-500 hover:text-rose-300"
+                          >
+                            <PinOff size={10} />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {(sectionView === "all" || sectionView === "scopes") && (
           <section aria-label="Active Scopes and Variables" className="space-y-2">
             <div className="flex items-center justify-between px-0.5 text-[11px] text-slate-400">
               <span className="font-medium text-slate-200">
@@ -663,6 +782,19 @@ export const RuntimeInspector: React.FC<RuntimeInspectorProps> = ({
                                 >
                                   <td className="px-2.5 py-1.5 align-top">
                                     <div className="flex items-center gap-1.5 text-slate-100">
+                                      <button
+                                        type="button"
+                                        data-testid={`pin-var-${v.name}`}
+                                        onClick={() => toggleWatchVar(v.name)}
+                                        title={watchVars.includes(v.name) ? `Unpin ${v.name}` : `Pin ${v.name} to Watch List`}
+                                        className={`shrink-0 transition ${
+                                          watchVars.includes(v.name)
+                                            ? "text-[#2DD4BF]"
+                                            : "text-slate-600 hover:text-slate-300"
+                                        }`}
+                                      >
+                                        <Pin size={10} />
+                                      </button>
                                       <span>{v.name}</span>
                                       {v.isParam && (
                                         <span className="text-[10px] text-slate-500">param</span>

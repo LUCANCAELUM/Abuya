@@ -11,6 +11,7 @@ import {
   abuyaLanguageConfiguration,
   abuyaMonarchLanguage,
 } from "./abuyaMonarch";
+import keywordMap from "./keyword_map.json";
 
 export const ABUYA_OBSIDIAN_THEME: monacoNs.editor.IStandaloneThemeData = {
   base: "vs-dark",
@@ -51,7 +52,84 @@ export const ABUYA_OBSIDIAN_THEME: monacoNs.editor.IStandaloneThemeData = {
   },
 };
 
+export const ABUYA_VICTORIA_DUSK_THEME: monacoNs.editor.IStandaloneThemeData = {
+  ...ABUYA_OBSIDIAN_THEME,
+  colors: {
+    ...ABUYA_OBSIDIAN_THEME.colors,
+    "editor.background": "#0B1120",
+    "editor.lineHighlightBackground": "#131C31",
+    "editorCursor.foreground": "#38BDF8",
+    "editor.selectionBackground": "#38BDF833",
+  },
+};
+
+export const ABUYA_KISUMU_SOLAR_THEME: monacoNs.editor.IStandaloneThemeData = {
+  ...ABUYA_OBSIDIAN_THEME,
+  colors: {
+    ...ABUYA_OBSIDIAN_THEME.colors,
+    "editor.background": "#120F0A",
+    "editor.lineHighlightBackground": "#1D1710",
+    "editorCursor.foreground": "#F59E0B",
+    "editor.selectionBackground": "#F59E0B33",
+  },
+};
+
 let monacoAbuyaRegistered = false;
+
+export function computeAbuyaFoldingRanges(
+  model: monacoNs.editor.ITextModel,
+  monaco: typeof monacoNs,
+): monacoNs.languages.FoldingRange[] {
+  const ranges: monacoNs.languages.FoldingRange[] = [];
+  const stack: Array<{ line: number; kind?: monacoNs.languages.FoldingRangeKind }> = [];
+  const lineCount = model.getLineCount();
+
+  for (let ln = 1; ln <= lineCount; ln++) {
+    const raw = model.getLineContent(ln);
+    const trimmed = raw.trim();
+    const isCommentBlock = trimmed.startsWith("//") || trimmed.startsWith("#");
+    const isFnOrBlock =
+      /^(?:tich|miyo|kido|kido_gik|kido_kit|ka|nyiso|pimo|to|to_ka|kinde|kuom|kendo)\b/.test(trimmed);
+
+    let inStr = false;
+    let esc = false;
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === "\\") esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = true;
+        continue;
+      }
+      if (ch === "/" && raw[i + 1] === "/") break;
+      if (ch === "#") break;
+      if (ch === "{") {
+        stack.push({
+          line: ln,
+          kind: isCommentBlock
+            ? monaco.languages.FoldingRangeKind.Comment
+            : isFnOrBlock
+              ? monaco.languages.FoldingRangeKind.Region
+              : undefined,
+        });
+      } else if (ch === "}") {
+        const open = stack.pop();
+        if (open && ln > open.line) {
+          ranges.push({
+            start: open.line,
+            end: ln,
+            kind: open.kind,
+          });
+        }
+      }
+    }
+  }
+  return ranges;
+}
 
 export function registerAbuyaMonacoLanguage(monaco: typeof monacoNs): void {
   if (monacoAbuyaRegistered) return;
@@ -66,6 +144,56 @@ export function registerAbuyaMonacoLanguage(monaco: typeof monacoNs): void {
   monaco.languages.setLanguageConfiguration("abuya", abuyaLanguageConfiguration);
   monaco.languages.setMonarchTokensProvider("abuya", abuyaMonarchLanguage);
   monaco.editor.defineTheme("abuya-obsidian", ABUYA_OBSIDIAN_THEME);
+  monaco.editor.defineTheme("abuya-victoria-dusk", ABUYA_VICTORIA_DUSK_THEME);
+  monaco.editor.defineTheme("abuya-kisumu-solar", ABUYA_KISUMU_SOLAR_THEME);
+
+  monaco.languages.registerFoldingRangeProvider("abuya", {
+    provideFoldingRanges(model) {
+      return computeAbuyaFoldingRanges(model, monaco);
+    },
+  });
+
+  const englishKwMap = (keywordMap.diagnostics?.keywords ?? {}) as Record<string, string>;
+  monaco.languages.registerCodeActionProvider("abuya", {
+    provideCodeActions(model, _range, context) {
+      const actions: monacoNs.languages.CodeAction[] = [];
+      for (const marker of context.markers) {
+        const token = model.getValueInRange({
+          startLineNumber: marker.startLineNumber,
+          startColumn: marker.startColumn,
+          endLineNumber: marker.endLineNumber,
+          endColumn: marker.endColumn,
+        });
+        const replacement = englishKwMap[token];
+        if (replacement) {
+          actions.push({
+            title: `Replace '${token}' with Dholuo '${replacement}'`,
+            kind: "quickfix",
+            diagnostics: [marker],
+            isPreferred: true,
+            edit: {
+              edits: [
+                {
+                  resource: model.uri,
+                  versionId: model.getVersionId(),
+                  textEdit: {
+                    range: {
+                      startLineNumber: marker.startLineNumber,
+                      startColumn: marker.startColumn,
+                      endLineNumber: marker.endLineNumber,
+                      endColumn: marker.endColumn,
+                    },
+                    text: replacement,
+                  },
+                },
+              ],
+            },
+          });
+        }
+      }
+      return { actions, dispose: () => {} };
+    },
+  });
 
   monaco.languages.registerHoverProvider("abuya", {
     provideHover(model, position) {

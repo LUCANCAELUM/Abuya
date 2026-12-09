@@ -982,11 +982,11 @@ export function renderAstTreeDot(
 function detectLanguageMode(source: string): "aby" | "abu" {
   if (
     /\b(chwech|tich|kido|dwoko|Yie|Ketho|adiera)\b/.test(source) &&
-    (/[;{}]/.test(source) || /!\{(?:ler|lok|nyis|neno|sim|mbui|kanyo|rieko|sawa|piny|keth)/.test(source) || /->/.test(source))
+    (/[;{}]/.test(source) || /!\{(?:ler|lok|nyis|neno|sim|mbui|kanyo|rieko|sawa|piny|keth|yath)/.test(source) || /->/.test(source))
   ) {
     return "aby";
   }
-  if (/!\{(?:ler|lok|nyis|neno|sim|mbui|kanyo|rieko|sawa|piny|keth)/.test(source) || /;\s*$/m.test(source)) {
+  if (/!\{(?:ler|lok|nyis|neno|sim|mbui|kanyo|rieko|sawa|piny|keth|yath)/.test(source) || /;\s*$/m.test(source)) {
     return "aby";
   }
   return "abu";

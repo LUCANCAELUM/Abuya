@@ -90,6 +90,8 @@ export const ABUYA_TYPES = [
   "KanyoKar",
   "PimSim",
   "RiekoVekta",
+  "YathFasta",
+  "YathMatrix",
   // Legacy .abu types
   "namba_lilo",
   "ratong",
@@ -118,6 +120,7 @@ export const ABUYA_EFFECT_KINDS = [
   "sim",
   "kanyo",
   "rieko",
+  "yath",
 ];
 
 export const ABUYA_BUILTINS = [
@@ -154,6 +157,26 @@ export const ABUYA_BUILTINS = [
   "yud_ka",
   "cwako_tich",
   "riwo_tich",
+  "yath_som_fasta",
+  "som_FASTA",
+  "yath_fasta_kwan",
+  "yath_fasta_nying",
+  "yath_fasta_sura",
+  "yath_kwan_base",
+  "yath_gc",
+  "yath_gc_percent",
+  "yath_lok_rna",
+  "yath_kien_dna",
+  "yath_pimo_nuk",
+  "yath_loko_nuk",
+  "yath_align",
+  "pim_bor",
+  "yath_p_bor",
+  "yath_matrix_bor",
+  "yath_nj",
+  "yath_NJ",
+  "yath_ndik_newick",
+  "yath_analyze_fasta",
 ];
 
 export const ABUYA_FORBIDDEN_ENGLISH = [
@@ -276,6 +299,22 @@ export const ABUYA_HOVER_DOCS: Record<string, { title: string; body: string }> =
   ok: {
     title: "ok — Logical NOT",
     body: "Unary boolean negation operator.",
+  },
+  yath_som_fasta: {
+    title: "yath_som_fasta(raw: Wach) -> YathFasta !{yath}",
+    body: "Parses multi-record FASTA text into Abuya bioinformatics sequence records and registers them in the Yath Bio visualizer.",
+  },
+  yath_gc: {
+    title: "yath_gc(seq: Wach) -> Ratong64 !{yath}",
+    body: "Computes GC% composition `(G+C)/(A+C+G+T+U) * 100` for a nucleotide sequence.",
+  },
+  yath_pimo_nuk: {
+    title: "yath_pimo_nuk(refSeq: Wach, altSeq: Wach) -> Chan<KarLoko> !{yath}",
+    body: "Compares two aligned nucleotide sequences position-by-position and records substitutions (transitions & transversions).",
+  },
+  yath_nj: {
+    title: "yath_nj(labels: Chan<Wach>, matrix: YathMatrix) -> Wach !{yath}",
+    body: "Builds an unrooted phylogenetic tree using Saitou–Nei Neighbor-Joining and outputs a Newick string.",
   },
 };
 

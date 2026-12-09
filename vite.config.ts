@@ -11,6 +11,7 @@ export default defineConfig({
     emptyOutDir: true,
   },
   server: {
+    hmr: false,
     allowedHosts: true,
   },
 });

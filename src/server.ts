@@ -2778,7 +2778,7 @@ app.post("/api/abuya/run", (req, res) => {
       : "all";
   const capabilities = Array.isArray(req.body.capabilities)
     ? (req.body.capabilities as EffectKind[])
-    : (["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"] as EffectKind[]);
+    : (["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "yath"] as EffectKind[]);
   const result = compileAndRunAbuya(req.body.code, {
     target,
     capabilities,

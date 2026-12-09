@@ -394,7 +394,7 @@ async function main(): Promise<number> {
   if (cmd === "vm" || ((cmd === "ring" || cmd === "run") && file.endsWith(".abyc"))) {
     const abycBytes = fs.readFileSync(file);
     const mod = deserializeAbyc(abycBytes);
-    const fullCaps = ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "sawa"] as const;
+    const fullCaps = ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "sawa", "yath"] as const;
     const vm = new RegisterVm(mod, { capabilities: [...fullCaps] });
     const fileArgIdx = args.indexOf(file);
     const vmArgs = fileArgIdx >= 0 ? args.slice(fileArgIdx) : [file, ...positional.slice(2)];

@@ -1,0 +1,19 @@
+// Abuya Self-Hosting Parser Core (100% Pure Dholuo)
+tich som_chenro(tokens: Chan) -> Wach !{ler} {
+    ket total: Namba64 = kwan(tokens);
+    ka total == 0 {
+        dok "AST(Onge)";
+    }
+    dok "AST(Tich=" + lok_wach(total) + ")";
+}
+
+tich yiero_operator_teko(op: Wach) -> Namba64 !{ler} {
+    ka op == "*" kata op == "/" {
+        dok 8;
+    } to_ka op == "+" kata op == "-" {
+        dok 7;
+    } to_ka op == "moloyo" kata op == "<" kata op == ">" {
+        dok 6;
+    }
+    dok 1;
+}

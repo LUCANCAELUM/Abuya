@@ -1,0 +1,49 @@
+// Yath · Bio — Pure Dholuo Bioinformatics Sequence Analysis & Clustering (.aby)
+// Demonstrates FASTA parsing, GC%, RNA transcription, reverse complement,
+// nucleotide difference scanning, alignment conservation, pairwise p-distance,
+// and Saitou-Nei Neighbor-Joining clustering.
+
+tich __main__() -> Namba64 !{ler, lok, nyis, yath} {
+    ket fasta_data: Wach = ">Sura_01_Ref Homo_sapiens_BRCA1_frag\nATGGATTTATCTGCTCTTCGCGTTGAAGAAGTACAAAATGTCATTAATGCTATGCAGAAAATCTTAGAGTGTCCC\n>Sura_02_Var Pan_troglodytes_frag\nATGGATTTATCTGCTCTTCGCGTTGAAGAAGTACAAAATGTCATTAACGCTATGCAGAAAATCTTAGAGTGTCCC\n>Sura_03_Out Mus_musculus_frag\nATGGACTTATCTGCTCTTCGCGTTGAAGAAGTGCAAAAGGTCATTAACGCTATGCAGAGAATCTTAGAGTGTCCC\n>Sura_04_Div Danio_rerio_frag\nATGGACTTATCCGCTCTCCGCGTTGAAGAAGTGCAGAAGGTCATTAGCGCTATGCAGAGAGTCTTGGAGTGCCCC\n";
+
+    ket recs: Chan = yath_som_fasta(fasta_data);
+    ket kwan_sura: Namba64 = yath_fasta_kwan(recs);
+    nyis "Yath FASTA records parsed:", kwan_sura;
+
+    ket ref_nying: Wach = yath_fasta_nying(recs, 0);
+    ket ref_sura: Wach = yath_fasta_sura(recs, 0);
+    ket alt_sura: Wach = yath_fasta_sura(recs, 1);
+    ket out_sura: Wach = yath_fasta_sura(recs, 2);
+
+    ket gc_ref: Ratong64 = yath_gc(ref_sura);
+    ket rna_frag: Wach = yath_lok_rna(ref_sura);
+    ket kien_frag: Wach = yath_kien_dna(ref_sura);
+
+    nyis "Reference ID:", ref_nying, "GC%:", gc_ref;
+    nyis "RNA prefix:", sub_wach(rna_frag, 0, 24);
+    nyis "RevComp prefix:", sub_wach(kien_frag, 0, 24);
+
+    ket lok_nuk: Chan = yath_pimo_nuk(ref_sura, alt_sura);
+    nyis "Nucleotide diffs (Ref vs Var):", kwan(lok_nuk);
+
+    ket aligned: KarLoko = yath_align(recs);
+    ket labels: Chan = [
+        yath_fasta_nying(recs, 0),
+        yath_fasta_nying(recs, 1),
+        yath_fasta_nying(recs, 2),
+        yath_fasta_nying(recs, 3)
+    ];
+    ket p_dist_02: Ratong64 = yath_p_bor(ref_sura, out_sura);
+    nyis "Pairwise p-distance (Sura_01 vs Sura_03):", p_dist_02;
+
+    ket mat: Chan = yath_matrix_bor(labels, [
+        ref_sura,
+        alt_sura,
+        out_sura,
+        yath_fasta_sura(recs, 3)
+    ]);
+    ket newick: Wach = yath_nj(labels, mat);
+    nyis "Neighbor-Joining Newick:", newick;
+
+    dok kwan_sura;
+}

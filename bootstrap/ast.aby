@@ -1,0 +1,15 @@
+// Abuya Self-Hosting AST Representation (100% Pure Dholuo)
+kido KidoAST =
+    | ASTChenro(Wach)
+    | ASTTich(Wach, Chan, Wach)
+    | ASTKet(Wach, Wach)
+    | ASTNyis(Wach)
+    | ASTDwoko(Wach);
+
+tich los_node(kit: Wach, nying: Wach) -> Wach !{ler} {
+    dok kit + ":" + nying;
+}
+
+tich kwan_nodes(nodes: Chan) -> Namba64 !{ler} {
+    dok kwan(nodes);
+}

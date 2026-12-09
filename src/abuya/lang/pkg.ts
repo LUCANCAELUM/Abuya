@@ -116,7 +116,7 @@ export function compileAndRunAbuya(source: string, opts: AbuyaCompileRunOptions 
     };
   }
 
-  const analyzer = new AbuyaSemanticAnalyzer(undefined, opts.capabilities ?? ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"]);
+  const analyzer = new AbuyaSemanticAnalyzer(undefined, opts.capabilities ?? ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "yath"]);
   const sema = analyzer.analyze(program);
   if (!sema.ok) {
     return {
@@ -155,7 +155,7 @@ export function compileAndRunAbuya(source: string, opts: AbuyaCompileRunOptions 
   let execution: VmExecutionResult | undefined;
   let runtimeTrace: RuntimeTraceReport | undefined;
   if (target === "vm" || target === "all") {
-    const caps = opts.capabilities ?? ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"];
+    const caps = opts.capabilities ?? ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "yath"];
     if (opts.trace && !opts.traceHook && !opts.ffi && !opts.args) {
       const profiler = new AbuyaDebuggerProfiler();
       const traced = profiler.runWithTrace(bytecode, {
@@ -244,7 +244,7 @@ export function createDefaultManifest(name: string): AbuyaManifest {
       targets: ["bytecode", "wasm", "llvm"],
     },
     capabilities: {
-      allowed: ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko"],
+      allowed: ["ler", "lok", "nyis", "neno", "sim", "mbui", "kanyo", "rieko", "yath"],
     },
     dependencies: {},
   };

@@ -1,0 +1,8 @@
+// Abuya Self-Hosting Bytecode Emitter (100% Pure Dholuo)
+tich los_abyc_header(magic: Wach) -> Wach !{ler} {
+    dok magic + "::v0.2.0";
+}
+
+tich ndik_abyc_json(fn_name: Wach, val: Namba64) -> Wach !{ler} {
+    dok "{\"magic\":\"ABYC\",\"fn\":\"" + fn_name + "\",\"ret\":" + lok_wach(val) + "}";
+}

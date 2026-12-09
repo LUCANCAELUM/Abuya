@@ -343,6 +343,7 @@ const VALID_EFFECTS = new Set<EffectKind>([
   "sim",
   "kanyo",
   "rieko",
+  "yath",
 ]);
 
 function detectAtrClass(nfc: string): AtrClass | null {

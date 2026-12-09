@@ -48,6 +48,41 @@ export interface UiWidgetNode {
   children?: UiWidgetNode[];
 }
 
+export interface BioSequenceRecord {
+  id: string;
+  description: string;
+  sequence: string;
+  length: number;
+  gcPercent: number;
+  counts: { A: number; C: number; G: number; T: number; U: number; N: number };
+}
+
+export interface BioVariantEvent {
+  position: number;
+  refBase: string;
+  altBase: string;
+  refId: string;
+  altId: string;
+  transition: boolean;
+}
+
+export interface BioPreviewState {
+  sequences: BioSequenceRecord[];
+  variants: BioVariantEvent[];
+  alignment: {
+    labels: string[];
+    sequences: string[];
+    conservation: number[];
+    consensus: string;
+  } | null;
+  distanceMatrix: {
+    labels: string[];
+    values: number[][];
+  } | null;
+  newickTree: string | null;
+  logs: string[];
+}
+
 export interface AppPreviewState {
   screens: Array<{ title: string; theme: string; widgets: UiWidgetNode[] }>;
   mobileEvents: Array<{
@@ -58,6 +93,7 @@ export interface AppPreviewState {
   httpRoutes: Array<{ method: string; path: string; status: number; body: string }>;
   dbTables: Record<string, Record<string, string>>;
   aiOutputs: Array<{ op: string; input: string; output: string }>;
+  bio: BioPreviewState;
 }
 
 export function createEmptyAppPreviewState(): AppPreviewState {
@@ -67,6 +103,14 @@ export function createEmptyAppPreviewState(): AppPreviewState {
     httpRoutes: [],
     dbTables: {},
     aiOutputs: [],
+    bio: {
+      sequences: [],
+      variants: [],
+      alignment: null,
+      distanceMatrix: null,
+      newickTree: null,
+      logs: [],
+    },
   };
 }
 

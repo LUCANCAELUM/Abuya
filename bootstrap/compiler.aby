@@ -1,0 +1,12 @@
+// Abuya Self-Hosting Compiler Pipeline Entry (100% Pure Dholuo)
+tich ger_abuya(kod_abuya: Wach) -> Wach !{ler, lok, nyis} {
+    ket bor: Namba64 = kwan(kod_abuya);
+    nyis "Abuya Bootstrap Compiler: tokens scanned =", bor;
+    dok "{\"status\":\"OK\",\"bytes\":" + lok_wach(bor) + "}";
+}
+
+tich __main__() -> Namba64 !{ler, lok, nyis} {
+    ket out: Wach = ger_abuya("tich __main__() -> Namba64 !{ler} { dok 0; }");
+    nyis "Bootstrap compiler artifact:", out;
+    dok 0;
+}

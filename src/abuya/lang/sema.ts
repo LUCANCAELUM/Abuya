@@ -56,6 +56,7 @@ const DHO_COMPOUND_LIST = [
   "Chok", "Ngado", "Chan", "KarLoko", "Kanyakla",
   "Riw", "Yiero", "Duoko", "Aora", "Jatich",
   "Neno", "WangNeno", "MbuiDuoko", "KanyoKar", "PimSim", "RiekoVekta",
+  "YathFasta", "YathMatrix",
 ];
 
 export function formatAbuyaType(t: AbuyaType): string {

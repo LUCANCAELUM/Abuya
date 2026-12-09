@@ -34,6 +34,7 @@ export type StdlibModuleName =
   | "core.kanyo"
   | "core.rieko"
   | "core.jatich"
+  | "core.yath"
   | "c.stdio"
   | "c.stdlib"
   | "c.string"
@@ -3159,6 +3160,623 @@ export class FfiRegistry {
           return { kind: "Str", value: idx >= 0 && idx < cli.length ? cli[idx] : "" };
         }
         return { kind: "Int", value: BigInt(cli.length) };
+      },
+    });
+
+    // ==========================================
+    // 14. core.yath (Computational Bioinformatics)
+    // ==========================================
+    const computeBioCounts = (rawSeq: string) => {
+      const clean = rawSeq.replace(/[^A-Za-z-]/g, "").toUpperCase();
+      const counts = { A: 0, C: 0, G: 0, T: 0, U: 0, N: 0 };
+      for (let i = 0; i < clean.length; i++) {
+        const ch = clean[i];
+        if (ch === "A") counts.A++;
+        else if (ch === "C") counts.C++;
+        else if (ch === "G") counts.G++;
+        else if (ch === "T") counts.T++;
+        else if (ch === "U") counts.U++;
+        else if (ch !== "-") counts.N++;
+      }
+      const totalAtcg = counts.A + counts.C + counts.G + counts.T + counts.U;
+      const gcPercent =
+        totalAtcg > 0 ? Number((((counts.G + counts.C) / totalAtcg) * 100).toFixed(2)) : 0;
+      return { clean, counts, gcPercent };
+    };
+
+    const parseFastaRecords = (rawText: string) => {
+      const records: Array<{
+        id: string;
+        description: string;
+        sequence: string;
+        length: number;
+        gcPercent: number;
+        counts: { A: number; C: number; G: number; T: number; U: number; N: number };
+      }> = [];
+      let curId = "";
+      let curDesc = "";
+      let curBuf: string[] = [];
+
+      const flush = () => {
+        if (!curId && curBuf.length === 0) return;
+        const seqJoined = curBuf.join("");
+        const { clean, counts, gcPercent } = computeBioCounts(seqJoined);
+        records.push({
+          id: curId || `Sura_${records.length + 1}`,
+          description: curDesc,
+          sequence: clean,
+          length: clean.length,
+          gcPercent,
+          counts,
+        });
+      };
+
+      for (const rawLine of rawText.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        if (line.startsWith(">")) {
+          flush();
+          const header = line.slice(1).trim();
+          const spaceIdx = header.search(/\s/);
+          curId = spaceIdx >= 0 ? header.slice(0, spaceIdx) : header;
+          curDesc = spaceIdx >= 0 ? header.slice(spaceIdx + 1).trim() : "";
+          curBuf = [];
+        } else {
+          curBuf.push(line);
+        }
+      }
+      flush();
+      return records;
+    };
+
+    const isTransitionPair = (a: string, b: string): boolean => {
+      const pair = [a, b].sort().join("");
+      return pair === "AG" || pair === "CT" || pair === "CU";
+    };
+
+    const calcPDistance = (s1: string, s2: string): number => {
+      const a = s1.toUpperCase();
+      const b = s2.toUpperCase();
+      const len = Math.min(a.length, b.length);
+      if (len === 0) return 0;
+      let valid = 0;
+      let diff = 0;
+      for (let i = 0; i < len; i++) {
+        const ca = a[i];
+        const cb = b[i];
+        if (ca === "-" || cb === "-" || ca === "N" || cb === "N") continue;
+        valid++;
+        if (ca !== cb) diff++;
+      }
+      return valid > 0 ? Number((diff / valid).toFixed(6)) : 0;
+    };
+
+    const runNeighborJoining = (labels: string[], matrix: number[][]): string => {
+      const nInit = Math.min(labels.length, matrix.length);
+      if (nInit === 0) return "();";
+      if (nInit === 1) return `(${labels[0]}:0.0000);`;
+      if (nInit === 2) {
+        const d = (matrix[0]?.[1] ?? 0) / 2;
+        return `(${labels[0]}:${d.toFixed(4)},${labels[1]}:${d.toFixed(4)});`;
+      }
+
+      const nodes = labels.slice(0, nInit).map((lbl) => lbl);
+      const dist: number[][] = Array.from({ length: nInit }, (_, i) =>
+        Array.from({ length: nInit }, (_, j) => (i === j ? 0 : matrix[i]?.[j] ?? 0)),
+      );
+
+      while (nodes.length > 2) {
+        const n = nodes.length;
+        const r = new Array<number>(n).fill(0);
+        for (let i = 0; i < n; i++) {
+          let sum = 0;
+          for (let j = 0; j < n; j++) sum += dist[i][j];
+          r[i] = sum;
+        }
+
+        let bestI = 0;
+        let bestJ = 1;
+        let bestQ = Infinity;
+        for (let i = 0; i < n; i++) {
+          for (let j = i + 1; j < n; j++) {
+            const q = (n - 2) * dist[i][j] - r[i] - r[j];
+            if (q < bestQ) {
+              bestQ = q;
+              bestI = i;
+              bestJ = j;
+            }
+          }
+        }
+
+        const dIJ = dist[bestI][bestJ];
+        const branchI = Math.max(0, 0.5 * dIJ + (r[bestI] - r[bestJ]) / (2 * (n - 2)));
+        const branchJ = Math.max(0, dIJ - branchI);
+        const mergedLabel = `(${nodes[bestI]}:${branchI.toFixed(4)},${nodes[bestJ]}:${branchJ.toFixed(4)})`;
+
+        const newDists: number[] = [];
+        for (let k = 0; k < n; k++) {
+          if (k === bestI || k === bestJ) continue;
+          const dNew = Math.max(0, 0.5 * (dist[bestI][k] + dist[bestJ][k] - dIJ));
+          newDists.push(dNew);
+        }
+
+        const nextNodes: string[] = [];
+        const keepIndices: number[] = [];
+        for (let k = 0; k < n; k++) {
+          if (k !== bestI && k !== bestJ) {
+            nextNodes.push(nodes[k]);
+            keepIndices.push(k);
+          }
+        }
+        nextNodes.push(mergedLabel);
+
+        const nextSize = nextNodes.length;
+        const nextMat: number[][] = Array.from({ length: nextSize }, () => new Array<number>(nextSize).fill(0));
+        for (let i = 0; i < keepIndices.length; i++) {
+          for (let j = 0; j < keepIndices.length; j++) {
+            nextMat[i][j] = dist[keepIndices[i]][keepIndices[j]];
+          }
+          nextMat[i][nextSize - 1] = newDists[i];
+          nextMat[nextSize - 1][i] = newDists[i];
+        }
+
+        nodes.length = 0;
+        nodes.push(...nextNodes);
+        dist.length = 0;
+        dist.push(...nextMat);
+      }
+
+      const finalHalf = Math.max(0, dist[0][1] / 2);
+      return `(${nodes[0]}:${finalHalf.toFixed(4)},${nodes[1]}:${finalHalf.toFixed(4)});`;
+    };
+
+    const extractBioStrings = (val: RuntimeValue): { labels: string[]; seqs: string[] } => {
+      const u = unwrapVal(val);
+      const labels: string[] = [];
+      const seqs: string[] = [];
+      if (u.kind === "Array") {
+        u.items.forEach((item, idx) => {
+          const inner = unwrapVal(item);
+          if (inner.kind === "Map") {
+            labels.push(toStr(inner.entries.get("id") ?? { kind: "Str", value: `Sura_${idx + 1}` }));
+            seqs.push(toStr(inner.entries.get("sequence") ?? { kind: "Str", value: "" }));
+          } else {
+            labels.push(`Sura_${idx + 1}`);
+            seqs.push(toStr(inner));
+          }
+        });
+      } else if (u.kind === "Str") {
+        const parsed = parseFastaRecords(u.value);
+        for (const r of parsed) {
+          labels.push(r.id);
+          seqs.push(r.sequence);
+        }
+      }
+      return { labels, seqs };
+    };
+
+    const yathSomFastaImpl = ([rawText]: RuntimeValue[], ctx: FfiExecutionContext): RuntimeValue => {
+      const records = parseFastaRecords(toStr(rawText));
+      if (ctx.appPreview) {
+        ctx.appPreview.bio.sequences = records;
+        ctx.appPreview.bio.logs.push(`FASTA parsed: ${records.length} sequence record(s)`);
+      }
+      const items: RuntimeValue[] = records.map((rec) => {
+        const entries = new Map<string, RuntimeValue>([
+          ["id", { kind: "Str", value: rec.id }],
+          ["description", { kind: "Str", value: rec.description }],
+          ["sequence", { kind: "Str", value: rec.sequence }],
+          ["length", { kind: "Int", value: BigInt(rec.length) }],
+          ["gc", { kind: "Float", value: rec.gcPercent }],
+        ]);
+        return { kind: "Map", entries };
+      });
+      return { kind: "Array", items };
+    };
+
+    this.register({
+      name: "yath_som_fasta",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 1,
+      description: "Parse FASTA multi-sequence text into Abuya sequence records.",
+      impl: yathSomFastaImpl,
+    });
+
+    this.register({
+      name: "som_FASTA",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 1,
+      description: "Alias for yath_som_fasta: parse FASTA text into sequence records.",
+      impl: yathSomFastaImpl,
+    });
+
+    this.register({
+      name: "yath_fasta_kwan",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 1,
+      description: "Return number of parsed FASTA sequence records.",
+      impl: ([recs]) => {
+        const u = unwrapVal(recs);
+        return { kind: "Int", value: BigInt(u.kind === "Array" ? u.items.length : 0) };
+      },
+    });
+
+    this.register({
+      name: "yath_fasta_nying",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 2,
+      description: "Return FASTA sequence identifier at index i.",
+      impl: ([recs, idxVal]) => {
+        const u = unwrapVal(recs);
+        const idx = Number(toBigInt(idxVal));
+        if (u.kind === "Array" && idx >= 0 && idx < u.items.length) {
+          const rec = unwrapVal(u.items[idx]);
+          if (rec.kind === "Map") return rec.entries.get("id") ?? { kind: "Str", value: "" };
+        }
+        return { kind: "Str", value: "" };
+      },
+    });
+
+    this.register({
+      name: "yath_fasta_sura",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 2,
+      description: "Return normalized FASTA sequence string at index i.",
+      impl: ([recs, idxVal]) => {
+        const u = unwrapVal(recs);
+        const idx = Number(toBigInt(idxVal));
+        if (u.kind === "Array" && idx >= 0 && idx < u.items.length) {
+          const rec = unwrapVal(u.items[idx]);
+          if (rec.kind === "Map") return rec.entries.get("sequence") ?? { kind: "Str", value: "" };
+        }
+        return { kind: "Str", value: "" };
+      },
+    });
+
+    this.register({
+      name: "yath_kwan_base",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 1,
+      description: "Count A, C, G, T, U, and N nucleotide bases in sequence.",
+      impl: ([seq]) => {
+        const { counts } = computeBioCounts(toStr(seq));
+        return {
+          kind: "Map",
+          entries: new Map<string, RuntimeValue>([
+            ["A", { kind: "Int", value: BigInt(counts.A) }],
+            ["C", { kind: "Int", value: BigInt(counts.C) }],
+            ["G", { kind: "Int", value: BigInt(counts.G) }],
+            ["T", { kind: "Int", value: BigInt(counts.T) }],
+            ["U", { kind: "Int", value: BigInt(counts.U) }],
+            ["N", { kind: "Int", value: BigInt(counts.N) }],
+          ]),
+        };
+      },
+    });
+
+    const yathGcImpl = ([seq]: RuntimeValue[]): RuntimeValue => {
+      const { gcPercent } = computeBioCounts(toStr(seq));
+      return { kind: "Float", value: gcPercent };
+    };
+
+    this.register({
+      name: "yath_gc",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 1,
+      description: "Compute GC% ratio of a nucleotide sequence.",
+      impl: yathGcImpl,
+    });
+
+    this.register({
+      name: "yath_gc_percent",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 1,
+      description: "Alias for yath_gc.",
+      impl: yathGcImpl,
+    });
+
+    this.register({
+      name: "yath_lok_rna",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 1,
+      description: "Transcribe DNA sequence to RNA (T -> U).",
+      impl: ([seq]) => ({ kind: "Str", value: toStr(seq).toUpperCase().replace(/T/g, "U") }),
+    });
+
+    this.register({
+      name: "yath_kien_dna",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 1,
+      description: "Compute reverse complement of DNA sequence.",
+      impl: ([seq]) => {
+        const compMap: Record<string, string> = { A: "T", T: "A", C: "G", G: "C", U: "A", N: "N", "-": "-" };
+        const raw = toStr(seq).toUpperCase();
+        let out = "";
+        for (let i = raw.length - 1; i >= 0; i--) {
+          out += compMap[raw[i]] ?? "N";
+        }
+        return { kind: "Str", value: out };
+      },
+    });
+
+    const yathPimoNukImpl = ([refVal, altVal]: RuntimeValue[], ctx: FfiExecutionContext): RuntimeValue => {
+      const refSeq = toStr(refVal).toUpperCase();
+      const altSeq = toStr(altVal).toUpperCase();
+      const len = Math.min(refSeq.length, altSeq.length);
+      const variants: Array<{
+        position: number;
+        refBase: string;
+        altBase: string;
+        refId: string;
+        altId: string;
+        transition: boolean;
+      }> = [];
+      const items: RuntimeValue[] = [];
+      const refId = ctx.appPreview?.bio.sequences[0]?.id ?? "Ref";
+      const altId = ctx.appPreview?.bio.sequences[1]?.id ?? "Alt";
+      for (let i = 0; i < len; i++) {
+        const rb = refSeq[i];
+        const ab = altSeq[i];
+        if (rb !== ab && rb !== "-" && ab !== "-") {
+          const transition = isTransitionPair(rb, ab);
+          variants.push({ position: i + 1, refBase: rb, altBase: ab, refId, altId, transition });
+          items.push({
+            kind: "Map",
+            entries: new Map<string, RuntimeValue>([
+              ["position", { kind: "Int", value: BigInt(i + 1) }],
+              ["ref", { kind: "Str", value: rb }],
+              ["alt", { kind: "Str", value: ab }],
+              ["transition", { kind: "Bool", value: transition }],
+            ]),
+          });
+        }
+      }
+      if (ctx.appPreview) {
+        ctx.appPreview.bio.variants = variants;
+        ctx.appPreview.bio.logs.push(`Nucleotide analysis: detected ${variants.length} position difference(s)`);
+      }
+      return { kind: "Array", items };
+    };
+
+    this.register({
+      name: "yath_pimo_nuk",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 2,
+      description: "Scan nucleotide substitutions between two aligned sequences.",
+      impl: yathPimoNukImpl,
+    });
+
+    this.register({
+      name: "yath_loko_nuk",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 2,
+      description: "Alias for yath_pimo_nuk.",
+      impl: yathPimoNukImpl,
+    });
+
+    this.register({
+      name: "yath_align",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 1,
+      description: "Align sequence records to common width, score per-column conservation and consensus.",
+      impl: ([input], ctx) => {
+        const { labels, seqs } = extractBioStrings(input);
+        const maxLen = seqs.reduce((m, s) => Math.max(m, s.length), 0);
+        const padded = seqs.map((s) => s.toUpperCase().padEnd(maxLen, "-"));
+        const conservation: number[] = [];
+        let consensus = "";
+        for (let col = 0; col < maxLen; col++) {
+          const freq = new Map<string, number>();
+          let bestBase = "-";
+          let bestCount = 0;
+          for (const s of padded) {
+            const ch = s[col] ?? "-";
+            const next = (freq.get(ch) ?? 0) + 1;
+            freq.set(ch, next);
+            if (next > bestCount) {
+              bestCount = next;
+              bestBase = ch;
+            }
+          }
+          consensus += bestBase;
+          conservation.push(padded.length > 0 ? Number((bestCount / padded.length).toFixed(2)) : 0);
+        }
+        if (ctx.appPreview) {
+          ctx.appPreview.bio.alignment = { labels, sequences: padded, conservation, consensus };
+          ctx.appPreview.bio.logs.push(`Alignment computed over ${padded.length} sequence(s), width ${maxLen}`);
+        }
+        return {
+          kind: "Map",
+          entries: new Map<string, RuntimeValue>([
+            ["consensus", { kind: "Str", value: consensus }],
+            ["width", { kind: "Int", value: BigInt(maxLen) }],
+          ]),
+        };
+      },
+    });
+
+    const pDistImpl = ([s1, s2]: RuntimeValue[]): RuntimeValue => ({
+      kind: "Float",
+      value: calcPDistance(toStr(s1), toStr(s2)),
+    });
+
+    this.register({
+      name: "pim_bor",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 2,
+      description: "Calculate evolutionary p-distance between two aligned sequences.",
+      impl: pDistImpl,
+    });
+
+    this.register({
+      name: "yath_p_bor",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 2,
+      description: "Alias for pim_bor: pairwise p-distance.",
+      impl: pDistImpl,
+    });
+
+    this.register({
+      name: "yath_matrix_bor",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 2,
+      description: "Compute symmetric pairwise p-distance matrix for labeled sequences.",
+      impl: ([labelsVal, seqsVal], ctx) => {
+        const lblU = unwrapVal(labelsVal);
+        const seqU = unwrapVal(seqsVal);
+        const labels = lblU.kind === "Array" ? lblU.items.map((x) => toStr(x)) : [];
+        const seqs = seqU.kind === "Array" ? seqU.items.map((x) => toStr(x)) : [];
+        const n = Math.min(labels.length, seqs.length);
+        const values: number[][] = Array.from({ length: n }, (_, i) =>
+          Array.from({ length: n }, (_, j) => (i === j ? 0 : calcPDistance(seqs[i], seqs[j]))),
+        );
+        if (ctx.appPreview) {
+          ctx.appPreview.bio.distanceMatrix = { labels: labels.slice(0, n), values };
+          ctx.appPreview.bio.logs.push(`Pairwise p-distance matrix (${n}x${n}) generated`);
+        }
+        return {
+          kind: "Array",
+          items: values.map((row) => ({
+            kind: "Array",
+            items: row.map((v) => ({ kind: "Float", value: v })),
+          })),
+        };
+      },
+    });
+
+    const yathNjImpl = ([labelsVal, matVal]: RuntimeValue[], ctx: FfiExecutionContext): RuntimeValue => {
+      const lblU = unwrapVal(labelsVal);
+      const matU = unwrapVal(matVal);
+      const labels = lblU.kind === "Array" ? lblU.items.map((x) => toStr(x)) : [];
+      const matrix: number[][] =
+        matU.kind === "Array"
+          ? matU.items.map((row) => {
+              const rU = unwrapVal(row);
+              return rU.kind === "Array" ? rU.items.map((cell) => toNum(cell)) : [];
+            })
+          : [];
+      const newick = runNeighborJoining(labels, matrix);
+      if (ctx.appPreview) {
+        ctx.appPreview.bio.newickTree = newick;
+        ctx.appPreview.bio.logs.push(`Neighbor-Joining tree built: ${newick}`);
+      }
+      return { kind: "Str", value: newick };
+    };
+
+    this.register({
+      name: "yath_nj",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 2,
+      description: "Build Neighbor-Joining phylogenetic tree and return Newick string.",
+      impl: yathNjImpl,
+    });
+
+    this.register({
+      name: "yath_NJ",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 2,
+      description: "Alias for yath_nj.",
+      impl: yathNjImpl,
+    });
+
+    this.register({
+      name: "yath_ndik_newick",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 2,
+      description: "Alias for yath_nj: output Newick tree string.",
+      impl: yathNjImpl,
+    });
+
+    this.register({
+      name: "yath_analyze_fasta",
+      module: "core.yath",
+      effects: ["yath"],
+      arity: 1,
+      description: "All-in-one pipeline: parse FASTA, align, compute pairwise p-distances, detect variants, and build NJ tree.",
+      impl: ([rawFasta], ctx) => {
+        const records = parseFastaRecords(toStr(rawFasta));
+        const labels = records.map((r) => r.id);
+        const seqs = records.map((r) => r.sequence);
+        const maxLen = seqs.reduce((m, s) => Math.max(m, s.length), 0);
+        const padded = seqs.map((s) => s.padEnd(maxLen, "-"));
+        const conservation: number[] = [];
+        let consensus = "";
+        for (let col = 0; col < maxLen; col++) {
+          const freq = new Map<string, number>();
+          let bestBase = "-";
+          let bestCount = 0;
+          for (const s of padded) {
+            const ch = s[col] ?? "-";
+            const next = (freq.get(ch) ?? 0) + 1;
+            freq.set(ch, next);
+            if (next > bestCount) {
+              bestCount = next;
+              bestBase = ch;
+            }
+          }
+          consensus += bestBase;
+          conservation.push(padded.length > 0 ? Number((bestCount / padded.length).toFixed(2)) : 0);
+        }
+        const variants: Array<{
+          position: number;
+          refBase: string;
+          altBase: string;
+          refId: string;
+          altId: string;
+          transition: boolean;
+        }> = [];
+        if (records.length >= 2) {
+          const r0 = padded[0];
+          for (let sIdx = 1; sIdx < padded.length; sIdx++) {
+            const rs = padded[sIdx];
+            for (let i = 0; i < maxLen; i++) {
+              if (r0[i] !== rs[i] && r0[i] !== "-" && rs[i] !== "-") {
+                variants.push({
+                  position: i + 1,
+                  refBase: r0[i],
+                  altBase: rs[i],
+                  refId: labels[0],
+                  altId: labels[sIdx],
+                  transition: isTransitionPair(r0[i], rs[i]),
+                });
+              }
+            }
+          }
+        }
+        const values: number[][] = Array.from({ length: records.length }, (_, i) =>
+          Array.from({ length: records.length }, (_, j) => (i === j ? 0 : calcPDistance(padded[i], padded[j]))),
+        );
+        const newick = runNeighborJoining(labels, values);
+        if (ctx.appPreview) {
+          ctx.appPreview.bio = {
+            sequences: records,
+            variants,
+            alignment: { labels, sequences: padded, conservation, consensus },
+            distanceMatrix: { labels, values },
+            newickTree: newick,
+            logs: [`Full FASTA analysis completed (${records.length} sequences, ${variants.length} substitutions)`],
+          };
+        }
+        return { kind: "Str", value: newick };
       },
     });
   }

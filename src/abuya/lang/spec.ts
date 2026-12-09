@@ -28,6 +28,7 @@ export const COMPOUND_TYPES = [
   "Chok", "Ngado", "Chan", "KarLoko", "Kanyakla",
   "Riw", "Yiero", "Duoko", "Aora", "Jatich",
   "Neno", "WangNeno", "MbuiDuoko", "KanyoKar", "PimSim", "RiekoVekta",
+  "YathFasta", "YathMatrix",
 ] as const;
 
 export const EFFECT_KINDS = [
@@ -42,6 +43,7 @@ export const EFFECT_KINDS = [
   "sim",   // Mobile device hardware: battery, GPS, haptics, notifications, sensors
   "kanyo", // Persistent key-value & relational table DB store
   "rieko", // AI / vector / tensor / softmax / inference compute
+  "yath",  // Bioinformatics / sequence parsing / nucleotide analysis & clustering
 ] as const;
 
 export type EffectKind = (typeof EFFECT_KINDS)[number];
