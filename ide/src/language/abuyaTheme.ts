@@ -52,16 +52,58 @@ export const ABUYA_OBSIDIAN_THEME: monacoNs.editor.IStandaloneThemeData = {
   },
 };
 
-export const ABUYA_VICTORIA_DUSK_THEME: monacoNs.editor.IStandaloneThemeData = {
-  ...ABUYA_OBSIDIAN_THEME,
+export const ABUYA_LOLWE_DUSK_THEME: monacoNs.editor.IStandaloneThemeData = {
+  base: "vs-dark",
+  inherit: true,
+  rules: [
+    // Tailored Lolwe-Dusk palette specifically highlighting authentic Dholuo language keywords:
+    // Core function declaration & return keywords ('tich', 'dok', 'dwoko') in Sunset Coral
+    { token: "keyword.dholuo.function", foreground: "F43F5E", fontStyle: "bold" },
+    // Coroutine & yield stream keywords ('miyo', 'chiw') in Radiant Sunset Gold
+    { token: "keyword.dholuo.yield", foreground: "F59E0B", fontStyle: "bold" },
+    // Control flow & branch keywords ('ka', 'to', 'nyis', 'pimo', 'kinde') in Twilight Amethyst
+    { token: "keyword.dholuo.control", foreground: "C084FC", fontStyle: "bold" },
+    // Variable binding keywords ('ket', 'chik', 'chwech') in Lake Turquoise
+    { token: "keyword.dholuo.binding", foreground: "2DD4BF", fontStyle: "bold" },
+    // Type & structural keywords ('kido', 'chik_tich', 'kel') in Luminous Sky Blue
+    { token: "keyword.dholuo.structure", foreground: "38BDF8", fontStyle: "bold" },
+    // Fallback general keywords in Twilight Indigo
+    { token: "keyword", foreground: "818CF8", fontStyle: "bold" },
+    { token: "keyword.operator", foreground: "38BDF8", fontStyle: "bold" },
+    { token: "keyword.ownership", foreground: "2DD4BF", fontStyle: "bold" },
+    { token: "annotation.effect", foreground: "38BDF8", fontStyle: "bold" },
+    { token: "type.identifier", foreground: "FBBF24", fontStyle: "bold" },
+    { token: "type.constructor", foreground: "F472B6", fontStyle: "bold" },
+    { token: "entity.name.function", foreground: "67E8F9", fontStyle: "bold" },
+    { token: "support.function", foreground: "34D399" },
+    { token: "support.module", foreground: "A78BFA" },
+    { token: "constant.language", foreground: "38BDF8", fontStyle: "bold" },
+    { token: "operator", foreground: "38BDF8" },
+    { token: "string", foreground: "A7F3D0" },
+    { token: "string.quote", foreground: "34D399" },
+    { token: "string.escape", foreground: "6EE7B7", fontStyle: "bold" },
+    { token: "number", foreground: "F59E0B" },
+    { token: "number.float", foreground: "FB923C" },
+    { token: "comment", foreground: "64748B", fontStyle: "italic" },
+    { token: "delimiter", foreground: "94A3B8" },
+    { token: "identifier", foreground: "E0E7FF" },
+    { token: "invalid.english", foreground: "EF4444", fontStyle: "underline" },
+    { token: "invalid.effect", foreground: "EF4444", fontStyle: "underline" },
+  ],
   colors: {
-    ...ABUYA_OBSIDIAN_THEME.colors,
-    "editor.background": "#0B1120",
+    "editor.background": "#090E17",
+    "editor.foreground": "#E0E7FF",
     "editor.lineHighlightBackground": "#131C31",
     "editorCursor.foreground": "#38BDF8",
-    "editor.selectionBackground": "#38BDF833",
+    "editor.selectionBackground": "#38BDF838",
+    "editorLineNumber.foreground": "#475569",
+    "editorLineNumber.activeForeground": "#38BDF8",
+    "editorIndentGuide.background1": "#1E293B",
+    "editorIndentGuide.activeBackground1": "#38BDF855",
   },
 };
+
+export const ABUYA_VICTORIA_DUSK_THEME: monacoNs.editor.IStandaloneThemeData = ABUYA_LOLWE_DUSK_THEME;
 
 export const ABUYA_KISUMU_SOLAR_THEME: monacoNs.editor.IStandaloneThemeData = {
   ...ABUYA_OBSIDIAN_THEME,
@@ -145,6 +187,8 @@ export function registerAbuyaMonacoLanguage(monaco: typeof monacoNs): void {
   monaco.languages.setMonarchTokensProvider("abuya", abuyaMonarchLanguage);
   monaco.editor.defineTheme("abuya-obsidian", ABUYA_OBSIDIAN_THEME);
   monaco.editor.defineTheme("abuya-victoria-dusk", ABUYA_VICTORIA_DUSK_THEME);
+  monaco.editor.defineTheme("abuya-lolwe-dusk", ABUYA_LOLWE_DUSK_THEME);
+  monaco.editor.defineTheme("lolwe-dusk", ABUYA_LOLWE_DUSK_THEME);
   monaco.editor.defineTheme("abuya-kisumu-solar", ABUYA_KISUMU_SOLAR_THEME);
 
   monaco.languages.registerFoldingRangeProvider("abuya", {

@@ -837,7 +837,8 @@ export function createIdeRouter(rootDir: string): express.Router {
     res.status(200).json({
       themes: [
         { id: "abuya-obsidian", name: "Abuya Obsidian (Default)", accent: "#2DD4BF", bg: "#0A0D12" },
-        { id: "abuya-victoria-dusk", name: "Nam Lolwe Dusk", accent: "#38BDF8", bg: "#0B1120" },
+        { id: "abuya-lolwe-dusk", name: "Nam Lolwe Dusk (Dholuo Highlighting)", accent: "#38BDF8", bg: "#090E17" },
+        { id: "abuya-victoria-dusk", name: "Victoria Dusk", accent: "#38BDF8", bg: "#0B1120" },
         { id: "abuya-kisumu-solar", name: "Kisumu Warm Amber", accent: "#F59E0B", bg: "#120F0A" },
       ],
       installed,

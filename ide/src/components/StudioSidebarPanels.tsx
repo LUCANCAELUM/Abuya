@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import {
   Archive,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -8,6 +9,7 @@ import {
   Code2,
   Cpu,
   Edit3,
+  ExternalLink,
   FileCode2,
   FilePlus,
   Folder,
@@ -24,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import type { AbuyaDocumentSymbol } from "../language/vscodeHelpers";
+import { Puonjruok } from "./Puonjruok";
 
 export interface WorkspaceFileNode {
   name: string;
@@ -572,14 +575,18 @@ interface DocsAndCoreSidebarProps {
   code: string;
   onOpenFile: (path: string) => void;
   onNotify: (message: string) => void;
+  onInsertCode?: (snippet: string) => void;
+  onOpenEducationalHub?: () => void;
 }
 
 export const DocsAndCoreSidebar: React.FC<DocsAndCoreSidebarProps> = ({
   code,
   onOpenFile,
   onNotify,
+  onInsertCode,
+  onOpenEducationalHub,
 }) => {
-  const [subTab, setSubTab] = useState<"guide" | "spec" | "morph" | "terms" | "bootstrap">("guide");
+  const [subTab, setSubTab] = useState<"puonjruok" | "guide" | "spec" | "morph" | "terms" | "bootstrap">("puonjruok");
   const [specData, setSpecData] = useState<{
     ebnf?: string;
     precedence?: Array<{ precedence: number; operators: string[]; associativity: string }>;
@@ -661,13 +668,25 @@ export const DocsAndCoreSidebar: React.FC<DocsAndCoreSidebarProps> = ({
 
   return (
     <div className="flex h-full flex-col overflow-hidden text-xs">
-      <div className="border-b border-[#1F242D] px-3 py-2 text-[11px] font-semibold tracking-wide text-[#2DD4BF] uppercase">
-        Abuya Core &amp; Reference
+      <div className="flex items-center justify-between border-b border-[#1F242D] px-3 py-2 text-[11px] font-semibold tracking-wide text-[#2DD4BF] uppercase">
+        <span>Abuya Core &amp; Reference</span>
+        {onOpenEducationalHub && (
+          <button
+            type="button"
+            data-testid="docs-sidebar-open-hub-btn"
+            onClick={onOpenEducationalHub}
+            className="flex items-center gap-1 text-[10px] text-[#38BDF8] hover:text-sky-300 transition"
+          >
+            <BookOpen size={11} />
+            <span>Puonjruok Hub</span>
+          </button>
+        )}
       </div>
 
-      <div className="grid grid-cols-5 border-b border-[#1F242D] bg-[#0A0D12] p-1 font-mono text-[9px]">
+      <div className="grid grid-cols-6 border-b border-[#1F242D] bg-[#0A0D12] p-1 font-mono text-[9px]">
         {(
           [
+            { id: "puonjruok", label: "Puonj" },
             { id: "guide", label: "Guide" },
             { id: "spec", label: "EBNF" },
             { id: "morph", label: "ATR" },
@@ -690,6 +709,25 @@ export const DocsAndCoreSidebar: React.FC<DocsAndCoreSidebarProps> = ({
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto p-2.5 space-y-2.5">
+        {subTab === "puonjruok" && (
+          <div className="h-full flex flex-col space-y-1.5">
+            <div className="flex items-center justify-between border-b border-[#1F242D] pb-1.5 px-0.5">
+              <span className="text-[10px] text-slate-400 font-medium">Dholuo Syntax &amp; Grammar</span>
+              {onOpenEducationalHub && (
+                <button
+                  type="button"
+                  data-testid="sidebar-open-educational-hub"
+                  onClick={onOpenEducationalHub}
+                  className="flex items-center gap-1 rounded bg-[#38BDF8]/20 border border-[#38BDF8]/40 px-1.5 py-0.5 text-[9px] font-bold text-[#38BDF8] hover:bg-[#38BDF8]/30 transition"
+                >
+                  <ExternalLink size={9} />
+                  <span>Full Hub</span>
+                </button>
+              )}
+            </div>
+            <Puonjruok compact onInsertCode={onInsertCode} onOpenFile={onOpenFile} />
+          </div>
+        )}
         {subTab === "guide" && (
           <>
             <div className="space-y-1.5 font-mono text-[11px] text-slate-300">

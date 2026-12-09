@@ -37,6 +37,7 @@ import { AbuyaTestExplorer } from "./components/AbuyaTestExplorer";
 import { BottomConsole, type ConsoleTab } from "./components/BottomConsole";
 import { BreadcrumbsBar } from "./components/BreadcrumbsBar";
 import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
+import { EducationalHub } from "./components/EducationalHub";
 import { ExtensionsPanel } from "./components/ExtensionsPanel";
 import { GitPanel } from "./components/GitPanel";
 import { KeybindingModal } from "./components/KeybindingModal";
@@ -150,6 +151,7 @@ export function App() {
   const [showLogoModal, setShowLogoModal] = useState(false);
   const [showInstallerModal, setShowInstallerModal] = useState(false);
   const [showKeybindingsModal, setShowKeybindingsModal] = useState(false);
+  const [showEducationalHub, setShowEducationalHub] = useState(false);
   const [keybindings, setKeybindings] = useState<KeybindingDef[]>(() => loadKeybindings());
 
   const detectedOs = useMemo(() => detectDesktopOs(), []);
@@ -313,6 +315,12 @@ export function App() {
       await refreshTree();
     }
   }, [activeFile, code, pushNotification, refreshTree]);
+
+  const handleInsertSnippet = useCallback((snippet: string) => {
+    setCode((prev) => `${prev.trimEnd()}\n\n${snippet}\n`);
+    setDirtyFiles((prev) => ({ ...prev, [activeFile]: true }));
+    pushNotification("Dholuo snippet inserted into active editor");
+  }, [activeFile, pushNotification]);
 
   const handleCreateNewFile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -767,6 +775,13 @@ export function App() {
         shortcut: getKey("view.playground"),
         action: () => setWorkspaceMode((m) => (m === "playground" ? "studio" : "playground")),
       },
+      {
+        id: "abuya.puonjruok",
+        label: "Puonjruok: Yaw Kar Puonjruok (Open Educational Hub & Dholuo Docs)",
+        category: "Help",
+        shortcut: "Ctrl+H",
+        action: () => setShowEducationalHub(true),
+      },
     ];
   }, [
     keybindings,
@@ -1047,6 +1062,17 @@ export function App() {
 
           <button
             type="button"
+            data-testid="toolbar-open-puonjruok"
+            onClick={() => setShowEducationalHub(true)}
+            title="Puonjruok — Open Educational Hub & Dholuo Language Documentation"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-[#38BDF8]/40 bg-[#38BDF8]/10 px-2 py-1 text-xs font-semibold text-[#38BDF8] hover:bg-[#38BDF8]/20 transition"
+          >
+            <BookOpen size={12} />
+            <span className="hidden sm:inline">Puonjruok</span>
+          </button>
+
+          <button
+            type="button"
             data-testid="toggle-playground-mode"
             onClick={() => setWorkspaceMode((m) => (m === "playground" ? "studio" : "playground"))}
             title="Switch between Abuya Studio IDE and Abuya Browser Playground"
@@ -1228,6 +1254,8 @@ export function App() {
                 code={code}
                 onOpenFile={(p) => void handleOpenFile(p)}
                 onNotify={pushNotification}
+                onInsertCode={handleInsertSnippet}
+                onOpenEducationalHub={() => setShowEducationalHub(true)}
               />
             )}
 
@@ -1244,7 +1272,8 @@ export function App() {
                     className="w-full rounded border border-[#1F242D] bg-[#0A0D12] px-2 py-1 font-mono text-[11px] text-slate-200"
                   >
                     <option value="abuya-obsidian">Abuya Obsidian</option>
-                    <option value="abuya-victoria-dusk">Nam Lolwe Dusk</option>
+                    <option value="abuya-lolwe-dusk">Nam Lolwe Dusk (Dholuo Highlighting)</option>
+                    <option value="abuya-victoria-dusk">Victoria Dusk</option>
                     <option value="abuya-kisumu-solar">Kisumu Solar</option>
                   </select>
                 </label>
@@ -1602,6 +1631,33 @@ export function App() {
         onBindingsChange={setKeybindings}
         onNotify={pushNotification}
       />
+
+      {/* Educational Hub & Puonjruok Modal */}
+      {showEducationalHub && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-6"
+          onClick={() => setShowEducationalHub(false)}
+        >
+          <div
+            data-testid="educational-hub-modal"
+            className="h-[90vh] w-full max-w-6xl rounded-2xl border border-[#1E293B] bg-[#090E17] shadow-2xl overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <EducationalHub
+              open={true}
+              onClose={() => setShowEducationalHub(false)}
+              onOpenFile={(p) => {
+                setShowEducationalHub(false);
+                void handleOpenFile(p);
+              }}
+              onInsertCode={(snip) => {
+                setShowEducationalHub(false);
+                handleInsertSnippet(snip);
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Quick Open & Command Palette */}
       <CommandPalette

@@ -53,6 +53,64 @@ export const ABUYA_KEYWORDS = [
   "kaka",
 ];
 
+export const ABUYA_DHOLUO_FN_KEYWORDS = [
+  "tich",
+  "tich_machiegni",
+  "rit_nyaka",
+  "dok",
+  "dwoko",
+  "dwôko",
+  "dwɔkɔ",
+];
+
+export const ABUYA_DHOLUO_YIELD_KEYWORDS = [
+  "miyo",
+  "mîyo",
+  "mïyo",
+  "chiw_achiel",
+  "chiw_oko",
+  "chiw",
+];
+
+export const ABUYA_DHOLUO_CONTROL_KEYWORDS = [
+  "ka",
+  "to",
+  "to_ka",
+  "pimo",
+  "kaka_ni",
+  "nyis",
+  "nyiso",
+  "nyîso",
+  "nyïso",
+  "kinde",
+  "kuom",
+  "e",
+  "kendo",
+  "sa",
+  "wuok",
+  "dhi_nyime",
+];
+
+export const ABUYA_DHOLUO_BINDING_KEYWORDS = [
+  "ket",
+  "chik",
+  "chwech",
+  "chwêch",
+  "chwɛch",
+];
+
+export const ABUYA_DHOLUO_STRUCTURE_KEYWORDS = [
+  "kido",
+  "kido_kit",
+  "kido_gik",
+  "chik_tich",
+  "kel",
+  "kaka",
+  "tem",
+  "kawo",
+  "gikone",
+];
+
 export const ABUYA_TYPES = [
   // Primitive .aby Dholuo types
   "Namba8",
@@ -398,6 +456,11 @@ export const abuyaMonarchLanguage: monacoNs.languages.IMonarchLanguage = {
   defaultToken: "identifier",
   tokenPostfix: ".abuya",
   keywords: ABUYA_KEYWORDS,
+  dholuoFnKeywords: ABUYA_DHOLUO_FN_KEYWORDS,
+  dholuoYieldKeywords: ABUYA_DHOLUO_YIELD_KEYWORDS,
+  dholuoControlKeywords: ABUYA_DHOLUO_CONTROL_KEYWORDS,
+  dholuoBindingKeywords: ABUYA_DHOLUO_BINDING_KEYWORDS,
+  dholuoStructureKeywords: ABUYA_DHOLUO_STRUCTURE_KEYWORDS,
   types: ABUYA_TYPES,
   constructors: ABUYA_CONSTRUCTORS,
   literals: ABUYA_LITERALS,
@@ -419,11 +482,11 @@ export const abuyaMonarchLanguage: monacoNs.languages.IMonarchLanguage = {
       // Effect annotation blocks: !{ler, lok, nyis}
       [/!\{/, { token: "annotation.effect", bracket: "@open", next: "@effectBlock" }],
 
-      // Function declarations: tich name / miyo name
-      [/(\b(?:tich|miyo)\s+)([\p{L}_][\p{L}\p{M}\p{N}_]*)/u, ["keyword", "entity.name.function"]],
+      // Function declarations: tich name / miyo name (highlighted as keyword.dholuo.function)
+      [/(\b(?:tich|miyo)\s+)([\p{L}_][\p{L}\p{M}\p{N}_]*)/u, ["keyword.dholuo.function", "entity.name.function"]],
 
       // Type declarations: kido TypeName / kido_gik ClassName / chik_tich IfaceName
-      [/(\b(?:kido|kido_kit|kido_gik|chik_tich)\s+)([\p{L}_][\p{L}\p{M}\p{N}_]*)/u, ["keyword", "type.identifier"]],
+      [/(\b(?:kido|kido_kit|kido_gik|chik_tich)\s+)([\p{L}_][\p{L}\p{M}\p{N}_]*)/u, ["keyword.dholuo.structure", "type.identifier"]],
 
       // Ownership morphological sigils (^, &!, &)
       [/&!/, "keyword.ownership"],
@@ -437,6 +500,11 @@ export const abuyaMonarchLanguage: monacoNs.languages.IMonarchLanguage = {
         /[\p{L}_][\p{L}\p{M}\p{N}_]*/u,
         {
           cases: {
+            "@dholuoFnKeywords": "keyword.dholuo.function",
+            "@dholuoYieldKeywords": "keyword.dholuo.yield",
+            "@dholuoControlKeywords": "keyword.dholuo.control",
+            "@dholuoBindingKeywords": "keyword.dholuo.binding",
+            "@dholuoStructureKeywords": "keyword.dholuo.structure",
             "@keywords": "keyword",
             "@types": "type.identifier",
             "@wordOperators": "keyword.operator",

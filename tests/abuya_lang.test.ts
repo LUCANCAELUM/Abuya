@@ -698,3 +698,95 @@ tich __main__() -> Namba64 !{ler, lok, nyis} {
   assert.ok(Array.isArray(parsed.memoryHeapTimeline));
   assert.ok(Array.isArray(parsed.executionTrace.snapshots));
 });
+
+test("35. Lolwe-Dusk theme variant specifically highlights Dholuo keywords with tailored color palette", async () => {
+  const { ABUYA_LOLWE_DUSK_THEME, ABUYA_VICTORIA_DUSK_THEME } = await import(
+    "../ide/src/language/abuyaTheme.js"
+  );
+  const {
+    ABUYA_DHOLUO_FN_KEYWORDS,
+    ABUYA_DHOLUO_YIELD_KEYWORDS,
+    ABUYA_DHOLUO_CONTROL_KEYWORDS,
+    ABUYA_DHOLUO_BINDING_KEYWORDS,
+    ABUYA_DHOLUO_STRUCTURE_KEYWORDS,
+  } = await import("../ide/src/language/abuyaMonarch.js");
+
+  // Validate theme definition and colors
+  assert.strictEqual(ABUYA_LOLWE_DUSK_THEME.colors["editor.background"], "#090E17");
+  assert.strictEqual(ABUYA_LOLWE_DUSK_THEME.colors["editorCursor.foreground"], "#38BDF8");
+  assert.strictEqual(ABUYA_VICTORIA_DUSK_THEME, ABUYA_LOLWE_DUSK_THEME);
+
+  // Validate custom rules for Dholuo keywords
+  const rules = ABUYA_LOLWE_DUSK_THEME.rules;
+  const findRule = (token: string) => rules.find((r) => r.token === token);
+
+  const fnRule = findRule("keyword.dholuo.function");
+  assert.ok(fnRule, "Expected keyword.dholuo.function rule");
+  assert.strictEqual(fnRule.foreground, "F43F5E", "Functions (tich, dok) must be Sunset Coral");
+
+  const yieldRule = findRule("keyword.dholuo.yield");
+  assert.ok(yieldRule, "Expected keyword.dholuo.yield rule");
+  assert.strictEqual(yieldRule.foreground, "F59E0B", "Yield (miyo, chiw) must be Radiant Sunset Gold");
+
+  const ctrlRule = findRule("keyword.dholuo.control");
+  assert.ok(ctrlRule, "Expected keyword.dholuo.control rule");
+  assert.strictEqual(ctrlRule.foreground, "C084FC", "Control flow (ka, to) must be Twilight Amethyst");
+
+  const bindRule = findRule("keyword.dholuo.binding");
+  assert.ok(bindRule, "Expected keyword.dholuo.binding rule");
+  assert.strictEqual(bindRule.foreground, "2DD4BF", "Bindings (ket, chik) must be Lake Turquoise");
+
+  const structRule = findRule("keyword.dholuo.structure");
+  assert.ok(structRule, "Expected keyword.dholuo.structure rule");
+  assert.strictEqual(structRule.foreground, "38BDF8", "Structures (kido, chik_tich) must be Luminous Sky Blue");
+
+  // Validate keyword categories
+  assert.ok(ABUYA_DHOLUO_FN_KEYWORDS.includes("tich"));
+  assert.ok(ABUYA_DHOLUO_FN_KEYWORDS.includes("dok"));
+  assert.ok(ABUYA_DHOLUO_FN_KEYWORDS.includes("dwoko"));
+
+  assert.ok(ABUYA_DHOLUO_YIELD_KEYWORDS.includes("miyo"));
+  assert.ok(ABUYA_DHOLUO_YIELD_KEYWORDS.includes("chiw"));
+
+  assert.ok(ABUYA_DHOLUO_CONTROL_KEYWORDS.includes("ka"));
+  assert.ok(ABUYA_DHOLUO_CONTROL_KEYWORDS.includes("to"));
+  assert.ok(ABUYA_DHOLUO_CONTROL_KEYWORDS.includes("kinde"));
+
+  assert.ok(ABUYA_DHOLUO_BINDING_KEYWORDS.includes("ket"));
+  assert.ok(ABUYA_DHOLUO_BINDING_KEYWORDS.includes("chik"));
+  assert.ok(ABUYA_DHOLUO_BINDING_KEYWORDS.includes("chwech"));
+
+  assert.ok(ABUYA_DHOLUO_STRUCTURE_KEYWORDS.includes("kido"));
+  assert.ok(ABUYA_DHOLUO_STRUCTURE_KEYWORDS.includes("chik_tich"));
+});
+
+test("36. Puonjruok documentation items cover Dholuo syntax, types, capabilities, stdlib, and code snippets", async () => {
+  const { PUONJRUOK_DOCUMENTATION_ITEMS } = await import(
+    "../ide/src/components/Puonjruok.js"
+  );
+  const { tokenizeAbuya } = await import("../src/abuya/lang/lexer.js");
+
+  assert.ok(PUONJRUOK_DOCUMENTATION_ITEMS.length >= 15, "Expected comprehensive documentation catalog");
+
+  // Verify critical topics are present
+  const requiredTopics = ["tich", "dok_dwoko", "miyo_chiw", "ket_chik_chwech", "ka_to", "thuolo_ler", "kido_struct", "stdlib_c_ffi", "stdlib_yath_bio"];
+  for (const topic of requiredTopics) {
+    const doc = PUONJRUOK_DOCUMENTATION_ITEMS.find((d) => d.id === topic);
+    assert.ok(doc, `Expected documentation topic ${topic}`);
+    assert.ok(doc.grammar.length > 5);
+    assert.ok(doc.codeSnippet.length > 15);
+    assert.ok(doc.rules.length >= 1);
+  }
+
+  // Verify all snippet examples tokenize cleanly with pure Dholuo tokens
+  for (const doc of PUONJRUOK_DOCUMENTATION_ITEMS) {
+    const { tokens, errors } = tokenizeAbuya(doc.codeSnippet);
+    assert.strictEqual(
+      errors.length,
+      0,
+      `Snippet for ${doc.id} must tokenize without errors: ${errors.map((e) => e.message).join(", ")}`,
+    );
+    assert.ok(tokens.length > 0, `Snippet for ${doc.id} must produce tokens`);
+  }
+});
+
