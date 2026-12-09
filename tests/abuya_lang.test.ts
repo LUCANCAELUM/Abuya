@@ -342,3 +342,60 @@ test("29. keyword_map.json maps English placeholders to Dholuo and errorParser e
   assert.strictEqual(cmd.category, "Fayil");
   assert.strictEqual(getDholuoKeyword("function"), "tich");
 });
+
+test("30. Pipeline Inspector AST Export Utility produces valid downloadable JSON and SVG artifacts", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { visualizeAbuyaAst, renderAstTreeJson, exportAstVisualizationFile } = await import(
+    "../src/abuya/lang/ast_visualizer.js"
+  );
+  const { buildAstDownloadArtifact } = await import("../ide/src/utils/astExport.js");
+
+  const dholuoProgram = `
+tich chan_namba(limit: Namba64) -> Namba64 !{ler, lok} {
+    ket i: Namba64 = 0;
+    kinde i < limit {
+        i = i + 1;
+        ka i == 2 { dhi_nyime; }
+        ka i == 5 { wuok; }
+    }
+    dwoko i;
+}
+`;
+  const vis = visualizeAbuyaAst(dholuoProgram, { mode: "aby", title: "Chan AST" });
+  assert.strictEqual(vis.ok, true);
+  assert.ok(vis.tree);
+  assert.ok(vis.json.includes('"schema": "abuya.ast.v1"'));
+  assert.ok(vis.svg.includes("<svg") && vis.svg.includes("chan_namba"));
+
+  const jsonArtifact = buildAstDownloadArtifact(vis, "json", "examples/chan_namba.aby");
+  assert.strictEqual(jsonArtifact.filename, "examples_chan_namba-ast.json".replace("examples_", "examples-"));
+  assert.strictEqual(jsonArtifact.mimeType, "application/json;charset=utf-8");
+  const parsedJson = JSON.parse(jsonArtifact.content);
+  assert.strictEqual(parsedJson.schema, "abuya.ast.v1");
+  assert.strictEqual(parsedJson.languageMode, "aby");
+  assert.ok(parsedJson.stats.totalNodes >= 5);
+  assert.strictEqual(parsedJson.root.kind, "ProgramAst");
+
+  const svgArtifact = buildAstDownloadArtifact(vis, "svg", "examples/chan_namba.aby");
+  assert.strictEqual(svgArtifact.filename, "examples-chan_namba-ast.svg");
+  assert.strictEqual(svgArtifact.mimeType, "image/svg+xml;charset=utf-8");
+  assert.ok(svgArtifact.content.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
+  assert.ok(svgArtifact.content.includes("<svg") && svgArtifact.content.includes("</svg>"));
+
+  assert.ok(renderAstTreeJson(vis.tree, { pretty: false }).includes('"ProgramAst"'));
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "abuya-ast-export-"));
+  try {
+    const outJson = exportAstVisualizationFile(dholuoProgram, path.join(tmpDir, "ast.json"), "json");
+    const outSvg = exportAstVisualizationFile(dholuoProgram, path.join(tmpDir, "ast.svg"), "svg");
+    assert.ok(fs.existsSync(outJson.path) && outJson.bytesWritten > 0);
+    assert.ok(fs.existsSync(outSvg.path) && outSvg.bytesWritten > 0);
+    assert.strictEqual(JSON.parse(fs.readFileSync(outJson.path, "utf8")).schema, "abuya.ast.v1");
+    assert.ok(fs.readFileSync(outSvg.path, "utf8").includes("<svg"));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

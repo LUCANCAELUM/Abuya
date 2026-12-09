@@ -1,12 +1,33 @@
+export interface LspPosition {
+  line: number;
+  character: number;
+}
+
+export interface LspRange {
+  start: LspPosition;
+  end: LspPosition;
+}
+
 export interface LspDiagnostic {
-  severity: "error" | "warning" | "info";
+  severity: "error" | "warning";
   code: string;
   message: string;
   hint?: string;
-  line: number; // 0-indexed for LSP
+  line: number;
   character: number;
   endLine: number;
   endCharacter: number;
+}
+
+export interface LspDocumentSymbol {
+  name: string;
+  kind: "function" | "coroutine" | "type" | "constructor" | "variable" | "parameter";
+  line: number;
+  col: number;
+  endCol?: number;
+  detail?: string;
+  scopeStartLine?: number;
+  scopeEndLine?: number;
 }
 
 export interface LspHoverResult {
@@ -15,33 +36,16 @@ export interface LspHoverResult {
   validationStatus?: string;
 }
 
-export interface LspCompletionItem {
-  label: string;
-  kind: "keyword" | "type" | "function" | "effect" | "constructor" | "variable" | "module";
-  detail: string;
-  documentation?: string;
-  insertText?: string;
-}
-
-export interface LspDocumentSymbol {
-  name: string;
-  kind: "function" | "coroutine" | "type" | "variable" | "constructor" | "parameter";
-  line: number; // 1-based
-  col: number;  // 1-based
-  endCol?: number;
-  detail?: string;
-  scopeStartLine?: number;
-  scopeEndLine?: number;
-}
-
-export interface LspRange {
-  start: { line: number; character: number };
-  end: { line: number; character: number };
-}
-
 export interface LspDefinitionLocation {
   uri: string;
   range: LspRange;
   symbolName: string;
   kind: LspDocumentSymbol["kind"];
+}
+
+export interface LspCompletionItem {
+  label: string;
+  kind: "variable" | "function" | "type" | "constructor" | "keyword" | "effect";
+  detail?: string;
+  documentation?: string;
 }

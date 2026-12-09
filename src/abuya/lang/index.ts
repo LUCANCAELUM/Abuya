@@ -16,3 +16,4 @@ export * from "./lsp.js";
 export * from "./debugger.js";
 export * from "./dominance.js";
 export * from "./visualizer.js";
+export * from "./ast_visualizer.js";

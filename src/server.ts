@@ -16,6 +16,7 @@ import { runTestSuite } from "./abuya/testing.js";
 import { runBytecode } from "./abuya/vm.js";
 import { defaultTerminologyRegistry, type ValidationStatus } from "./abuya/TerminologyRegistry.js";
 import { AbuyaDebuggerProfiler } from "./abuya/lang/debugger.js";
+import { visualizeAbuyaAst } from "./abuya/lang/ast_visualizer.js";
 import { formatAbuya } from "./abuya/lang/formatter.js";
 import { AbuyaLspServer } from "./abuya/lang/lsp.js";
 import { buildAbuyaProject, compileAndRunAbuya, createDefaultManifest, serializeAbuyaToml } from "./abuya/lang/pkg.js";
@@ -610,11 +611,15 @@ const PAGE = `<!doctype html>
     <option value="wat">Target: WAT</option>
     <option value="ssa">Target: SSA / MIR</option>
     <option value="ssa-svg">Target: SSA CFG Visualizer</option>
+    <option value="ssa-dot">Target: Graphviz DOT</option>
+    <option value="ast-svg">Target: AST Tree (SVG)</option>
+    <option value="ast-json">Target: AST Tree (JSON)</option>
     <option value="c">Target: C99 / .abyc</option>
     <option value="llvm">Target: LLVM IR</option>
   </select>
   <button id=compile-browser class="subtle" type="button" title="Inspect compiled IR or disassembly">Inspect IR</button>
   <button id=ssa-visualizer-btn class="nyis-btn" type="button" title="View Control-Flow Graph with Phi nodes and Dominance Frontiers">SSA CFG</button>
+  <button id=ast-visualizer-btn class="nyis-btn" type="button" title="View Abstract Syntax Tree and download JSON or SVG">AST Tree</button>
   <button id=fmt-btn class="subtle" type="button" title="Format .aby source via authoritative compiler formatter">Format .aby</button>
   <button id=run-gpu class="wasm-btn" type="button" title="Probe WebGPU hardware adapter and run WGSL compute kernel">GPU (WebGPU)</button>
   <button id=debug-start class="dbg-btn" type="button">Debug</button>
@@ -1070,6 +1075,44 @@ async function runBrowserCompileInspect(){
   resultsEl.replaceChildren();
   const sel=document.getElementById('browser-target');
   const mode=sel?sel.value:'ssa';
+  if(mode==='ast-svg'||mode==='ast-json'){
+    const r=await fetch('/api/abuya/ast',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:getCode(),mode:'auto',title:'ABUYA Abstract Syntax Tree'})});
+    const j=await r.json();
+    const diags=mapAbyDiagnostics(j);
+    applyMarkers(editor,diags);
+    if(!j.ok||!j.tree){
+      outEl.textContent=j.error||'AST generation failed';
+      return;
+    }
+    const wrap=document.createElement('div');
+    wrap.style.cssText='padding:10px;background:#020617;border-radius:8px;display:flex;flex-direction:column;gap:10px;';
+    const bar=document.createElement('div');
+    bar.style.cssText='display:flex;gap:8px;align-items:center;flex-wrap:wrap;';
+    const mkDl=(content,mime,filename,label)=>{
+      const a=document.createElement('a');
+      const blob=new Blob([content],{type:mime});
+      a.href=URL.createObjectURL(blob);
+      a.download=filename;
+      a.textContent=label;
+      a.style.cssText='display:inline-block;padding:5px 10px;background:#0f766e;color:#fff;border-radius:6px;text-decoration:none;font-size:12px;font-weight:600;';
+      return a;
+    };
+    if(j.json)bar.appendChild(mkDl(j.json,'application/json;charset=utf-8','abuya-ast.json','Download AST JSON'));
+    if(j.svg)bar.appendChild(mkDl(j.svg,'image/svg+xml;charset=utf-8','abuya-ast.svg','Download AST SVG'));
+    wrap.appendChild(bar);
+    if(mode==='ast-svg'&&j.svg){
+      const svgHost=document.createElement('div');
+      svgHost.style.overflow='auto';
+      svgHost.innerHTML=j.svg;
+      wrap.appendChild(svgHost);
+      outEl.textContent=j.ascii||'AST SVG rendered.';
+    }else{
+      outEl.textContent=j.json||'';
+    }
+    resultsEl.className='results visible';
+    resultsEl.replaceChildren(wrap);
+    return;
+  }
   if(isAbyProgram()){
     const r=await fetch('/api/abuya/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:getCode(),target:'all'})});
     const j=await r.json();
@@ -1088,6 +1131,24 @@ async function runBrowserCompileInspect(){
         outEl.textContent='SSA CFG SVG rendered successfully.';
       } else {
         outEl.textContent='No SSA SVG generated.';
+      }
+    }
+    else if(mode==='ssa-dot'){
+      const dotText=j.ssaDot||'';
+      outEl.textContent=dotText;
+      if(dotText){
+        const blob=new Blob([dotText+'\\n'],{type:'text/vnd.graphviz;charset=utf-8'});
+        const url=URL.createObjectURL(blob);
+        const dl=document.createElement('a');
+        dl.href=url;
+        dl.download='abuya_ssa.dot';
+        dl.textContent='Download abuya_ssa.dot';
+        dl.style.cssText='display:inline-block;padding:6px 12px;background:#0f766e;color:#fff;border-radius:6px;text-decoration:none;font-size:13px;font-weight:600;';
+        const wrap=document.createElement('div');
+        wrap.style.padding='8px';
+        wrap.appendChild(dl);
+        resultsEl.className='results visible';
+        resultsEl.replaceChildren(wrap);
       }
     }
     else if(mode==='c')outEl.textContent=j.disassembly||'';
@@ -1365,6 +1426,11 @@ document.getElementById('compile-browser').onclick=runBrowserCompileInspect;
 document.getElementById('ssa-visualizer-btn').onclick=async()=>{
   const sel=document.getElementById('browser-target');
   if(sel) sel.value='ssa-svg';
+  await runBrowserCompileInspect();
+};
+document.getElementById('ast-visualizer-btn').onclick=async()=>{
+  const sel=document.getElementById('browser-target');
+  if(sel) sel.value='ast-svg';
   await runBrowserCompileInspect();
 };
 document.getElementById('fmt-btn').onclick=formatAbySource;
@@ -2740,6 +2806,123 @@ app.post("/api/abuya/run", (req, res) => {
       wasmBytesBase64: result.wasm ? Buffer.from(result.wasm.bytes).toString("base64") : undefined,
       llvmIr: result.llvm?.ir,
       execution: result.execution,
+    }),
+  );
+});
+
+app.post("/api/abuya/export-dot", (req, res) => {
+  if (!req.body || typeof req.body.code !== "string") {
+    res.status(400).json({ error: "bad request" });
+    return;
+  }
+  const result = compileAndRunAbuya(req.body.code, {
+    target: "vm",
+    optimize: req.body.optimize !== false,
+  });
+  if (!result.ok || !result.ssaDot) {
+    res.status(200).json(
+      toJsonSafe({
+        ok: false,
+        stageFailed: result.stageFailed,
+        lexErrors: result.lexErrors,
+        parseErrors: result.parseErrors,
+        semanticDiagnostics: result.semanticDiagnostics,
+      }),
+    );
+    return;
+  }
+  const filename = typeof req.body.filename === "string" && req.body.filename.trim()
+    ? req.body.filename.trim()
+    : "abuya_ssa.dot";
+  if (req.query.download === "1") {
+    res.setHeader("Content-Disposition", `attachment; filename="${filename.replace(/"/g, "")}"`);
+    res.status(200).type("text/vnd.graphviz; charset=utf-8").send(result.ssaDot + "\n");
+    return;
+  }
+  res.status(200).json(
+    toJsonSafe({
+      ok: true,
+      filename,
+      dot: result.ssaDot,
+      stats: result.ssa?.stats,
+    }),
+  );
+});
+
+app.post("/api/abuya/ast", (req, res) => {
+  if (!req.body || typeof req.body.code !== "string") {
+    res.status(400).json({ error: "bad request" });
+    return;
+  }
+  const mode = req.body.mode === "aby" || req.body.mode === "abu" ? req.body.mode : "auto";
+  const title = typeof req.body.title === "string" ? req.body.title : undefined;
+  const result = visualizeAbuyaAst(req.body.code, { mode, title });
+  res.status(200).json(toJsonSafe(result));
+});
+
+app.post("/api/abuya/export-ast", (req, res) => {
+  if (!req.body || typeof req.body.code !== "string") {
+    res.status(400).json({ error: "bad request" });
+    return;
+  }
+  const format =
+    req.body.format === "json" ||
+    req.body.format === "svg" ||
+    req.body.format === "dot" ||
+    req.body.format === "ascii"
+      ? req.body.format
+      : "json";
+  const mode = req.body.mode === "aby" || req.body.mode === "abu" ? req.body.mode : "auto";
+  const title = typeof req.body.title === "string" ? req.body.title : "ABUYA Abstract Syntax Tree";
+  const result = visualizeAbuyaAst(req.body.code, { mode, title });
+  if (!result.ok || !result.tree) {
+    res.status(200).json(
+      toJsonSafe({
+        ok: false,
+        error: result.error ?? "Failed to generate AST visualization",
+        lexErrors: result.lexErrors,
+        parseErrors: result.parseErrors,
+      }),
+    );
+    return;
+  }
+
+  const content =
+    format === "json"
+      ? result.json
+      : format === "svg"
+        ? result.svg
+        : format === "dot"
+          ? result.dot
+          : result.ascii;
+  const defaultName = `abuya-ast.${format === "ascii" ? "txt" : format}`;
+  const rawName = typeof req.body.filename === "string" && req.body.filename.trim()
+    ? req.body.filename.trim()
+    : defaultName;
+  const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const mime =
+    format === "json"
+      ? "application/json; charset=utf-8"
+      : format === "svg"
+        ? "image/svg+xml; charset=utf-8"
+        : format === "dot"
+          ? "text/vnd.graphviz; charset=utf-8"
+          : "text/plain; charset=utf-8";
+
+  if (req.query.download === "1") {
+    res.setHeader("Content-Disposition", `attachment; filename="${safeName}"`);
+    res.status(200).type(mime).send(content + "\n");
+    return;
+  }
+
+  res.status(200).json(
+    toJsonSafe({
+      ok: true,
+      format,
+      filename: safeName,
+      mimeType: mime,
+      content,
+      stats: result.tree.stats,
     }),
   );
 });

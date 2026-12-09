@@ -1,366 +1,362 @@
 import React, { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, X, Cpu, Eye } from "lucide-react";
-import type { InspectResult, SourceSpan, TokenEntry } from "../types";
-import { Neno } from "./Neno";
+import {
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  Download,
+  FileJson,
+  GitBranch,
+  Image as ImageIcon,
+  Layers,
+  Network,
+} from "lucide-react";
+import {
+  exportPipelineAstVisualization,
+  type AstNodeCategory,
+  type AstVisualNode,
+  type AstVisualizationPayload,
+  type PipelineAstDownloadFormat,
+} from "../utils/astExport";
+
+export interface SsaStatsPayload {
+  functions?: number;
+  blocks?: number;
+  phis?: number;
+  constantsFolded?: number;
+  deadInstsRemoved?: number;
+  gvnRedundanciesEliminated?: number;
+  copyPropagationsEliminated?: number;
+}
+
+export interface PipelineInspectionData {
+  ok: boolean;
+  ast: AstVisualizationPayload | null;
+  ssaText: string;
+  ssaSvg: string;
+  ssaDot: string;
+  ssaStats: SsaStatsPayload | null;
+  mirText: string;
+}
 
 interface PipelineInspectorProps {
-  result: InspectResult | null;
+  fileName: string;
   loading: boolean;
-  focusedFunction: string | null;
-  onHighlightSpan: (span: { line: number; col: number; length?: number }) => void;
-  onClose: () => void;
+  data: PipelineInspectionData | null;
 }
 
-type InspectorTab = "tokens" | "ast" | "neno" | "ir";
-type IrView = "ssa" | "mir" | "bytecode" | "wat" | "llvm" | "svg";
+type InspectorTab = "ast" | "ssa" | "cfg";
+type AstViewMode = "svg" | "tree" | "json";
 
-function extractSpan(node: unknown): SourceSpan | null {
-  if (node && typeof node === "object") {
-    if ("span" in node) {
-      const sp = (node as { span?: SourceSpan }).span;
-      if (sp && typeof sp.line === "number" && typeof sp.col === "number") return sp;
-    }
-    if ("line" in node && "col" in node) {
-      const n = node as { line?: unknown; col?: unknown };
-      if (typeof n.line === "number" && typeof n.col === "number") {
-        return {
-          byteStart: 0,
-          byteEnd: 0,
-          scalarStart: 0,
-          scalarEnd: 1,
-          graphemeStart: 0,
-          graphemeEnd: 0,
-          line: n.line,
-          col: n.col,
-        };
-      }
-    }
-  }
-  return null;
-}
+const CATEGORY_BADGE_STYLES: Record<AstNodeCategory, string> = {
+  program: "border-sky-500/40 bg-sky-500/10 text-sky-300",
+  declaration: "border-purple-500/40 bg-purple-500/10 text-purple-300",
+  statement: "border-indigo-500/40 bg-indigo-500/10 text-indigo-300",
+  expression: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300",
+  pattern: "border-fuchsia-500/40 bg-fuchsia-500/10 text-fuchsia-300",
+  type: "border-blue-500/40 bg-blue-500/10 text-blue-300",
+  literal: "border-amber-500/40 bg-amber-500/10 text-amber-300",
+};
 
-function getAstNodeLabel(node: unknown): string {
-  if (!node || typeof node !== "object") return String(node);
-  const obj = node as Record<string, unknown>;
-  const kind = typeof obj.kind === "string" ? obj.kind : "Node";
-  const name = typeof obj.name === "string" ? ` ${obj.name}` : "";
-  const op = typeof obj.op === "string" ? ` (${obj.op})` : "";
-  const val =
-    typeof obj.value === "string" || typeof obj.value === "number" || typeof obj.value === "boolean"
-      ? ` = ${JSON.stringify(obj.value)}`
-      : "";
-  return `${kind}${name}${op}${val}`;
-}
-
-const AstTreeNode: React.FC<{
-  label?: string;
-  node: unknown;
-  depth?: number;
-  focusedFunction: string | null;
-  onSelectSpan: (span: SourceSpan) => void;
-}> = ({ label, node, depth = 0, focusedFunction, onSelectSpan }) => {
-  const isObj = node !== null && typeof node === "object";
-  const isArr = Array.isArray(node);
-  const span = extractSpan(node);
-  const nodeKind = isObj && !isArr ? (node as Record<string, unknown>).kind : null;
-  const nodeName = isObj && !isArr ? (node as Record<string, unknown>).name : null;
-  const isFocused = Boolean(focusedFunction && nodeKind === "FuncDecl" && nodeName === focusedFunction);
-
-  const [open, setOpen] = useState(depth < 2 || isFocused);
-
-  const childEntries = useMemo(() => {
-    if (!isObj) return [];
-    if (isArr) {
-      return (node as unknown[]).map((item, idx) => [`[${idx}]`, item] as const);
-    }
-    return Object.entries(node as Record<string, unknown>).filter(
-      ([k, v]) => k !== "span" && v !== null && v !== undefined && (!Array.isArray(v) || v.length > 0),
-    );
-  }, [node, isObj, isArr]);
-
-  if (!isObj) {
-    return (
-      <div
-        className="flex items-center gap-1.5 py-0.5 text-[11.5px] font-mono-code"
-        style={{ paddingLeft: `${depth * 12 + 8}px` }}
-      >
-        {label && <span className="text-[var(--text-muted)]">{label}:</span>}
-        <span className="text-[var(--text-primary)] break-all">{String(node)}</span>
-      </div>
-    );
-  }
-
-  const displayTitle = isArr
-    ? `${label ?? "list"} (${(node as unknown[]).length})`
-    : label && label !== "items" && !label.startsWith("[")
-      ? `${label}: ${getAstNodeLabel(node)}`
-      : getAstNodeLabel(node);
+function AstTreeNodeRow({ node, depth = 0 }: { node: AstVisualNode; depth?: number }) {
+  const [expanded, setExpanded] = useState(depth < 3);
+  const hasChildren = node.children.length > 0;
+  const badgeStyle = CATEGORY_BADGE_STYLES[node.category] ?? CATEGORY_BADGE_STYLES.statement;
 
   return (
-    <div>
+    <div className="select-none">
       <div
-        onClick={() => {
-          if (childEntries.length > 0) setOpen((v) => !v);
-          if (span) onSelectSpan(span);
-        }}
-        className="flex items-center gap-1 py-0.5 pr-2 cursor-pointer rounded hover:bg-[var(--bg-surface-2)] text-[11.5px] font-mono-code"
-        style={{
-          paddingLeft: `${depth * 12 + 4}px`,
-          backgroundColor: isFocused ? "var(--accent-subtle)" : undefined,
-        }}
+        className="flex items-center gap-1.5 rounded px-1.5 py-1 text-xs hover:bg-[#161A21]"
+        style={{ paddingLeft: `${depth * 14 + 6}px` }}
+        onClick={() => hasChildren && setExpanded((prev) => !prev)}
       >
-        {childEntries.length > 0 ? (
-          open ? (
-            <ChevronDown className="w-3 h-3 shrink-0 text-[var(--text-muted)]" />
-          ) : (
-            <ChevronRight className="w-3 h-3 shrink-0 text-[var(--text-muted)]" />
-          )
-        ) : (
-          <span className="w-3 shrink-0" />
-        )}
-        <span
-          className="truncate"
-          style={{ color: isFocused ? "var(--accent-primary)" : "var(--text-primary)" }}
-        >
-          {displayTitle}
+        <span className="inline-flex w-3.5 shrink-0 items-center justify-center text-slate-500">
+          {hasChildren ? (expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />) : null}
         </span>
-        {span && (
-          <span className="ml-auto text-[10px] text-[var(--text-muted)] shrink-0">
-            {span.line}:{span.col}
+        <span className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${badgeStyle}`}>
+          {node.kind}
+        </span>
+        <span className="truncate font-mono text-slate-200">{node.label}</span>
+        {node.badges?.map((b) => (
+          <span
+            key={b}
+            className="rounded border border-teal-500/30 bg-teal-500/10 px-1 py-0.5 font-mono text-[10px] text-teal-300"
+          >
+            {b}
+          </span>
+        ))}
+        {node.span && (
+          <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">
+            {node.span.line}:{node.span.col}
           </span>
         )}
       </div>
-      {open &&
-        childEntries.map(([k, v]) => (
-          <AstTreeNode
-            key={k}
-            label={k}
-            node={v}
-            depth={depth + 1}
-            focusedFunction={focusedFunction}
-            onSelectSpan={onSelectSpan}
-          />
-        ))}
+      {hasChildren &&
+        expanded &&
+        node.children.map((child) => <AstTreeNodeRow key={child.id} node={child} depth={depth + 1} />)}
     </div>
   );
-};
+}
 
-export const PipelineInspector: React.FC<PipelineInspectorProps> = ({
-  result,
-  loading,
-  focusedFunction,
-  onHighlightSpan,
-  onClose,
-}) => {
-  const [tab, setTab] = useState<InspectorTab>("ast");
-  const [irView, setIrView] = useState<IrView>("mir");
+export const PipelineInspector: React.FC<PipelineInspectorProps> = ({ fileName, loading, data }) => {
+  const [activeTab, setActiveTab] = useState<InspectorTab>("ast");
+  const [astViewMode, setAstViewMode] = useState<AstViewMode>("svg");
+  const [exportNotice, setExportNotice] = useState<{ text: string; isError?: boolean } | null>(null);
 
-  const irContent = useMemo(() => {
-    if (!result) return "";
-    switch (irView) {
-      case "ssa":
-        return result.ssaText || "// SSA output unavailable (fix diagnostics first)";
-      case "mir":
-        return result.mirText || "// AbuyaMIR output unavailable (fix diagnostics first)";
-      case "bytecode":
-        return result.disassembly || "// .abyc disassembly unavailable";
-      case "wat":
-        return result.wasmWat || "// WebAssembly WAT unavailable";
-      case "llvm":
-        return result.llvmIr || "// LLVM IR unavailable";
-      case "svg":
-        return result.ssaSvg || "";
+  const astPayload = data?.ast ?? null;
+  const canExportJson = Boolean(astPayload?.tree || astPayload?.json);
+  const canExportSvg = Boolean(astPayload?.svg);
+
+  const prettyJsonPreview = useMemo(() => {
+    if (!astPayload) return "";
+    if (astPayload.json) return astPayload.json;
+    if (astPayload.tree) return JSON.stringify(astPayload.tree, null, 2);
+    return "";
+  }, [astPayload]);
+
+  const handleExportAst = (format: PipelineAstDownloadFormat) => {
+    if (!astPayload) {
+      setExportNotice({ text: "Run inspector on valid source before exporting.", isError: true });
+      return;
     }
-  }, [result, irView]);
+    try {
+      const artifact = exportPipelineAstVisualization(astPayload, format, fileName);
+      const kb = (artifact.byteLength / 1024).toFixed(1);
+      setExportNotice({
+        text: `Downloaded ${artifact.filename} (${kb} KB)`,
+      });
+    } catch (err) {
+      setExportNotice({
+        text: err instanceof Error ? err.message : "AST export failed",
+        isError: true,
+      });
+    }
+  };
+
+  const handleDownloadSsaDot = () => {
+    if (!data?.ssaDot) return;
+    const blob = new Blob([`${data.ssaDot}\n`], { type: "text/vnd.graphviz;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${fileName.replace(/\.[^.]+$/, "") || "abuya"}-ssa.dot`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   return (
     <aside
-      className="w-[410px] max-w-[46vw] shrink-0 flex flex-col border-l min-h-0"
-      style={{
-        backgroundColor: "var(--bg-surface-1)",
-        borderColor: "var(--border-hairline)",
-      }}
+      aria-label="Live Pipeline Inspector"
+      className="flex h-full w-full flex-col border-l border-[#1F242D] bg-[#101318] text-slate-200"
     >
-      <div
-        className="h-[34px] px-3 flex items-center justify-between border-b shrink-0"
-        style={{ borderColor: "var(--border-hairline)" }}
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <Cpu className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0" />
-          <span className="text-[11px] font-semibold tracking-wider text-[var(--text-secondary)] truncate">
-            PIPELINE INSPECTOR
+      {/* Header */}
+      <div className="flex items-center justify-between border-b border-[#1F242D] px-3 py-2.5">
+        <div className="flex items-center gap-2">
+          <Layers size={15} className="text-[#2DD4BF]" />
+          <span className="text-xs font-semibold tracking-wide text-slate-100 uppercase">
+            Pipeline Inspector
           </span>
-          {result && (
-            <span className="text-[10.5px] font-mono-code text-[var(--text-muted)] whitespace-nowrap">
-              {result.elapsedMs}ms
-            </span>
-          )}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="p-1 rounded hover:bg-[var(--bg-surface-3)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-          aria-label="Close Pipeline Inspector"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
+        <span className="font-mono text-[11px] text-slate-400">
+          {loading ? "Inspecting..." : astPayload?.mode ? `.${astPayload.mode}` : "idle"}
+        </span>
       </div>
 
       {/* Stage Tabs */}
-      <div
-        className="flex items-center gap-1 px-2 py-1.5 border-b shrink-0"
-        style={{ borderColor: "var(--border-hairline)" }}
-      >
-        {(
-          [
-            ["tokens", `Tokens (${result?.tokens.length ?? 0})`],
-            ["ast", `AST Tree (${result?.ast?.items?.length ?? 0})`],
-            ["neno", `Neno Cards (${result?.ast?.items?.length ?? 0})`],
-            ["ir", "IR & Targets"],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setTab(id)}
-            className="px-2.5 py-1 rounded text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-            style={{
-              backgroundColor: tab === id ? "var(--bg-surface-3)" : "transparent",
-              color: tab === id ? "var(--text-primary)" : "var(--text-secondary)",
-            }}
-          >
-            {label}
-          </button>
-        ))}
-        {loading && (
-          <span className="ml-auto text-[10.5px] font-mono-code text-[var(--accent-primary)]">updating…</span>
-        )}
+      <div className="grid grid-cols-3 border-b border-[#1F242D] bg-[#0A0D12] p-1 text-xs">
+        <button
+          type="button"
+          onClick={() => setActiveTab("ast")}
+          className={`flex items-center justify-center gap-1.5 rounded px-2 py-1.5 font-medium transition ${
+            activeTab === "ast"
+              ? "bg-[#161A21] text-[#2DD4BF] shadow-sm"
+              : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <GitBranch size={13} />
+          <span>AST</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("ssa")}
+          className={`flex items-center justify-center gap-1.5 rounded px-2 py-1.5 font-medium transition ${
+            activeTab === "ssa"
+              ? "bg-[#161A21] text-[#C084FC] shadow-sm"
+              : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Code2 size={13} />
+          <span>SSA IR</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("cfg")}
+          className={`flex items-center justify-center gap-1.5 rounded px-2 py-1.5 font-medium transition ${
+            activeTab === "cfg"
+              ? "bg-[#161A21] text-[#38BDF8] shadow-sm"
+              : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Network size={13} />
+          <span>CFG</span>
+        </button>
       </div>
 
-      <div className="flex-1 overflow-auto min-h-0">
-        {!result ? (
-          <div className="p-4 text-xs text-[var(--text-muted)]">
-            Open an <code>.aby</code> or <code>.abu</code> file to inspect its live Token Stream, AST, SSA, AbuyaMIR, .abyc, WAT, and LLVM IR.
-          </div>
-        ) : tab === "tokens" ? (
-          <div className="divide-y" style={{ borderColor: "var(--border-hairline)" }}>
-            {result.tokens.map((tok: TokenEntry, idx: number) => {
-              const sp = tok.morph.sourceSpan;
-              const tags: string[] = [];
-              if (tok.morph.ownershipMarker) tags.push(tok.morph.ownershipMarker);
-              if (tok.morph.atrClass) tags.push(`ATR:${tok.morph.atrClass}`);
-              if (tok.morph.toneMetadata) tags.push(`Tone:${tok.morph.toneMetadata}`);
-              if (tok.morph.effectMarker?.length) tags.push(`!{${tok.morph.effectMarker.join(",")}}`);
-              return (
-                <div
-                  key={`${idx}-${sp.line}-${sp.col}`}
-                  onClick={() =>
-                    onHighlightSpan({
-                      line: sp.line,
-                      col: sp.col,
-                      length: Math.max(1, tok.morph.lexeme.length),
-                    })
-                  }
-                  className="px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[var(--bg-surface-2)] cursor-pointer text-[11.5px] font-mono-code"
-                  style={{ borderColor: "var(--border-hairline)" }}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-[10px] w-11 shrink-0 text-[var(--text-muted)]">{tok.kind}</span>
-                    <span className="text-[var(--accent-primary)] font-medium truncate">
-                      {tok.morph.lexeme || tok.value}
-                    </span>
-                    <span className="text-[10.5px] text-[var(--text-secondary)] truncate">
-                      → {tok.morph.canonicalKeyword}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {tags.length > 0 && (
-                      <span className="text-[10px] text-[var(--status-warn)]">{tags.join(" · ")}</span>
-                    )}
-                    <span className="text-[10px] text-[var(--text-muted)]">
-                      {sp.line}:{sp.col}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : tab === "ast" ? (
-          <div className="p-2">
-            <div className="flex items-center justify-between px-1 pb-1.5 text-[11px] text-[var(--text-muted)]">
-              <span>Click any AST node to highlight its source span.</span>
-              <button
-                type="button"
-                onClick={() => setTab("neno")}
-                className="px-1.5 py-0.5 rounded text-[10px] font-mono-code bg-[var(--accent-subtle)] text-[var(--accent-primary)] hover:bg-[var(--accent-primary)] hover:text-white transition-colors cursor-pointer flex items-center gap-1"
-              >
-                <Eye className="w-3 h-3" />
-                <span>Neno Cards</span>
-              </button>
-            </div>
-            <AstTreeNode
-              label="ProgramAst"
-              node={result.ast}
-              focusedFunction={focusedFunction}
-              onSelectSpan={(sp) =>
-                onHighlightSpan({
-                  line: sp.line,
-                  col: sp.col,
-                  length: Math.max(1, sp.scalarEnd - sp.scalarStart),
-                })
-              }
-            />
-          </div>
-        ) : tab === "neno" ? (
-          <Neno
-            ast={result.ast}
-            onHighlightSpan={onHighlightSpan}
-            focusedFunction={focusedFunction}
-          />
-        ) : (
-          <div className="flex flex-col h-full min-h-0">
-            <div
-              className="flex flex-wrap items-center gap-1 p-2 border-b shrink-0"
-              style={{ borderColor: "var(--border-hairline)" }}
-            >
-              {(
-                [
-                  ["mir", "AbuyaMIR"],
-                  ["ssa", "SSA IR"],
-                  ["bytecode", ".abyc"],
-                  ["wat", "WASM WAT"],
-                  ["llvm", "LLVM IR"],
-                  ["svg", "CFG Graph"],
-                ] as const
-              ).map(([id, label]) => (
+      {/* Content */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {activeTab === "ast" && (
+          <div className="flex min-h-0 flex-1 flex-col">
+            {/* AST Action & Export Toolbar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1F242D] bg-[#161A21]/60 px-3 py-2">
+              <div className="inline-flex rounded border border-[#1F242D] bg-[#0A0D12] p-0.5 text-[11px]">
                 <button
-                  key={id}
                   type="button"
-                  onClick={() => setIrView(id)}
-                  className="px-2 py-0.5 rounded text-[11px] font-mono-code cursor-pointer transition-colors"
-                  style={{
-                    backgroundColor: irView === id ? "var(--accent-subtle)" : "var(--bg-surface-2)",
-                    color: irView === id ? "var(--accent-primary)" : "var(--text-secondary)",
-                  }}
+                  onClick={() => setAstViewMode("svg")}
+                  className={`rounded px-2 py-1 font-medium ${
+                    astViewMode === "svg" ? "bg-[#161A21] text-slate-100" : "text-slate-400 hover:text-slate-200"
+                  }`}
                 >
-                  {label}
+                  SVG
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setAstViewMode("tree")}
+                  className={`rounded px-2 py-1 font-medium ${
+                    astViewMode === "tree" ? "bg-[#161A21] text-slate-100" : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Tree
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAstViewMode("json")}
+                  className={`rounded px-2 py-1 font-medium ${
+                    astViewMode === "json" ? "bg-[#161A21] text-slate-100" : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  JSON
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="export-ast-json"
+                  disabled={!canExportJson}
+                  onClick={() => handleExportAst("json")}
+                  title="Download AST visualization as a JSON file"
+                  className="inline-flex items-center gap-1 rounded border border-[#1F242D] bg-[#0A0D12] px-2 py-1 text-[11px] font-medium text-amber-300 transition hover:border-amber-400/60 hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <FileJson size={12} />
+                  <span>JSON</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="export-ast-svg"
+                  disabled={!canExportSvg}
+                  onClick={() => handleExportAst("svg")}
+                  title="Download AST diagram as an SVG file"
+                  className="inline-flex items-center gap-1 rounded border border-teal-500/40 bg-teal-500/10 px-2 py-1 text-[11px] font-medium text-[#2DD4BF] transition hover:bg-teal-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ImageIcon size={12} />
+                  <span>SVG</span>
+                </button>
+              </div>
             </div>
 
-            {irView === "svg" ? (
-              <div className="p-2 overflow-auto flex-1 bg-white">
-                {result.ssaSvg ? (
-                  <div dangerouslySetInnerHTML={{ __html: result.ssaSvg }} />
-                ) : (
-                  <p className="text-xs text-slate-600 p-2">No SSA CFG available for the current buffer.</p>
-                )}
+            {exportNotice && (
+              <div
+                className={`border-b border-[#1F242D] px-3 py-1.5 text-[11px] ${
+                  exportNotice.isError ? "bg-rose-950/50 text-rose-300" : "bg-teal-950/40 text-teal-300"
+                }`}
+              >
+                {exportNotice.text}
               </div>
-            ) : (
-              <pre className="p-3 m-0 text-[11.5px] leading-[1.55] font-mono-code text-[var(--text-primary)] whitespace-pre overflow-auto flex-1">
-                {irContent}
-              </pre>
             )}
+
+            {astPayload?.tree && (
+              <div className="grid grid-cols-4 gap-1 border-b border-[#1F242D] bg-[#0A0D12]/60 px-3 py-1.5 font-mono text-[10px] text-slate-400">
+                <div>Nodes: {astPayload.tree.stats.totalNodes}</div>
+                <div>Depth: {astPayload.tree.stats.maxDepth}</div>
+                <div>Decls: {astPayload.tree.stats.declarations}</div>
+                <div>Exprs: {astPayload.tree.stats.expressions}</div>
+              </div>
+            )}
+
+            <div className="min-h-0 flex-1 overflow-auto p-2.5">
+              {!astPayload ? (
+                <div className="p-4 text-center text-xs text-slate-500">
+                  Write Abuya code or run Inspect to render the Abstract Syntax Tree.
+                </div>
+              ) : !astPayload.tree ? (
+                <pre className="rounded border border-rose-500/30 bg-rose-950/30 p-2.5 font-mono text-[11px] whitespace-pre-wrap text-rose-300">
+                  {astPayload.error || "Unable to construct AST visualization."}
+                </pre>
+              ) : astViewMode === "svg" ? (
+                <div
+                  className="overflow-auto rounded border border-[#1F242D] bg-[#020617] p-2"
+                  dangerouslySetInnerHTML={{ __html: astPayload.svg || "" }}
+                />
+              ) : astViewMode === "tree" ? (
+                <div className="rounded border border-[#1F242D] bg-[#0A0D12] py-1.5">
+                  <AstTreeNodeRow node={astPayload.tree.root} />
+                </div>
+              ) : (
+                <pre className="overflow-auto rounded border border-[#1F242D] bg-[#0A0D12] p-2.5 font-mono text-[11px] leading-relaxed text-amber-200/90">
+                  {prettyJsonPreview}
+                </pre>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === "ssa" && (
+          <div className="flex min-h-0 flex-1 flex-col">
+            {data?.ssaStats && (
+              <div className="flex flex-wrap gap-2 border-b border-[#1F242D] bg-[#161A21]/60 px-3 py-2 font-mono text-[10px] text-slate-300">
+                <span>Fns: {data.ssaStats.functions ?? 0}</span>
+                <span>Blocks: {data.ssaStats.blocks ?? 0}</span>
+                <span>Phis: {data.ssaStats.phis ?? 0}</span>
+                <span>GVN: {data.ssaStats.gvnRedundanciesEliminated ?? 0}</span>
+                <span>CopyProp: {data.ssaStats.copyPropagationsEliminated ?? 0}</span>
+                <span>DCE: {data.ssaStats.deadInstsRemoved ?? 0}</span>
+              </div>
+            )}
+            <div className="min-h-0 flex-1 overflow-auto p-2.5">
+              <pre className="rounded border border-[#1F242D] bg-[#0A0D12] p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-slate-200">
+                {data?.ssaText || data?.mirText || "SSA IR will appear after compiling valid source."}
+              </pre>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "cfg" && (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="flex items-center justify-between border-b border-[#1F242D] bg-[#161A21]/60 px-3 py-2">
+              <span className="text-[11px] font-medium text-slate-300">SSA Control-Flow Graph</span>
+              <button
+                type="button"
+                disabled={!data?.ssaDot}
+                onClick={handleDownloadSsaDot}
+                className="inline-flex items-center gap-1 rounded border border-[#1F242D] bg-[#0A0D12] px-2 py-1 text-[11px] font-medium text-sky-300 hover:border-sky-400/50 disabled:opacity-40"
+              >
+                <Download size={12} />
+                <span>DOT</span>
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto p-2.5">
+              {data?.ssaSvg ? (
+                <div
+                  className="overflow-auto rounded border border-[#1F242D] bg-[#020617] p-2"
+                  dangerouslySetInnerHTML={{ __html: data.ssaSvg }}
+                />
+              ) : (
+                <div className="p-4 text-center text-xs text-slate-500">
+                  Compile a valid Abuya function to inspect its SSA Control-Flow Graph.
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

@@ -1,286 +1,43 @@
 {
-  "meta": {
-    "name": "Abuya Dholuo Terminology & UI Translation Map",
-    "version": "1.0.0",
-    "description": "Authoritative bidirectional mapping from English UI placeholders and compiler diagnostics to authentic Dholuo language terminology."
-  },
   "ui": {
     "commands": {
-      "abuya.education": {
-        "title": "Yao Puonjruok Abuya (Educational Hub)",
-        "category": "Abuya",
-        "description": "Yao alwora mar puonjruok kod ranyisi"
-      },
-      "abuya.playground": {
-        "title": "Lok Piny Tugo (Interactive Playground)",
-        "category": "Abuya",
-        "description": "Chako kata loro piny tugo"
-      },
-      "abuya.emblem": {
-        "title": "Yao Studio mar Ranyisi 3D (Emblem)",
-        "category": "Abuya",
-        "description": "Ranyisi mar kite kod mbui 3D"
-      },
-      "abuya.run": {
-        "title": "Ring Fayil e Register VM",
-        "category": "Abuya",
-        "description": "Tiyo gi kodi mar Register VM"
-      },
-      "abuya.build": {
-        "title": "Ger Mwandu mar Chenro (Build Target)",
-        "category": "Abuya",
-        "description": "Chweyo mwandu mar bytecode, WASM kata LLVM"
-      },
-      "abuya.check": {
-        "title": "Rang Kido, Wuon-gik kod Timo (Check)",
-        "category": "Abuya",
-        "description": "Neno ka kido kod chik owinjore"
-      },
-      "abuya.format": {
-        "title": "Los Maber Ndiko mar Abuya (Format)",
-        "category": "Abuya",
-        "description": "Rieyo ndiko mar Abuya"
-      },
-      "abuya.autoFix": {
-        "title": "Rieko: Refactor & Auto-Fix Diagnostics",
-        "category": "Abuya",
-        "description": "Rieko ketho duto e ndiko mar sani (Refactor & Auto-Fix)"
-      },
-      "editor.collapseCursors": {
-        "title": "Dok: Return to Single Cursor (Collapse)",
-        "category": "Edit",
-        "description": "Dok kuonde achiel (Escape/Return to primary cursor)"
-      },
-      "file.openLocal": {
-        "title": "Yao Fayil, Mbui, kata .zip kuom Kompyuta…",
-        "category": "Fayil",
-        "description": "Kelo mwandu kuom kompyuta"
-      },
-      "file.save": {
-        "title": "Kano Fayil ma Tiyo (Save File)",
-        "category": "Fayil",
-        "description": "Kano lokruok duto"
-      },
-      "view.palette": {
-        "title": "Yao Buk mar Chik (Command Palette)",
-        "category": "Neno",
-        "description": "Yao chenro mar chik duto"
-      },
-      "view.quickOpen": {
-        "title": "Yao Fayil Mapiyo e Alwora (Quick Open)",
-        "category": "Neno",
-        "description": "Manyo fayil e alwora"
-      },
-      "view.split": {
-        "title": "Pog Alwora mar Ndiko Ariyo (Split View)",
-        "category": "Neno",
-        "description": "Neno fayil ariyo kanyachiel"
-      },
-      "view.inspector": {
-        "title": "Nyis: Display Pipeline Inspector & SSA IR",
-        "category": "Neno",
-        "description": "Nyiso rang'i mar yadh AST kod IR (Display Pipeline Inspector)"
-      },
-      "view.neno": {
-        "title": "Neno: Display AST Interactive Cards Visualizer",
-        "category": "Neno",
-        "description": "Nyiso kadi mag yadh AST e yo maber (Display AST Cards)"
-      },
-      "view.minimap": {
-        "title": "Lok Minimap mar Ndiko",
-        "category": "Neno",
-        "description": "Neno piny matin mar ndiko"
-      },
-      "view.sidebar": {
-        "title": "Lok Bath mar Tich (Sidebar)",
-        "category": "Neno",
-        "description": "Yao kata lor bath mar tich"
-      },
-      "view.console": {
-        "title": "Lok Tash kod Wuok (Bottom Console)",
-        "category": "Neno",
-        "description": "Neno tash kod gik mawuok"
-      },
-      "view.settings": {
-        "title": "Yao Chenro kod Gik Machiegni (Settings)",
-        "category": "Chenro",
-        "description": "Lok chenro kod bata mag kibodi"
-      },
-      "theme.obsidian": {
-        "title": "Kido: Obsidian (Chon)",
-        "category": "Chenro",
-        "description": "Kido mar mudho moloyo"
-      },
-      "theme.lolwe": {
-        "title": "Kido: Lolwe Dusk",
-        "category": "Chenro",
-        "description": "Kido mar Nam Lolwe"
-      },
-      "theme.daylight": {
-        "title": "Kido: Ler mar Chieng' (Daylight)",
-        "category": "Chenro",
-        "description": "Kido mar ler"
-      }
-    },
-    "categories": {
-      "Abuya": "Abuya",
-      "File": "Fayil",
-      "View": "Neno",
-      "Preferences": "Chenro",
-      "Plugin": "Tung' Tich"
+      "abuya.run": { "title": "Ring (Run Program)", "category": "Tich" },
+      "abuya.build": { "title": "Ger (Build Target)", "category": "Tich" },
+      "abuya.check": { "title": "Rang (Check Semantics)", "category": "Tich" },
+      "abuya.fmt": { "title": "Chan (Format Source)", "category": "Tich" },
+      "file.save": { "title": "Kano Fayil ma Tiyo (Save File)", "category": "Fayil" }
     },
     "notifications": {
       "saved_file": "Okan {path} maber",
-      "formatted_file": "Olosi {path} maber",
-      "format_failed": "Ketho e loso fayil",
-      "import_failed": "Ketho e kelo fayil",
-      "opened_single": "Oyaw {path}",
       "imported_multiple": "Okel fayil {count} e {target}",
-      "reset_shortcuts": "Odwok gik machiegni duto kaka ne gin chon",
-      "saved_playground": "Okan tugo e {path}",
-      "loaded_education": "Okelo puonjruok e editor: {file}",
-      "education_load_error": "Ketho e kelo puonjruok e editor",
-      "education_run_success": "Puonjruok oringo maber!",
-      "ready": "Oikore",
-      "compiling": "Loso chenro...",
-      "running": "Ringo...",
-      "all_clear": "Gik moko duto nitiere maber"
-    },
-    "actions": {
-      "refactor": "Rieko",
-      "return": "Dok",
-      "display": "Nyis",
-      "visualize": "Neno",
-      "run": "Ring",
-      "build": "Ger",
-      "check": "Rang",
-      "format": "Los Maber",
-      "save": "Kano",
-      "open": "Yao",
-      "close": "Lor",
-      "reset": "Dwok Chon",
-      "import": "Kel",
-      "export": "Gol",
-      "delete": "Keth / Gol",
-      "rename": "Lok Nying'",
-      "search": "Manyo",
-      "replace": "Loko",
-      "refresh": "Nyenyo"
-    },
-    "panels": {
-      "explorer": "Rang'i Fayil",
-      "search": "Manyo Alwora",
-      "git": "Lokruok mar Git",
-      "plugins": "Tung' Tich",
-      "education": "Puonjruok Abuya",
-      "settings": "Chenro mar Alwora",
-      "inspector": "Rang'i Yo mar Chenro",
-      "terminal": "Tash mar Bash",
-      "output": "Wuok mar Chenro",
-      "problems": "Ketho kod Siem"
+      "build_success": "Oger maber"
     }
   },
   "diagnostics": {
-    "severities": {
-      "error": { "dholuo": "Ketho", "gloss": "Fatal syntax, type, borrow or effect error" },
-      "warning": { "dholuo": "Siem", "gloss": "Linter advisory or non-fatal warning" },
-      "info": { "dholuo": "Ng'eyo", "gloss": "Informational compiler message" },
-      "hint": { "dholuo": "Paro", "gloss": "Actionable suggestion or fix" }
-    },
-    "kinds": {
-      "SyntaxError": { "dholuo": "Ketho mar Chik Ndiko", "description": "Grammar rule violation in source" },
-      "TypeError": { "dholuo": "Ketho mar Kido", "description": "Type system mismatch or invalid operand" },
-      "NameError": { "dholuo": "Ketho mar Nying'", "description": "Unresolved variable or function identifier" },
-      "BorrowError": { "dholuo": "Ketho mar Holo", "description": "Morphological ownership or borrow checker violation" },
-      "EffectError": { "dholuo": "Ketho mar Timo", "description": "Undeclared side effect or capability denial" },
-      "E_PURE_DHOLUO": { "dholuo": "Chik mar Dholuo Lilo", "description": "English keyword forbidden in pure Dholuo syntax" },
-      "ResolutionError": { "dholuo": "Ketho mar Manyo", "description": "Module or symbol lookup failure" },
-      "ParseError": { "dholuo": "Ketho mar Neno Wach", "description": "Unexpected token encountered during parsing" }
-    },
     "keywords": {
+      "let": "ket",
+      "const": "chik",
       "function": "tich",
       "fn": "tich",
-      "func": "tich",
-      "def": "tich",
-      "let": "ket",
-      "var": "ket",
-      "const": "chik",
+      "return": "dwoko",
       "if": "ka",
       "else": "to",
-      "elif": "to ka",
+      "elif": "to_ka",
       "while": "kinde",
       "for": "kuom",
       "in": "e",
-      "return": "dwoko",
-      "yield": "chiw_achiel",
-      "print": "nyis",
-      "println": "nyis",
-      "echo": "nyis",
       "break": "wuok",
       "continue": "dhi_nyime",
-      "true": "adier",
-      "false": "miriambo",
-      "null": "onge",
-      "nil": "onge",
-      "none": "onge",
+      "print": "nyis",
+      "type": "kido",
       "import": "kel",
-      "export": "chiw",
-      "match": "pimo",
-      "case": "kaka_ni",
-      "class": "kido_gik",
-      "struct": "kido_gik",
-      "interface": "chik_tich",
-      "try": "tem",
-      "catch": "kawo",
-      "finally": "gikone",
-      "throw": "goyo",
-      "async": "tich_machiegni",
-      "await": "rit_nyaka",
-      "spawn": "cwako_tich",
-      "join": "riwo_tich",
-      "chan": "yo_oro",
-      "send": "or_e_yo",
-      "recv": "yud_e_yo",
-      "close": "lor_yo",
-      "implements": "luwo_chik_mar",
-      "mutex": "kiful_tich",
-      "set": "kanyakla",
-      "list": "kwan_gik",
-      "map": "kano_gik",
-      "int": "namba_lilo",
-      "float": "ratong",
-      "string": "wach",
-      "bool": "adier_miriambo",
-      "boolean": "adier_miriambo",
-      "PENDING_FINALLY": "gikone",
-      "PENDING_MATCH": "pimo",
-      "PENDING_CASE": "kaka_ni",
-      "PENDING_CLASS": "kido_gik",
-      "PENDING_INTERFACE": "chik_tich",
-      "PENDING_SET": "kanyakla",
-      "PENDING_SPAWN": "cwako_tich",
-      "PENDING_JOIN": "riwo_tich",
-      "PENDING_CHAN": "yo_oro",
-      "PENDING_SEND": "or_e_yo",
-      "PENDING_RECV": "yud_e_yo",
-      "PENDING_CLOSE": "lor_yo",
-      "PENDING_IMPLEMENTS": "luwo_chik_mar"
-    },
-    "phrases": {
-      "English vocabulary": "Wach mar Dholuo ma ok oyie (English)",
-      "is strictly forbidden": "ok oyie kuom chik Abuya",
-      "Use Dholuo keyword": "Tii gi wach mar Dholuo",
-      "instead": "kar mano",
-      "Undefined variable": "Nying' mar kido ma ok ong'ere",
-      "Type mismatch": "Kido mag kwan ok owinjore",
-      "Unused variable": "Kido ma ok oti godo",
-      "Expected": "Ne ogene",
-      "Found": "Ne oyude",
-      "cannot borrow": "ok nyal holo",
-      "immutable variable": "kido ma ok lokre",
-      "as mutable": "kaka kido ma lokre",
-      "does not have capability": "onge gi thuolo mar timo",
-      "missing return statement": "onge dwoko kuom tich"
+      "as": "kaka",
+      "true": "adiera",
+      "false": "miriambo",
+      "and": "kod",
+      "or": "kata",
+      "not": "ok",
+      "yield": "chiw_achiel"
     }
   }
 }

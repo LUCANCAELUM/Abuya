@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { computeDominance, type DominanceInfo } from "./dominance.js";
 import type { AbuyaSsaBlock, AbuyaSsaFunction, AbuyaSsaModule, AbuyaSsaPhi } from "./ssa.js";
 
@@ -427,50 +429,91 @@ export function renderSsaGraphSvg(
   `.trim();
 }
 
+export interface SsaDotExportOptions {
+  title?: string;
+  showDomTree?: boolean;
+  highlightPhis?: boolean;
+}
+
+export interface SsaDotFileExportResult {
+  path: string;
+  dot: string;
+  bytesWritten: number;
+  functions: number;
+  blocks: number;
+  phis: number;
+}
+
+function sanitizeDotId(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9_]/g, "_");
+}
+
 /**
  * Generates Graphviz DOT representation of SSA functions, with basic blocks,
  * phi nodes, dominance frontiers, and flow edges.
  */
-export function renderSsaGraphDot(input: AbuyaSsaFunction | AbuyaSsaModule): string {
+export function renderSsaGraphDot(
+  input: AbuyaSsaFunction | AbuyaSsaModule,
+  options: SsaDotExportOptions = {},
+): string {
   const fns: AbuyaSsaFunction[] = "functions" in input ? input.functions : [input];
+  const highlightPhis = options.highlightPhis ?? true;
+  const showDomTree = options.showDomTree ?? false;
+  const graphLabel = options.title
+    ? `  labelloc="t"; label="${escapeXml(options.title)}"; fontcolor="#f8fafc"; fontsize=13;\n`
+    : "";
+
   const lines: string[] = [
     "digraph AbuyaSSA {",
-    "  graph [rankdir=TB, bgcolor=\"#020617\", fontname=\"monospace\"];",
-    "  node [shape=none, fontname=\"monospace\", fontsize=10, fontcolor=\"#e2e8f0\"];",
-    "  edge [fontname=\"monospace\", fontsize=9, fontcolor=\"#94a3b8\", color=\"#38bdf8\"];",
+    '  graph [rankdir=TB, bgcolor="#020617", fontname="monospace", pad="0.4", nodesep="0.5", ranksep="0.6"];',
+    ...(graphLabel ? [graphLabel.trimEnd()] : []),
+    '  node [shape=none, fontname="monospace", fontsize=10, fontcolor="#e2e8f0"];',
+    '  edge [fontname="monospace", fontsize=9, fontcolor="#94a3b8", color="#38bdf8"];',
   ];
 
-  for (const fn of fns) {
+  fns.forEach((fn, fnIdx) => {
     const graph = buildSsaVisualGraph(fn);
-    lines.push(`\n  subgraph cluster_${fn.name} {`);
-    lines.push(`    label = "fn ${fn.name}() [${graph.stats.blocks} blocks, ${graph.stats.phis} phis]";`);
+    const fnPrefix = `fn${fnIdx}_${sanitizeDotId(fn.name)}`;
+    const nodeId = (blockId: string) => `node_${fnPrefix}_${sanitizeDotId(blockId)}`;
+
+    lines.push(`\n  subgraph cluster_${fnPrefix} {`);
+    lines.push(`    label = "fn ${fn.name}(${fn.params.join(", ")}) [${graph.stats.blocks} blocks, ${graph.stats.phis} phis]";`);
     lines.push('    color = "#334155"; fontcolor = "#f8fafc"; style = "rounded";\n');
 
     for (const n of graph.nodes) {
-      const headerBg = n.isEntry ? "#0c4a6e" : n.phis.length > 0 ? "#78350f" : "#1e293b";
+      const hasPhis = n.phis.length > 0;
+      const headerBg = n.isEntry ? "#0c4a6e" : hasPhis && highlightPhis ? "#78350f" : "#1e293b";
+      const tableColor = hasPhis && highlightPhis ? "#f59e0b" : n.isEntry ? "#38bdf8" : "#475569";
       const dfText = n.dominanceFrontier.length > 0 ? `{${n.dominanceFrontier.join(", ")}}` : "∅";
       const idomText = n.idom ?? "none";
+      const phiBadge = hasPhis ? ` <font color="#fbbf24">[φ×${n.phis.length}]</font>` : "";
 
       const phiRows = n.phis
         .map(
           (p) =>
-            `<tr><td align="left" bgcolor="#451a03"><font color="#fbbf24"><b>φ ${p.dest} = [${p.incoming.map((i) => `${i.block}:${i.value}`).join(", ")}]</b></font></td></tr>`,
+            `<tr><td align="left" bgcolor="#451a03"><font color="#fbbf24"><b>φ ${escapeXml(p.dest)} = phi ${escapeXml(p.variable)} [${p.incoming.map((i) => `${escapeXml(i.block)}:${escapeXml(i.value)}`).join(", ")}]</b></font></td></tr>`,
         )
         .join("");
 
       const instRows = n.instructions
-        .slice(0, 15)
+        .slice(0, 20)
         .map((i) => {
           const lhs = i.dest ? `${i.dest} = ` : "";
-          return `<tr><td align="left"><font color="#94a3b8">${escapeXml(lhs + i.op + " " + i.details)}</font></td></tr>`;
+          return `<tr><td align="left"><font color="#94a3b8">${escapeXml(lhs + i.op + (i.details ? " " + i.details : ""))}</font></td></tr>`;
         })
         .join("");
 
-      lines.push(`    node_${n.id} [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" bgcolor="#0f172a" color="#475569">`);
-      lines.push(`      <tr><td bgcolor="${headerBg}" align="center"><font color="#f8fafc"><b>${n.id}</b></font> <font color="#94a3b8">(idom: ${idomText})</font></td></tr>`);
+      lines.push(
+        `    ${nodeId(n.id)} [label=<<table border="1" cellborder="0" cellspacing="0" cellpadding="4" bgcolor="#0f172a" color="${tableColor}">`,
+      );
+      lines.push(
+        `      <tr><td bgcolor="${headerBg}" align="center"><font color="#f8fafc"><b>${escapeXml(n.id)}</b></font>${phiBadge} <font color="#94a3b8">(idom: ${escapeXml(idomText)})</font></td></tr>`,
+      );
       if (phiRows) lines.push(phiRows);
       if (instRows) lines.push(instRows);
-      lines.push(`      <tr><td bgcolor="#0b1120" align="left"><font color="#64748b" point-size="8">DF: ${dfText} | depth: ${n.domDepth}</font></td></tr>`);
+      lines.push(
+        `      <tr><td bgcolor="#0b1120" align="left"><font color="#64748b" point-size="8">DF: ${escapeXml(dfText)} | depth: ${n.domDepth}</font></td></tr>`,
+      );
       lines.push("    </table>>];");
     }
 
@@ -484,15 +527,65 @@ export function renderSsaGraphDot(input: AbuyaSsaFunction | AbuyaSsaModule): str
               ? "#a855f7"
               : "#38bdf8";
       const style = e.kind === "loop_back" ? 'style="dashed", ' : "";
-      const label = e.label ? `label="${e.label}", ` : "";
-      lines.push(`    node_${e.from} -> node_${e.to} [${label}${style}color="${edgeColor}"];`);
+      const label = e.label ? `label="${escapeXml(e.label)}", ` : "";
+      lines.push(`    ${nodeId(e.from)} -> ${nodeId(e.to)} [${label}${style}color="${edgeColor}"];`);
+    }
+
+    if (showDomTree) {
+      for (const de of graph.domEdges) {
+        lines.push(
+          `    ${nodeId(de.from)} -> ${nodeId(de.to)} [label="idom", style="dotted", color="#818cf8", constraint="false"];`,
+        );
+      }
     }
 
     lines.push("  }");
-  }
+  });
 
   lines.push("}");
   return lines.join("\n");
+}
+
+/**
+ * Exports an SSA function or module as a formatted Graphviz DOT string for debugging.
+ */
+export function exportSsaToDot(
+  input: AbuyaSsaFunction | AbuyaSsaModule,
+  options: SsaDotExportOptions = {},
+): string {
+  return renderSsaGraphDot(input, options);
+}
+
+/**
+ * Exports the current SSA IR as a Graphviz DOT (.dot) file on disk,
+ * visualizing the control-flow graph and phi-node placement.
+ */
+export function exportSsaToDotFile(
+  input: AbuyaSsaFunction | AbuyaSsaModule,
+  outputPath: string,
+  options: SsaDotExportOptions = {},
+): SsaDotFileExportResult {
+  const fns: AbuyaSsaFunction[] = "functions" in input ? input.functions : [input];
+  const dot = renderSsaGraphDot(input, options);
+  const resolvedPath = path.resolve(outputPath);
+  fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+  fs.writeFileSync(resolvedPath, dot + "\n", "utf8");
+
+  let blocks = 0;
+  let phis = 0;
+  for (const fn of fns) {
+    blocks += fn.blocks.length;
+    for (const b of fn.blocks) phis += b.phis.length;
+  }
+
+  return {
+    path: resolvedPath,
+    dot,
+    bytesWritten: Buffer.byteLength(dot + "\n", "utf8"),
+    functions: fns.length,
+    blocks,
+    phis,
+  };
 }
 
 /**

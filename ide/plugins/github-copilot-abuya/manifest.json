@@ -1,7 +1,0 @@
-{
-  "id": "github-copilot-abuya",
-  "name": "GitHub Copilot & Abuya EBNF Indexer",
-  "version": "1.0.0",
-  "description": "Connects GitHub Copilot via API key/PAT, indexes workspace files, and pre-loads Abuya EBNF specification grammar rules for context-aware code completion.",
-  "main": "index.js"
-}
