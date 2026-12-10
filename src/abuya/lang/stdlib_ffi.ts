@@ -2938,6 +2938,15 @@ export class FfiRegistry {
     });
 
     this.register({
+      name: "lok_wach",
+      module: "core.text",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok gi moro amora obed Wach (convert to text).",
+      impl: ([v]) => ({ kind: "Str", value: toStr(v) }),
+    });
+
+    this.register({
       name: "kawo_wach",
       module: "core.text",
       effects: ["ler"],
@@ -2952,6 +2961,15 @@ export class FfiRegistry {
       effects: ["ler"],
       arity: 1,
       description: "Lok gi moro amora obed Namba64.",
+      impl: ([v]) => ({ kind: "Int", value: toBigInt(v) }),
+    });
+
+    this.register({
+      name: "lok_namba",
+      module: "core.namba",
+      effects: ["ler"],
+      arity: 1,
+      description: "Lok gi moro amora obed Namba64 (convert to number).",
       impl: ([v]) => ({ kind: "Int", value: toBigInt(v) }),
     });
 

@@ -376,6 +376,17 @@ static AbyValue exec_builtin(const char* callee, const AbyValue* args, size_t ar
         }
         return aby_val_unit();
     }
+    if (strcmp(callee, "lok_wach") == 0 || strcmp(callee, "wach") == 0 || strcmp(callee, "kawo_wach") == 0) {
+        if (argc < 1) return aby_val_str("");
+        char* s = aby_value_to_cstr(&args[0]);
+        AbyValue res = aby_val_str(s);
+        aby_rt_free(s);
+        return res;
+    }
+    if (strcmp(callee, "lok_namba") == 0 || strcmp(callee, "namba") == 0 || strcmp(callee, "kawo_namba") == 0) {
+        if (argc < 1) return aby_val_int(0);
+        return aby_val_int(val_as_int(&args[0]));
+    }
     if (strcmp(callee, "lany_piny") == 0 || strcmp(callee, "malloc") == 0) {
         return aby_val_int(0x2000);
     }

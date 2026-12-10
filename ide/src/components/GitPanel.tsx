@@ -111,6 +111,10 @@ export const GitPanel: React.FC<GitPanelProps> = ({ onRefreshWorkspace }) => {
   };
 
   const handleGitHubSync = async (action: "pull" | "push") => {
+    if (!remoteUrl.trim()) {
+      setStatusNotice("Please enter a GitHub repository remote URL (e.g. https://github.com/user/repo.git) first.");
+      return;
+    }
     setBusy(true);
     setStatusNotice(null);
     try {

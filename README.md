@@ -240,10 +240,13 @@ npm run build
 │   ├── ast.aby                 # AST node definitions in Dholuo
 │   ├── codegen.aby             # Bytecode emitter in Dholuo
 │   ├── compiler.aby            # Top-level driver in Dholuo
+│   ├── formatter.aby           # Pure Dholuo code formatter
 │   ├── lexer.aby               # Pure Dholuo lexer
 │   ├── parser.aby              # Pratt parser in Dholuo
 │   ├── sema.aby                # Type & effect checker in Dholuo
 │   └── artifacts/              # Verified stage1.abyc, stage2.abyc & manifest.json
+├── scripts/
+│   └── bootstrap.sh            # Self-hosting bootstrap verification script (I7)
 ├── docs/                       # Phase 1-8 architecture specs & BOOTSTRAPPING.md
 ├── examples/                   # Runnable pure Dholuo programs (.aby & .abu)
 │   ├── abuya_independent.aby   # Multi-domain pure Dholuo showcase

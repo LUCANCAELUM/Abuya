@@ -244,11 +244,12 @@ function runGit(rootDir: string, args: string[], timeoutMs = 8000): { ok: boolea
       cwd: rootDir,
       encoding: "utf8",
       timeout: timeoutMs,
+      stdio: ["pipe", "pipe", "pipe"],
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
     });
     return { ok: true, stdout, stderr: "" };
   } catch (err) {
-    const e = err as { stdout?: string; stderr?: string; message?: string };
+    const e = err as { stdout?: string | Buffer; stderr?: string | Buffer; message?: string };
     return {
       ok: false,
       stdout: e.stdout ? String(e.stdout) : "",
@@ -259,6 +260,21 @@ function runGit(rootDir: string, args: string[], timeoutMs = 8000): { ok: boolea
 
 function hasGitRepo(rootDir: string): boolean {
   return fs.existsSync(path.join(rootDir, ".git"));
+}
+
+export function getGitRemoteUrl(rootDir: string, remoteName = "origin"): string {
+  if (!hasGitRepo(rootDir)) return "";
+  const remList = runGit(rootDir, ["remote"]);
+  if (!remList.ok) return "";
+  const remotes = remList.stdout
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!remotes.includes(remoteName)) {
+    return "";
+  }
+  const rem = runGit(rootDir, ["remote", "get-url", remoteName]);
+  return rem.ok ? rem.stdout.trim() : "";
 }
 
 function scrubPatFromText(text: string, pat?: string): string {
@@ -311,8 +327,7 @@ export function createIdeRouter(rootDir: string): express.Router {
     if (gitInitialized) {
       const br = runGit(rootDir, ["rev-parse", "--abbrev-ref", "HEAD"]);
       if (br.ok) branch = br.stdout.trim();
-      const rem = runGit(rootDir, ["remote", "get-url", "origin"]);
-      if (rem.ok) remoteUrl = rem.stdout.trim();
+      remoteUrl = getGitRemoteUrl(rootDir, "origin");
     }
     res.status(200).json({
       rootName: path.basename(rootDir),
@@ -1005,8 +1020,7 @@ export function createIdeRouter(rootDir: string): express.Router {
 
     const br = runGit(rootDir, ["rev-parse", "--abbrev-ref", "HEAD"]);
     const branch = br.ok ? br.stdout.trim() : "main";
-    const rem = runGit(rootDir, ["remote", "get-url", "origin"]);
-    const remoteUrl = rem.ok ? rem.stdout.trim() : "";
+    const remoteUrl = getGitRemoteUrl(rootDir, "origin");
 
     const st = runGit(rootDir, ["status", "--porcelain"]);
     const files: GitStatusFile[] = [];
@@ -1147,16 +1161,22 @@ export function createIdeRouter(rootDir: string): express.Router {
     }
 
     if (remoteUrl) {
-      const existing = runGit(rootDir, ["remote", "get-url", "origin"]);
-      if (existing.ok) {
+      const remList = runGit(rootDir, ["remote"]);
+      const remotes = remList.ok
+        ? remList.stdout
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : [];
+      if (remotes.includes("origin")) {
         runGit(rootDir, ["remote", "set-url", "origin", remoteUrl]);
       } else {
         runGit(rootDir, ["remote", "add", "origin", remoteUrl]);
       }
     }
 
-    const activeRemote = runGit(rootDir, ["remote", "get-url", "origin"]);
-    if (!activeRemote.ok || !activeRemote.stdout.trim()) {
+    const activeRemoteUrl = getGitRemoteUrl(rootDir, "origin");
+    if (!activeRemoteUrl) {
       res.status(400).json({ ok: false, error: "No GitHub remote URL configured for 'origin'." });
       return;
     }
@@ -1177,7 +1197,7 @@ export function createIdeRouter(rootDir: string): express.Router {
       ok: syncRes.ok,
       action,
       branch,
-      remoteUrl: scrubPatFromText(activeRemote.stdout.trim(), token),
+      remoteUrl: scrubPatFromText(activeRemoteUrl, token),
       stdout: scrubPatFromText(syncRes.stdout, token),
       stderr: scrubPatFromText(syncRes.stderr, token),
     });

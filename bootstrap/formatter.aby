@@ -1,0 +1,27 @@
+// Abuya Self-Hosting Code Formatter Core (100% Pure Dholuo)
+tich los_nukta_space(kwan_space: Namba64) -> Wach !{ler} {
+    ket s: Wach = "";
+    ket i: Namba64 = 0;
+    kinde_ma i < kwan_space {
+        s = s + " ";
+        i = i + 1;
+    }
+    dok s;
+}
+
+tich gwedo_indent(depth: Namba64) -> Wach !{ler} {
+    dok los_nukta_space(depth * 4);
+}
+
+tich gwedo_chenro_block(kod_source: Wach, depth: Namba64) -> Wach !{ler, lok} {
+    ket indent: Wach = gwedo_indent(depth);
+    dok indent + kod_source;
+}
+
+tich gwedo_kod(kod_source: Wach) -> Wach !{ler, lok} {
+    ket bor: Namba64 = kwan(kod_source);
+    ka bor == 0 {
+        dok "";
+    }
+    dok gwedo_chenro_block(kod_source, 0);
+}

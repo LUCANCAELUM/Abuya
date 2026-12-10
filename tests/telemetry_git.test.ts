@@ -20,6 +20,16 @@ import {
   generateAbuyaCodeSnippet,
   generateTailwindHtml,
 } from "../ide/src/language/uiuxExport.js";
+import {
+  DEFAULT_KEYBINDINGS,
+  exportKeybindingsToJson,
+  findKeybindingConflicts,
+  getEffectiveKey,
+  importKeybindingsFromJson,
+  matchesKeybinding,
+  normalizeKeyboardEvent,
+} from "../ide/src/language/keybindingManager.js";
+import { getGitRemoteUrl } from "../src/ide/ideRoutes.js";
 
 test("Telemetry & Git 1: buildGitCommitGraph constructs lanes and parent edges cleanly", () => {
   const { nodes, laneCount } = buildGitCommitGraph([
@@ -330,7 +340,115 @@ tich __main__() -> Namba64 !{ler, nyis, neno} {
   assert.ok(out.includes("<main class="), "Expected exported HTML snippet to have <main>");
   assert.ok(out.includes("Hero Title"), "Expected component title in exported snippet");
 });
+test("Keybinding Customizer 13: normalizeKeyboardEvent, matchesKeybinding, and findKeybindingConflicts handle shortcuts cleanly", () => {
+  // Standalone modifier press returns null
+  assert.equal(normalizeKeyboardEvent({ key: "Control" } as KeyboardEvent), null);
+  assert.equal(normalizeKeyboardEvent({ key: "Shift" } as KeyboardEvent), null);
 
+  // Ctrl+S
+  const ctrlS = normalizeKeyboardEvent({
+    key: "s",
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+  } as KeyboardEvent);
+  assert.equal(ctrlS, "Ctrl+S");
 
+  // Shift+Alt+F
+  const formatKey = normalizeKeyboardEvent({
+    key: "f",
+    ctrlKey: false,
+    altKey: true,
+    shiftKey: true,
+    metaKey: false,
+  } as KeyboardEvent);
+  assert.equal(formatKey, "Alt+Shift+F");
 
+  // Function keys F5 and Shift+F11
+  const f5 = normalizeKeyboardEvent({ key: "F5" } as KeyboardEvent);
+  assert.equal(f5, "F5");
+
+  const shiftF11 = normalizeKeyboardEvent({
+    key: "F11",
+    shiftKey: true,
+  } as KeyboardEvent);
+  assert.equal(shiftF11, "Shift+F11");
+
+  // matchesKeybinding check
+  assert.equal(
+    matchesKeybinding("Ctrl+S", { key: "s", ctrlKey: true } as KeyboardEvent),
+    true,
+  );
+  assert.equal(
+    matchesKeybinding("F5", { key: "F5" } as KeyboardEvent),
+    true,
+  );
+  assert.equal(
+    matchesKeybinding("F5", { key: "F6" } as KeyboardEvent),
+    false,
+  );
+  assert.equal(
+    matchesKeybinding("Ctrl+K Z", { key: "z", ctrlKey: true } as KeyboardEvent),
+    false,
+    "Chords should not match single keypresses",
+  );
+
+  // Conflict detection
+  const testBindings = [
+    { ...DEFAULT_KEYBINDINGS[0], customKey: "Ctrl+D" },
+    { ...DEFAULT_KEYBINDINGS[1], customKey: "Ctrl+D" },
+  ];
+  const conflicts = findKeybindingConflicts(testBindings);
+  assert.ok(conflicts.has("ctrl+d"), "Expected conflict detected for duplicate shortcut 'Ctrl+D'");
+  assert.equal(conflicts.get("ctrl+d")?.length, 2);
+
+  // getEffectiveKey
+  assert.equal(getEffectiveKey(testBindings[0]), "Ctrl+D");
+  assert.equal(getEffectiveKey(DEFAULT_KEYBINDINGS[0]), "Ctrl+S");
+});
+
+test("Keybinding Customizer 14: exportKeybindingsToJson and importKeybindingsFromJson round-trip serialized shortcuts", () => {
+  const jsonExport = exportKeybindingsToJson(DEFAULT_KEYBINDINGS);
+  assert.ok(typeof jsonExport === "string");
+  const parsed = JSON.parse(jsonExport);
+  assert.ok(parsed["file.save"]);
+  assert.equal(parsed["file.save"].key, "Ctrl+S");
+  assert.equal(parsed["debug.run"].key, "F5");
+
+  // Import JSON customizations
+  const customPayload = JSON.stringify({
+    "file.save": "Ctrl+Alt+S",
+    "debug.run": { key: "F6" },
+  });
+
+  const { updated, count } = importKeybindingsFromJson(customPayload, DEFAULT_KEYBINDINGS);
+  assert.equal(count, 2, "Expected 2 keybindings updated from imported JSON");
+
+  const saveBinding = updated.find((b) => b.id === "file.save");
+  assert.ok(saveBinding);
+  assert.equal(saveBinding.customKey, "Ctrl+Alt+S");
+  assert.equal(getEffectiveKey(saveBinding), "Ctrl+Alt+S");
+
+  const runBinding = updated.find((b) => b.id === "debug.run");
+  assert.ok(runBinding);
+  assert.equal(runBinding.customKey, "F6");
+  assert.equal(getEffectiveKey(runBinding), "F6");
+});
+
+test("Git 15: getGitRemoteUrl safely queries origin remote without emitting unhandled errors", () => {
+  const rootDir = process.cwd();
+  // Safe query for configured origin
+  const url = getGitRemoteUrl(rootDir, "origin");
+  assert.ok(typeof url === "string");
+  assert.ok(url.includes("github.com/abuya-lang/abuya.git"));
+
+  // Safe query for nonexistent remote returns empty string without crashing or throwing
+  const nonExistent = getGitRemoteUrl(rootDir, "nonexistent_remote_xyz");
+  assert.equal(nonExistent, "");
+
+  // Safe query for non-git directory returns empty string
+  const fakeDir = path.join(rootDir, "language");
+  assert.equal(getGitRemoteUrl(fakeDir, "origin"), "");
+});
 
