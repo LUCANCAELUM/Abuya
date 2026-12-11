@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { buildGitCommitGraph } from "../ide/src/language/gitGraph.js";
@@ -30,6 +32,13 @@ import {
   normalizeKeyboardEvent,
 } from "../ide/src/language/keybindingManager.js";
 import { getGitRemoteUrl } from "../src/ide/ideRoutes.js";
+import {
+  BUILD_PROGRESS_STAGES,
+  RUN_PROGRESS_STAGES,
+  clampProgress,
+  getExecutionStages,
+  getStageForTick,
+} from "../ide/src/language/buildProgress.js";
 
 test("Telemetry & Git 1: buildGitCommitGraph constructs lanes and parent edges cleanly", () => {
   const { nodes, laneCount } = buildGitCommitGraph([
@@ -438,17 +447,49 @@ test("Keybinding Customizer 14: exportKeybindingsToJson and importKeybindingsFro
 
 test("Git 15: getGitRemoteUrl safely queries origin remote without emitting unhandled errors", () => {
   const rootDir = process.cwd();
-  // Safe query for configured origin
-  const url = getGitRemoteUrl(rootDir, "origin");
-  assert.ok(typeof url === "string");
-  assert.ok(url.includes("github.com/abuya-lang/abuya.git"));
+  const rootUrl = getGitRemoteUrl(rootDir, "origin");
+  assert.equal(typeof rootUrl, "string");
 
-  // Safe query for nonexistent remote returns empty string without crashing or throwing
-  const nonExistent = getGitRemoteUrl(rootDir, "nonexistent_remote_xyz");
-  assert.equal(nonExistent, "");
+  // Nonexistent remote returns empty string without throwing
+  assert.equal(getGitRemoteUrl(rootDir, "nonexistent_remote_xyz"), "");
 
-  // Safe query for non-git directory returns empty string
+  // Non-git directory returns empty string
   const fakeDir = path.join(rootDir, "language");
   assert.equal(getGitRemoteUrl(fakeDir, "origin"), "");
+
+  // Deterministic git repo with configured origin remote
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "abuya-git-test-"));
+  try {
+    execFileSync("git", ["init"], { cwd: tmpRepo, stdio: "pipe" });
+    assert.equal(getGitRemoteUrl(tmpRepo, "origin"), "");
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/abuya-lang/abuya.git"], {
+      cwd: tmpRepo,
+      stdio: "pipe",
+    });
+    assert.equal(getGitRemoteUrl(tmpRepo, "origin"), "https://github.com/abuya-lang/abuya.git");
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
 });
+
+test("UI 16: buildProgress tracks Ring (Run) and Ger compilation stages with bounded percentages", () => {
+  assert.equal(getExecutionStages("idle").length, 0);
+  assert.equal(getExecutionStages("running").length, RUN_PROGRESS_STAGES.length);
+  assert.equal(getExecutionStages("building").length, BUILD_PROGRESS_STAGES.length);
+
+  const run0 = getStageForTick("running", 0);
+  const runLast = getStageForTick("running", 99);
+  assert.ok(run0.percent > 0 && run0.percent < runLast.percent);
+  assert.ok(runLast.percent < 100);
+
+  const build0 = getStageForTick("building", 0);
+  const build2 = getStageForTick("building", 2);
+  assert.ok(build0.percent < build2.percent);
+  assert.equal(build2.label, "SSA IR Lowering");
+
+  assert.equal(clampProgress(-15), 0);
+  assert.equal(clampProgress(64.6), 65);
+  assert.equal(clampProgress(150), 100);
+});
+
 

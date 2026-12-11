@@ -15,6 +15,7 @@ import {
   GitBranch,
   Hammer,
   Keyboard,
+  Loader2,
   Play,
   RotateCcw,
   Save,
@@ -63,6 +64,11 @@ import {
   matchesKeybinding,
   type KeybindingDef,
 } from "./language/keybindingManager";
+import {
+  clampProgress,
+  getStageForTick,
+  type ExecutionAction,
+} from "./language/buildProgress";
 import type { TelemetrySamplePoint } from "./language/runtimeTelemetry";
 import { detectDesktopOs, extractAbuyaSymbols, flattenWorkspaceFiles } from "./language/vscodeHelpers";
 import {
@@ -130,7 +136,11 @@ export function App() {
   const [notificationsDrawerOpen, setNotificationsDrawerOpen] = useState(false);
 
   const [inspecting, setInspecting] = useState(false);
-  const [running, setRunning] = useState(false);
+  const [execAction, setExecAction] = useState<ExecutionAction>("idle");
+  const [execProgress, setExecProgress] = useState<number>(0);
+  const [execStageLabel, setExecStageLabel] = useState<string>("");
+  const execTimerRef = useRef<number | null>(null);
+  const running = execAction !== "idle";
   const [inspection, setInspection] = useState<
     (PipelineInspectionData & { diagnostics?: EditorDiagnosticItem[] }) | null
   >(null);
@@ -486,8 +496,48 @@ export function App() {
     }
   };
 
+  const beginExecutionProgress = useCallback((action: Exclude<ExecutionAction, "idle">) => {
+    if (execTimerRef.current !== null) {
+      window.clearInterval(execTimerRef.current);
+      execTimerRef.current = null;
+    }
+    let tick = 0;
+    const initial = getStageForTick(action, tick);
+    setExecAction(action);
+    setExecProgress(initial.percent);
+    setExecStageLabel(initial.label);
+
+    execTimerRef.current = window.setInterval(() => {
+      tick += 1;
+      const next = getStageForTick(action, tick);
+      setExecProgress(next.percent);
+      setExecStageLabel(next.label);
+    }, 170);
+  }, []);
+
+  const endExecutionProgress = useCallback(async () => {
+    if (execTimerRef.current !== null) {
+      window.clearInterval(execTimerRef.current);
+      execTimerRef.current = null;
+    }
+    setExecProgress(100);
+    setExecStageLabel("Done");
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 220));
+    setExecAction("idle");
+    setExecProgress(0);
+    setExecStageLabel("");
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (execTimerRef.current !== null) {
+        window.clearInterval(execTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleRun = async () => {
-    setRunning(true);
+    beginExecutionProgress("running");
     try {
       if (dirtyFiles[activeFile]) {
         await handleSave(activeFile, code);
@@ -529,12 +579,12 @@ export function App() {
         setInspectorTab("runtime");
       }
     } finally {
-      setRunning(false);
+      await endExecutionProgress();
     }
   };
 
   const handleBuildTarget = async () => {
-    setRunning(true);
+    beginExecutionProgress("building");
     try {
       const resp = await fetch("/api/abuya/run", {
         method: "POST",
@@ -557,7 +607,7 @@ export function App() {
       }
       setConsoleTab("output");
     } finally {
-      setRunning(false);
+      await endExecutionProgress();
     }
   };
 
@@ -1003,10 +1053,41 @@ export function App() {
             data-testid="toolbar-run"
             onClick={() => void handleRun()}
             disabled={running}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded bg-[#2DD4BF] px-2.5 py-1 text-xs font-semibold text-[#0A0D12] transition hover:bg-teal-300 disabled:opacity-50"
+            aria-busy={execAction === "running"}
+            data-progress={execAction === "running" ? clampProgress(execProgress) : undefined}
+            title={execAction === "running" ? `Ring: ${execStageLabel} (${clampProgress(execProgress)}%)` : "Compile & execute on Register VM (F5)"}
+            className={`relative inline-flex shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded px-2.5 py-1 text-xs font-semibold transition-all duration-200 ${
+              execAction === "running"
+                ? "abuya-btn-pulsing-run bg-[#2DD4BF] text-[#0A0D12] cursor-wait"
+                : running
+                  ? "bg-[#2DD4BF]/50 text-[#0A0D12] cursor-not-allowed"
+                  : "bg-[#2DD4BF] text-[#0A0D12] hover:bg-teal-300"
+            }`}
           >
-            <Play size={12} />
-            <span>{running ? "Running..." : "Ring (Run)"}</span>
+            {execAction === "running" ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <Play size={12} />
+            )}
+            <span>
+              {execAction === "running" ? `Ring · ${clampProgress(execProgress)}%` : "Ring (Run)"}
+            </span>
+            {execAction === "running" && (
+              <span
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={clampProgress(execProgress)}
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] overflow-hidden bg-[#0A0D12]/35"
+              >
+                <span
+                  className="abuya-btn-progress-fill relative block h-full bg-[#090E17]"
+                  style={{ width: `${clampProgress(execProgress)}%` }}
+                >
+                  <span className="abuya-btn-progress-shimmer absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/75 to-transparent" />
+                </span>
+              </span>
+            )}
           </button>
 
           <button
@@ -1014,10 +1095,41 @@ export function App() {
             data-testid="toolbar-build"
             onClick={() => void handleBuildTarget()}
             disabled={running}
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-[#1F242D] bg-[#161A21] px-2 py-1 text-xs text-slate-200 hover:border-slate-600"
+            aria-busy={execAction === "building"}
+            data-progress={execAction === "building" ? clampProgress(execProgress) : undefined}
+            title={execAction === "building" ? `Ger: ${execStageLabel} (${clampProgress(execProgress)}%)` : `Build ${target} target (Ctrl+Shift+B)`}
+            className={`relative inline-flex shrink-0 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded border px-2.5 py-1 text-xs transition-all duration-200 ${
+              execAction === "building"
+                ? "abuya-btn-pulsing-build border-sky-400/80 bg-[#101A28] text-sky-200 cursor-wait"
+                : running
+                  ? "border-[#1F242D] bg-[#161A21]/60 text-slate-500 cursor-not-allowed"
+                  : "border-[#1F242D] bg-[#161A21] text-slate-200 hover:border-slate-600"
+            }`}
           >
-            <Hammer size={12} />
-            <span>Ger</span>
+            {execAction === "building" ? (
+              <Loader2 size={12} className="animate-spin text-sky-400" />
+            ) : (
+              <Hammer size={12} />
+            )}
+            <span>
+              {execAction === "building" ? `Ger · ${clampProgress(execProgress)}%` : "Ger"}
+            </span>
+            {execAction === "building" && (
+              <span
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={clampProgress(execProgress)}
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] overflow-hidden bg-[#0A0D12]/70"
+              >
+                <span
+                  className="abuya-btn-progress-fill relative block h-full bg-gradient-to-r from-[#38BDF8] via-[#2DD4BF] to-[#F59E0B]"
+                  style={{ width: `${clampProgress(execProgress)}%` }}
+                >
+                  <span className="abuya-btn-progress-shimmer absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/80 to-transparent" />
+                </span>
+              </span>
+            )}
           </button>
 
           <button

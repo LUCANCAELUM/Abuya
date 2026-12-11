@@ -175,6 +175,53 @@ body,
   animation: abuya-slot-flash 450ms ease-out;
 }
 
+@keyframes abuya-ring-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(45, 212, 191, 0.52), 0 0 10px rgba(45, 212, 191, 0.25);
+    filter: brightness(1);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(45, 212, 191, 0), 0 0 18px rgba(45, 212, 191, 0.5);
+    filter: brightness(1.08);
+  }
+}
+
+@keyframes abuya-ger-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.45), 0 0 10px rgba(245, 158, 11, 0.2);
+    border-color: rgba(56, 189, 248, 0.7);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(56, 189, 248, 0), 0 0 16px rgba(56, 189, 248, 0.45);
+    border-color: rgba(45, 212, 191, 0.9);
+  }
+}
+
+@keyframes abuya-progress-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.abuya-btn-pulsing-run {
+  animation: abuya-ring-pulse 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.abuya-btn-pulsing-build {
+  animation: abuya-ger-pulse 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.abuya-btn-progress-fill {
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.abuya-btn-progress-shimmer {
+  animation: abuya-progress-shimmer 1.15s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .abuya-mem-svg,
   .abuya-mem-node,
@@ -188,8 +235,14 @@ body,
   .abuya-mem-frame-enter,
   .abuya-mem-heap-enter,
   .abuya-mem-heap-drop,
-  .abuya-mem-slot-changed {
+  .abuya-mem-slot-changed,
+  .abuya-btn-pulsing-run,
+  .abuya-btn-pulsing-build,
+  .abuya-btn-progress-fill,
+  .abuya-btn-progress-shimmer {
+    transition: none !important;
     animation: none !important;
   }
 }
+
 

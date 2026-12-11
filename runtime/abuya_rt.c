@@ -86,22 +86,24 @@ AbyValue aby_val_array(size_t initial_cap) {
     AbyValue v;
     memset(&v, 0, sizeof(v));
     v.kind = ABY_VAL_ARR;
-    v.as.arr.cap = initial_cap > 0 ? initial_cap : 4;
-    v.as.arr.len = 0;
-    v.as.arr.items = (AbyValue*)aby_rt_alloc(sizeof(AbyValue) * v.as.arr.cap);
+    v.as.arr = (AbyArray*)aby_rt_alloc(sizeof(AbyArray));
+    v.as.arr->cap = initial_cap > 0 ? initial_cap : 4;
+    v.as.arr->len = 0;
+    v.as.arr->items = (AbyValue*)aby_rt_alloc(sizeof(AbyValue) * v.as.arr->cap);
     return v;
 }
 
 void aby_array_push(AbyValue* arr, AbyValue item) {
-    if (!arr || arr->kind != ABY_VAL_ARR) return;
-    if (arr->as.arr.len >= arr->as.arr.cap) {
-        size_t next_cap = arr->as.arr.cap == 0 ? 4 : arr->as.arr.cap * 2;
-        AbyValue* next_items = (AbyValue*)realloc(arr->as.arr.items, sizeof(AbyValue) * next_cap);
+    if (!arr || arr->kind != ABY_VAL_ARR || !arr->as.arr) return;
+    AbyArray* a = arr->as.arr;
+    if (a->len >= a->cap) {
+        size_t next_cap = a->cap == 0 ? 4 : a->cap * 2;
+        AbyValue* next_items = (AbyValue*)realloc(a->items, sizeof(AbyValue) * next_cap);
         if (!next_items) exit(1);
-        arr->as.arr.items = next_items;
-        arr->as.arr.cap = next_cap;
+        a->items = next_items;
+        a->cap = next_cap;
     }
-    arr->as.arr.items[arr->as.arr.len++] = item;
+    a->items[a->len++] = item;
 }
 
 AbyValue aby_val_map(void) {
@@ -153,7 +155,7 @@ int aby_is_truthy(const AbyValue* v) {
         case ABY_VAL_INT: return v->as.i != 0;
         case ABY_VAL_FLOAT: return v->as.f != 0.0;
         case ABY_VAL_STR: return v->as.s && v->as.s[0] != '\0';
-        case ABY_VAL_ARR: return v->as.arr.len > 0;
+        case ABY_VAL_ARR: return v->as.arr && v->as.arr->len > 0;
         case ABY_VAL_MAP: return v->as.map.len > 0;
         case ABY_VAL_ADT: return v->as.adt.tag && (strcmp(v->as.adt.tag, "Yie") == 0 || strcmp(v->as.adt.tag, "Nitie") == 0);
         case ABY_VAL_UNIT:
@@ -182,11 +184,12 @@ char* aby_value_to_cstr(const AbyValue* v) {
         case ABY_VAL_STR:
             return aby_rt_strdup(v->as.s ? v->as.s : "");
         case ABY_VAL_ARR: {
-            size_t cap = 64 + v->as.arr.len * 16;
+            size_t alen = v->as.arr ? v->as.arr->len : 0;
+            size_t cap = 64 + alen * 16;
             char* out = (char*)aby_rt_alloc(cap);
             strcpy(out, "[");
-            for (size_t i = 0; i < v->as.arr.len; i++) {
-                char* elem = aby_value_to_cstr(&v->as.arr.items[i]);
+            for (size_t i = 0; i < alen; i++) {
+                char* elem = aby_value_to_cstr(&v->as.arr->items[i]);
                 size_t needed = strlen(out) + strlen(elem) + 8;
                 if (needed > cap) {
                     cap = needed * 2;

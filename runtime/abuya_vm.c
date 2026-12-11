@@ -332,8 +332,8 @@ static VmModule decode_module(const JsonNode* root) {
 }
 
 static const VmFunc* find_func(const VmModule* mod, const char* name) {
-    for (size_t i = 0; i < mod->funcCount; i++) {
-        if (strcmp(mod->funcs[i].name, name) == 0) return &mod->funcs[i];
+    for (size_t i = mod->funcCount; i > 0; i--) {
+        if (strcmp(mod->funcs[i - 1].name, name) == 0) return &mod->funcs[i - 1];
     }
     return NULL;
 }
@@ -355,7 +355,7 @@ static int64_t val_as_int(const AbyValue* v) {
 static AbyValue exec_builtin(const char* callee, const AbyValue* args, size_t argc) {
     if (strcmp(callee, "kwan") == 0 || strcmp(callee, "len") == 0 || strcmp(callee, "kar_wach") == 0 || strcmp(callee, "strlen") == 0) {
         if (argc < 1) return aby_val_int(0);
-        if (args[0].kind == ABY_VAL_ARR) return aby_val_int((int64_t)args[0].as.arr.len);
+        if (args[0].kind == ABY_VAL_ARR && args[0].as.arr) return aby_val_int((int64_t)args[0].as.arr->len);
         if (args[0].kind == ABY_VAL_MAP) return aby_val_int((int64_t)args[0].as.map.len);
         if (args[0].kind == ABY_VAL_STR && args[0].as.s) return aby_val_int((int64_t)strlen(args[0].as.s));
         return aby_val_int(0);
@@ -433,6 +433,26 @@ static AbyValue exec_builtin(const char* callee, const AbyValue* args, size_t ar
         AbyValue v = aby_val_str(rc);
         aby_rt_free(rc);
         return v;
+    }
+    if (strcmp(callee, "sim_betri") == 0) {
+        return aby_val_int(100);
+    }
+    if (strcmp(callee, "rieko_machiegni") == 0) {
+        if (argc < 2 || args[0].kind != ABY_VAL_ARR || args[1].kind != ABY_VAL_ARR || !args[0].as.arr || !args[1].as.arr) {
+            return aby_val_float(0.0);
+        }
+        size_t n = args[0].as.arr->len < args[1].as.arr->len ? args[0].as.arr->len : args[1].as.arr->len;
+        if (n == 0) return aby_val_float(0.0);
+        double dot = 0.0, magA = 0.0, magB = 0.0;
+        for (size_t i = 0; i < n; i++) {
+            double a = val_as_double(&args[0].as.arr->items[i]);
+            double b = val_as_double(&args[1].as.arr->items[i]);
+            dot += a * b;
+            magA += a * a;
+            magB += b * b;
+        }
+        if (magA == 0.0 || magB == 0.0) return aby_val_float(0.0);
+        return aby_val_float(dot / (sqrt(magA) * sqrt(magB)));
     }
     if (strcmp(callee, "nyis") == 0 || strcmp(callee, "nyis_luor") == 0) {
         for (size_t i = 0; i < argc; i++) {

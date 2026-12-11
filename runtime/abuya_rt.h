@@ -52,7 +52,7 @@ struct AbyValue {
         double f;
         int b;
         char* s;
-        AbyArray arr;
+        AbyArray* arr;
         AbyMap map;
         AbyAdt adt;
     } as;
