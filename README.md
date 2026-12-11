@@ -225,9 +225,9 @@ npm run abuya -- lsp
 ## 6. Getting Started
 
 ### Prerequisites
-* **Node.js 20+** (or compatible runtime with `tsx`)
-* **GCC / Clang** (optional, for `npm run build:native` C99 VM compilation)
-* **Modern Web Browser** (for Abuya Studio & WebGL 2.0 3D Emblem)
+* **Node.js 20+** (or compatible runtime with `tsx` for TypeScript compiler and IDE backend)
+* **GCC 12+ / Clang** (required for `npm run build:native` and `./scripts/bootstrap.sh` standalone C99 native VM compilation & differential execution)
+* **Modern Web Browser** (for Abuya Studio IDE & WebGL 2.0 3D Emblem)
 
 ### Installation & Running
 

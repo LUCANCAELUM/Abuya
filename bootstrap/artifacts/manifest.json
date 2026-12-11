@@ -7,12 +7,12 @@
   "stages": {
     "stage0": {
       "sizeBytes": 5002,
-      "durationMs": 44,
+      "durationMs": 49,
       "sha256": "8e0ca10034b4e9707bf2a5c6c4058b2894a18bf6298efd156f1704bd4372388a"
     },
     "stage1": {
       "sizeBytes": 5002,
-      "durationMs": 12,
+      "durationMs": 10,
       "sha256": "8e0ca10034b4e9707bf2a5c6c4058b2894a18bf6298efd156f1704bd4372388a"
     },
     "stage2": {
