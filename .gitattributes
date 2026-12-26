@@ -1,0 +1,4 @@
+# Temporary .gitattributes override for immediate repository highlighting
+*.aby linguist-language=Abuya
+*.abu linguist-language=Abuya
+syntaxes/abuya.tmLanguage.json linguist-vendored

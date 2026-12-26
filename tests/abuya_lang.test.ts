@@ -790,3 +790,61 @@ test("36. Puonjruok documentation items cover Dholuo syntax, types, capabilities
   }
 });
 
+test("37. Incremental compilation caching speeds up multi-file Abuya project rebuilds", async () => {
+  const { buildIncrementalAbuyaProject, clearIncrementalCompilationCache } = await import(
+    "../src/abuya/lang/pkg.js"
+  );
+  clearIncrementalCompilationCache();
+
+  const manifestToml = `
+[package]
+name = "cached-project"
+version = "0.1.0"
+edition = "2026"
+entry = "src/main.aby"
+targets = ["bytecode", "wasm"]
+
+[capabilities]
+allowed = ["ler", "nyis"]
+`;
+
+  const files = {
+    "src/main.aby": `
+tich __main__() -> Namba64 !{ler, nyis} {
+    ket x: Namba64 = 100;
+    nyis "Main cached run:", x;
+    dok x;
+}
+`,
+    "src/utils.aby": `
+tich helper() -> Namba64 !{ler} {
+    dok 42;
+}
+`,
+  };
+
+  // First build (cold cache)
+  const build1 = buildIncrementalAbuyaProject(files, "src/main.aby", manifestToml);
+  assert.strictEqual(build1.ok, true);
+  assert.strictEqual(build1.fromCache, false);
+
+  // Second build with identical files (hot cache)
+  const build2 = buildIncrementalAbuyaProject(files, "src/main.aby", manifestToml);
+  assert.strictEqual(build2.ok, true);
+  assert.strictEqual(build2.fromCache, true, "Second identical build must hit incremental compilation cache");
+
+  // Third build with modified file (cache invalidation)
+  const modifiedFiles = {
+    ...files,
+    "src/utils.aby": `
+tich helper() -> Namba64 !{ler} {
+    dok 99;
+}
+`,
+  };
+  const build3 = buildIncrementalAbuyaProject(modifiedFiles, "src/main.aby", manifestToml);
+  assert.strictEqual(build3.ok, true);
+  assert.strictEqual(build3.fromCache, false, "Modified files must invalidate incremental compilation cache");
+});
+
+

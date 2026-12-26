@@ -1,0 +1,7 @@
+// Puonjruok 1: Tich gi Nyis
+tich __main__() -> Namba64 !{ler, nyis} {
+    nyis "Ber, Joma Abuya! Tich ochako maber.";
+    ket duoko: Namba64 = 42;
+    nyis "Namba maber mar Abuya:", duoko;
+    dok duoko;
+}

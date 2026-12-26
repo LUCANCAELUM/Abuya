@@ -54,7 +54,7 @@ interface RuntimeInspectorProps {
   onRestart?: () => void;
 }
 
-type RuntimeSectionView = "all" | "scopes" | "memory" | "graph";
+type RuntimeSectionView = "all" | "scopes" | "memory" | "graph" | "stack" | "watch";
 
 function ownershipLabel(mode: "owned" | "borrow-shared" | "borrow-mut" | "value"): string {
   switch (mode) {
@@ -113,13 +113,15 @@ export const RuntimeInspector: React.FC<RuntimeInspectorProps> = ({
   const snapshots = trace?.snapshots ?? [];
   const defaultIdx = useMemo(() => findPeakActiveStepIndex(snapshots), [snapshots]);
   const [internalStepIdx, setInternalStepIdx] = useState<number>(defaultIdx);
-  const [sectionView, setSectionView] = useState<RuntimeSectionView>("all");
+  const [sectionView, setSectionView] = useState<RuntimeSectionView | "watch">("all");
   const [allocStatus, setAllocStatus] = useState<AllocationStatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [showTemps, setShowTemps] = useState<boolean>(false);
   const [watchVars, setWatchVars] = useState<string[]>([]);
   const [watchInput, setWatchInput] = useState<string>("");
   const [exportNotice, setExportNotice] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [watchExpressions, setWatchExpressions] = useState<string[]>(["x", "duoko", "higa"]);
+  const [newWatchInput, setNewWatchInput] = useState<string>("");
 
   const isControlled = controlledStepIdx !== undefined;
   const activeStepIdx = isControlled ? controlledStepIdx : internalStepIdx;
@@ -593,6 +595,24 @@ export const RuntimeInspector: React.FC<RuntimeInspectorProps> = ({
           >
             Graph
           </button>
+          <button
+            type="button"
+            onClick={() => setSectionView("stack")}
+            className={`whitespace-nowrap rounded px-2 py-0.5 font-medium ${
+              sectionView === "stack" ? "bg-[#161A21] text-purple-300" : "text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            Call Stack
+          </button>
+          <button
+            type="button"
+            onClick={() => setSectionView("watch")}
+            className={`whitespace-nowrap rounded px-2 py-0.5 font-medium ${
+              sectionView === "watch" ? "bg-[#161A21] text-amber-300" : "text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            Watch ({watchExpressions.length})
+          </button>
         </div>
 
         <button
@@ -651,6 +671,56 @@ export const RuntimeInspector: React.FC<RuntimeInspectorProps> = ({
           </section>
         )}
 
+        {(sectionView === "all" || sectionView === "stack") && (
+          <section aria-label="Call Stack Sub-Panel" className="space-y-2">
+            <div className="flex items-center justify-between px-0.5 text-[11px]">
+              <span className="font-medium text-slate-200">Call Stack ({currentSnap.scopes.length} frame{currentSnap.scopes.length === 1 ? "" : "s"})</span>
+              <span className="font-mono text-[10px] text-purple-300">Invocation Hierarchy</span>
+            </div>
+
+            {currentSnap.scopes.length === 0 ? (
+              <div className="rounded border border-[#1F242D] bg-[#0A0D12] px-3 py-3 text-center text-xs text-slate-500">
+                No active call frames at this step.
+              </div>
+            ) : (
+              <div className="overflow-hidden rounded border border-[#1F242D] bg-[#0A0D12]">
+                <div className="divide-y divide-[#1F242D]">
+                  {[...currentSnap.scopes].reverse().map((frame, revIdx) => {
+                    const isTopFrame = revIdx === 0;
+                    return (
+                      <div
+                        key={`stack-frame-${frame.frameId}`}
+                        className={`px-3 py-2.5 flex items-center justify-between text-xs font-mono transition ${
+                          isTopFrame ? "bg-purple-500/10 border-l-2 border-purple-400" : "hover:bg-[#161A21]/50"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#161A21] text-[10px] text-slate-400">
+                            {currentSnap.scopes.length - revIdx}
+                          </span>
+                          <div className="min-w-0 truncate">
+                            <div className={isTopFrame ? "font-bold text-[#2DD4BF]" : "font-semibold text-slate-200"}>
+                              {frame.fnName}()
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              depth {frame.depth} · line {frame.line} · ip {frame.ip}
+                            </div>
+                          </div>
+                        </div>
+
+                        {isTopFrame && (
+                          <span className="rounded bg-teal-500/15 px-2 py-0.5 text-[10px] font-semibold text-teal-300">
+                            Active Frame
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
         {(sectionView === "all" || sectionView === "scopes") && (
           <section aria-label="Pinned Variable Watch List" data-testid="runtime-watch-list" className="space-y-1.5">
             <div className="flex items-center justify-between px-0.5 text-[11px]">
@@ -947,6 +1017,122 @@ export const RuntimeInspector: React.FC<RuntimeInspectorProps> = ({
                         </td>
                       </tr>
                     ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {(sectionView === "all" || sectionView === "watch") && (
+          <section aria-label="Watch Variables Panel" className="space-y-2">
+            <div className="flex items-center justify-between px-0.5 text-[11px]">
+              <span className="font-medium text-slate-200">Watch Variables ({watchExpressions.length})</span>
+              <span className="font-mono text-[10px] text-slate-500">Real-time evaluation</span>
+            </div>
+
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={newWatchInput}
+                onChange={(e) => setNewWatchInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && newWatchInput.trim()) {
+                    e.preventDefault();
+                    const expr = newWatchInput.trim();
+                    if (!watchExpressions.includes(expr)) {
+                      setWatchExpressions((prev) => [...prev, expr]);
+                    }
+                    setNewWatchInput("");
+                  }
+                }}
+                placeholder="Add variable or expression to watch..."
+                className="flex-1 rounded border border-[#1F242D] bg-[#0A0D12] px-2 py-1 text-xs text-slate-200 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const expr = newWatchInput.trim();
+                  if (expr && !watchExpressions.includes(expr)) {
+                    setWatchExpressions((prev) => [...prev, expr]);
+                  }
+                  setNewWatchInput("");
+                }}
+                className="rounded border border-[#1F242D] bg-[#161A21] px-2.5 py-1 text-xs font-medium text-amber-300 hover:border-amber-400/60"
+              >
+                Add Watch
+              </button>
+            </div>
+
+            {watchExpressions.length === 0 ? (
+              <div className="rounded border border-[#1F242D] bg-[#0A0D12] px-3 py-3 text-center text-xs text-slate-500">
+                No watch expressions added. Type a variable name above to monitor its value across execution steps.
+              </div>
+            ) : (
+              <div className="overflow-hidden rounded border border-[#1F242D] bg-[#0A0D12]">
+                <table className="w-full border-collapse text-left font-mono text-[11px]">
+                  <thead>
+                    <tr className="border-b border-[#1F242D] bg-[#161A21]/60 text-[10px] text-slate-500">
+                      <th className="px-2.5 py-1 font-normal">Expression</th>
+                      <th className="px-2.5 py-1 text-right font-normal">Current Value</th>
+                      <th className="w-8 px-1 py-1 text-center font-normal">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#1F242D]/50">
+                    {watchExpressions.map((expr) => {
+                      let foundValue: string | null = null;
+                      let foundKind = "Str";
+                      let foundFrame = "";
+
+                      if (currentSnap) {
+                        for (const sc of currentSnap.scopes) {
+                          const v = sc.variables.find((x) => x.name === expr || x.register === expr);
+                          if (v) {
+                            foundValue = v.value;
+                            foundKind = v.kind;
+                            foundFrame = sc.fnName;
+                            break;
+                          }
+                        }
+                        if (foundValue === null && currentSnap.registers && currentSnap.registers[expr] !== undefined) {
+                          foundValue = currentSnap.registers[expr];
+                          foundFrame = currentSnap.fnName;
+                        }
+                        if (foundValue === null && currentSnap.temps && currentSnap.temps[expr] !== undefined) {
+                          foundValue = currentSnap.temps[expr];
+                          foundFrame = currentSnap.fnName;
+                        }
+                      }
+
+                      return (
+                        <tr key={expr} className="hover:bg-[#161A21]/40">
+                          <td className="px-2.5 py-1.5 align-top">
+                            <div className="font-semibold text-slate-100">{expr}</div>
+                            {foundFrame && (
+                              <div className="text-[9px] text-slate-500">in {foundFrame}</div>
+                            )}
+                          </td>
+                          <td
+                            className={`max-w-[180px] truncate px-2.5 py-1.5 text-right align-top tabular-nums ${
+                              foundValue !== null ? valueColorClass(foundKind) : "text-slate-500 italic"
+                            }`}
+                            title={foundValue !== null ? foundValue : "undefined"}
+                          >
+                            {foundValue !== null ? foundValue : "<undefined>"}
+                          </td>
+                          <td className="px-1 py-1.5 text-center align-top">
+                            <button
+                              type="button"
+                              onClick={() => setWatchExpressions((prev) => prev.filter((w) => w !== expr))}
+                              aria-label={`Remove watch ${expr}`}
+                              className="rounded p-1 text-slate-500 hover:text-rose-300"
+                            >
+                              <X size={12} />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

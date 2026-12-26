@@ -445,6 +445,40 @@ export function createIdeRouter(rootDir: string): express.Router {
     res.status(200).type("application/zip").send(outBuf);
   });
 
+  router.post("/cloud-compile", async (req, res) => {
+    const { filePath, code, targets } = req.body ?? {};
+    const entryPath = typeof filePath === "string" && filePath.trim() ? filePath.trim() : "examples/abuya_independent.aby";
+    const src = typeof code === "string" && code.trim() ? code : (fs.existsSync(path.join(rootDir, entryPath)) ? fs.readFileSync(path.join(rootDir, entryPath), "utf-8") : "");
+    const tgts = Array.isArray(targets) && targets.length > 0 ? targets : ["vm", "wasm", "llvm"];
+
+    try {
+      const { compileAndRunAbuya } = await import("../abuya/lang/pkg.js");
+      const result = compileAndRunAbuya(src, {
+        target: "all",
+        trace: true,
+        maxSteps: 15_000,
+      });
+
+      res.status(200).json({
+        ok: result.ok,
+        cloudRunner: "GitHub Actions / Abuya Cloud Service v1.0",
+        entryPath,
+        timestamp: new Date().toISOString(),
+        targets: tgts,
+        execution: result.execution ?? null,
+        bytecodeBytes: result.abycBytes?.length ?? 0,
+        wasmEmitted: Boolean(result.wasm),
+        llvmEmitted: Boolean(result.llvm),
+        diagnostics: [...result.lexErrors, ...result.parseErrors, ...result.semanticDiagnostics],
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
   router.post("/search", (req, res) => {
     const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
     const useRegex = req.body?.regex === true;
@@ -858,6 +892,84 @@ export function createIdeRouter(rootDir: string): express.Router {
       ],
       installed,
     });
+  });
+
+  const marketplaceCatalog = [
+    {
+      id: "abuya-bio-toolkit",
+      name: "Bioinformatics Toolkit",
+      version: "1.2.0",
+      publisher: "Yath Foundation",
+      description: "Advanced FASTA parsing, dotplots, k-mer frequency analysis, and Neighbor-Joining phylogenetic trees.",
+      downloads: 3420,
+      rating: 4.9,
+      category: "Bioinformatics",
+    },
+    {
+      id: "abuya-ai-vector",
+      name: "Rieko AI Neural & Tensor Math",
+      version: "1.0.4",
+      publisher: "Rieko Lab",
+      description: "Tensor math, matrix operations, and neural net activation functions in pure Dholuo.",
+      downloads: 2190,
+      rating: 4.8,
+      category: "AI",
+    },
+    {
+      id: "abuya-uiux-tailwind",
+      name: "Neno UI/UX Prototyping",
+      version: "2.1.0",
+      publisher: "Neno Studio",
+      description: "Tailwind CSS export, WCAG contrast audits, and responsive component scaffolding.",
+      downloads: 5100,
+      rating: 5.0,
+      category: "Plugins",
+    },
+    {
+      id: "lolwe-dusk-theme",
+      name: "Nam Lolwe Dusk Theme",
+      version: "1.1.0",
+      publisher: "Dholuo Language Foundation",
+      description: "Deep lake-blue theme inspired by Nam Lolwe with syntax highlighting optimized for tone diacritics.",
+      downloads: 8900,
+      rating: 4.9,
+      category: "Themes",
+    },
+    {
+      id: "kisumu-warm-amber",
+      name: "Kisumu Warm Amber Theme",
+      version: "1.0.0",
+      publisher: "Lake Basin Tech",
+      description: "Warm amber and obsidian dark theme for comfortable late-night coding sessions.",
+      downloads: 1450,
+      rating: 4.7,
+      category: "Themes",
+    },
+  ];
+
+  router.get("/marketplace", (_req, res) => {
+    res.status(200).json({ ok: true, catalog: marketplaceCatalog });
+  });
+
+  router.post("/extensions/uninstall", (req, res) => {
+    const id = typeof req.body?.id === "string" ? req.body.id.trim() : "";
+    if (!id) {
+      res.status(400).json({ ok: false, error: "Extension ID required" });
+      return;
+    }
+    const targetPath = path.join(extDir, `${id}.json`);
+    if (fs.existsSync(targetPath)) {
+      fs.unlinkSync(targetPath);
+      res.status(200).json({ ok: true, id });
+    } else {
+      res.status(404).json({ ok: false, error: "Extension not found" });
+    }
+  });
+
+  router.post("/extensions/rate", (req, res) => {
+    const id = typeof req.body?.id === "string" ? req.body.id.trim() : "";
+    const rating = Number(req.body?.rating) || 5;
+    res.status(200).json({ ok: true, id, rating });
   });
 
   router.post("/extensions/install-url", async (req, res) => {

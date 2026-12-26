@@ -1,0 +1,23 @@
+// Abuya Sample 2: Recursive Data Structures & Algebraic Pattern Matching (.aby)
+// Demonstrates Kido algebraic data types, pattern matching, and recursion.
+
+kido ListTree<T> = Node(T, ListTree<T>, ListTree<T>) | Nil;
+
+tisch sum_tree(tree: ListTree<Namba64>) -> Namba64 !{ler} {
+    nyiso tree {
+        Node(val, left, right) => val + sum_tree(left) + sum_tree(right),
+        Nil => 0
+    }
+}
+
+tisch __main__() -> Namba64 !{ler, nyis} {
+    chwech ^tree_data: ListTree<Namba64> = Node(
+        10,
+        Node(20, Nil, Nil),
+        Node(30, Nil, Nil)
+    );
+
+    chwech total: Namba64 = sum_tree(tree_data);
+    nyis "Total sum of tree nodes:", total;
+    dok total;
+}

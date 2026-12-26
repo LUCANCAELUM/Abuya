@@ -1,0 +1,9 @@
+Abuya:
+  type: programming
+  color: "#2DD4BF"
+  extensions:
+    - .aby
+    - .abu
+  tm_scope: source.abuya
+  ace_mode: text
+  language_id: 42091827

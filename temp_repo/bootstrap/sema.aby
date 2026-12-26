@@ -1,0 +1,17 @@
+// Abuya Self-Hosting Semantic & Effect Checker (100% Pure Dholuo)
+tich non_effect_oyie(eff: Wach) -> AdierMiriambo !{ler} {
+    ka eff == "ler" kata eff == "lok" kata eff == "nyis" kata eff == "yath" {
+        dok adiera;
+    }
+    ka eff == "neno" kata eff == "sim" kata eff == "mbui" kata eff == "kanyo" kata eff == "rieko" {
+        dok adiera;
+    }
+    dok miriambo;
+}
+
+tich chik_bor_sema(ast_summary: Wach) -> Duoko !{ler} {
+    ka kwan(ast_summary) == 0 {
+        dok Ketho("E_EMPTY_AST");
+    }
+    dok Yie(ast_summary);
+}

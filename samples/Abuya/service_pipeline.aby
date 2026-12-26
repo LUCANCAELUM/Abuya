@@ -1,0 +1,52 @@
+// Abuya Sample 1: Multi-Domain HTTP Service & Database Router (.aby)
+// Demonstrates functions, coroutines, effects, database persistence, and web routes.
+
+kido Duoko<T, E> = Yie(T) | Ketho(E);
+
+tich double_val(n: Namba64) -> Namba64 !{ler} {
+    dwoko n * 2;
+}
+
+tich accumulate_total(&!total: Namba64, delta: Namba64) -> Namba64 !{lok} {
+    chwech acc: Namba64 = total;
+    acc = acc + delta;
+    dwoko acc;
+}
+
+miyo generate_steps() -> Chiwruok<Namba64> !{ler} {
+    chiw_achiel 10;
+    chiw_achiel 20;
+    chiw_achiel 30;
+}
+
+tich run_service_pipeline(&label: Wach) -> Namba64 !{ler, lok, nyis, neno, sim, mbui, kanyo, rieko} {
+    chwech ^res: Duoko<Namba64, Wach> = Yie(21);
+    chwech doubled: Namba64 = nyiso res {
+        Yie(v) => v |> double_val(),
+        Ketho(err) => 0
+    };
+
+    chwech ^steps = generate_steps();
+    chwech count: Namba64 = 3;
+    chwech updated: Namba64 = accumulate_total(doubled, count);
+
+    // Multi-domain platform calls
+    neno_skirin("Skirin mar Abuya", "otieno");
+    neno_wach("Mhalo Abuya Studio!");
+    neno_kad("Tekinjia", "Multi-domain microservices");
+
+    sim_nyis_ot("Giko Tich", "App ochako maber");
+    ket bat: Namba64 = sim_betri();
+
+    kanyo_ket("mwandu", "user_1", "LuoDev");
+    mbui_yo("GET", "/api/status", "online");
+
+    ket simScore: Ratong64 = rieko_machiegni([1, 2, 3], [1, 2, 3]);
+    nyis label, updated, bat, simScore;
+
+    dok updated;
+}
+
+chwech ^title: Wach = "ABUYA v1.0.0";
+chwech final_score: Namba64 = run_service_pipeline(&title);
+nyis "Pipeline Result:", final_score;

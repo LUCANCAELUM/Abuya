@@ -1,0 +1,43 @@
+{
+  "ui": {
+    "commands": {
+      "abuya.run": { "title": "Ring (Run Program)", "category": "Tich" },
+      "abuya.build": { "title": "Ger (Build Target)", "category": "Tich" },
+      "abuya.check": { "title": "Rang (Check Semantics)", "category": "Tich" },
+      "abuya.fmt": { "title": "Chan (Format Source)", "category": "Tich" },
+      "file.save": { "title": "Kano Fayil ma Tiyo (Save File)", "category": "Fayil" }
+    },
+    "notifications": {
+      "saved_file": "Okan {path} maber",
+      "imported_multiple": "Okel fayil {count} e {target}",
+      "build_success": "Oger maber"
+    }
+  },
+  "diagnostics": {
+    "keywords": {
+      "let": "ket",
+      "const": "chik",
+      "function": "tich",
+      "fn": "tich",
+      "return": "dwoko",
+      "if": "ka",
+      "else": "to",
+      "elif": "to_ka",
+      "while": "kinde",
+      "for": "kuom",
+      "in": "e",
+      "break": "wuok",
+      "continue": "dhi_nyime",
+      "print": "nyis",
+      "type": "kido",
+      "import": "kel",
+      "as": "kaka",
+      "true": "adiera",
+      "false": "miriambo",
+      "and": "kod",
+      "or": "kata",
+      "not": "ok",
+      "yield": "chiw_achiel"
+    }
+  }
+}

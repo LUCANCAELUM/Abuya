@@ -1,0 +1,15 @@
+[workspace]
+members = [
+    "abuya-lexer",
+    "abuya-parser",
+    "abuya-hir",
+    "abuya-sema",
+    "abuya-mir",
+    "abuya-vm",
+    "abuya-llvm",
+    "abuya-wasm",
+    "abuya-rt",
+    "abuya-lsp",
+    "abuya-cli"
+]
+resolver = "2"

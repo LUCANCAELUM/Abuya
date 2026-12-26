@@ -1,0 +1,42 @@
+// Neno · UI/UX Design Module — Pure Dholuo Design System & Accessibility Engine (.aby)
+// Demonstrates design tokens, WCAG 2.1 contrast auditing, modular typography scaling,
+// responsive layout grids, component blueprints, UX screen flows, and live UI preview.
+
+tich __main__() -> Namba64 !{ler, lok, nyis, neno} {
+    ket kit_rangi: Wach = ui_rangi_kit("#0A0D12", "#E2E8F0", "#2DD4BF");
+    ket contrast_accent: Ratong64 = ui_contrast("#F472B6", "#0A0D12");
+    nyis "WCAG Rangi Kit:", kit_rangi, "| Accent Ratio:", contrast_accent;
+
+    ket tok_space: Wach = ui_token("space-md", "spacing", "16px");
+    ket tok_rad: Wach = ui_token("radius-lg", "radius", "12px");
+    ket tok_elev: Wach = ui_token("shadow-card", "elevation", "0 12px 32px rgba(0,0,0,0.45)");
+    nyis "Tokens:", tok_space, tok_rad, tok_elev;
+
+    ket scale: Chan = ui_type_scale(16, 1.25, "Inter, sans-serif");
+    nyis "Typography Scale (px):", scale;
+
+    ket grid_desktop: Wach = ui_grid("StudioShell", 12, 24, "desktop");
+    ket grid_mobile: Wach = ui_grid("MobileStack", 4, 12, "mobile");
+    nyis "Layout Grids:", grid_desktop, grid_mobile;
+
+    ket nav_comp: Wach = ui_component("TopNav", "nav", "sticky", "Abuya Design Workspace");
+    ket hero_comp: Wach = ui_component("HeroBanner", "hero", "obsidian", "Dholuo-First Component Studio");
+    ket cta_comp: Wach = ui_component("PrimaryCta", "button", "solid-teal", "Launch Prototype");
+    nyis "Components:", nav_comp, hero_comp, cta_comp;
+
+    ket flow_1: Wach = ui_flow("Onboarding", "Click Launch", "Workspace", "slide-left");
+    ket flow_2: Wach = ui_flow("Workspace", "Open Inspector", "ContrastAudit", "fade");
+    nyis "UX Flows:", flow_1, flow_2;
+
+    neno_skirin("Abuya Design System", "obsidian");
+    neno_wach("Neno UI/UX Design Tokens & Responsive Blueprint");
+    neno_kad("WCAG 2.1 Contrast", kit_rangi);
+    neno_baton("Export Tokens", "export_tokens");
+
+    ket score: Namba64 = ui_a11y_score();
+    ket report: Wach = ui_audit_report();
+    nyis "A11y Score:", score;
+    nyis report;
+
+    dok score;
+}

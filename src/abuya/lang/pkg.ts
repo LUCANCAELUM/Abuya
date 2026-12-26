@@ -371,11 +371,31 @@ export interface ProjectBuildArtifact {
   pipeline: AbuyaPipelineResult;
 }
 
-export function buildAbuyaProject(
+export interface IncrementalFileCacheEntry {
+  fileHash: string;
+  timestamp: number;
+  pipeline: AbuyaPipelineResult;
+}
+
+const compilationCache = new Map<string, IncrementalFileCacheEntry>();
+
+export function getIncrementalCompilationCacheStats(): { size: number; keys: string[] } {
+  return {
+    size: compilationCache.size,
+    keys: Array.from(compilationCache.keys()),
+  };
+}
+
+export function clearIncrementalCompilationCache(): void {
+  compilationCache.clear();
+}
+
+export function buildIncrementalAbuyaProject(
+  files: Record<string, string>,
+  entryFile: string,
   manifestSource: string,
-  entrySource: string,
   existingLock?: AbuyaLockfile,
-): ProjectBuildArtifact {
+): ProjectBuildArtifact & { fromCache: boolean } {
   const manifest = parseAbuyaToml(manifestSource);
   const lockfile = generateAbuyaLockfile(manifest);
   if (existingLock) {
@@ -384,18 +404,61 @@ export function buildAbuyaProject(
       throw new Error(check.reason);
     }
   }
-  const sourceSha256 = crypto.createHash("sha256").update(entrySource, "utf8").digest("hex");
+
+  const fileHashes: Record<string, string> = {};
+  let compositeHashInput = "";
+  const sortedFileNames = Object.keys(files).sort();
+  for (const fname of sortedFileNames) {
+    const content = files[fname] ?? "";
+    const h = crypto.createHash("sha256").update(content, "utf8").digest("hex");
+    fileHashes[fname] = h;
+    compositeHashInput += `${fname}:${h};`;
+  }
+  const projectHash = crypto.createHash("sha256").update(compositeHashInput, "utf8").digest("hex");
+
+  const cached = compilationCache.get(projectHash);
+  if (cached && cached.fileHash === projectHash) {
+    return {
+      ok: cached.pipeline.ok,
+      manifest,
+      lockfile,
+      sourceSha256: projectHash,
+      pipeline: cached.pipeline,
+      fromCache: true,
+    };
+  }
+
+  const entrySource = files[entryFile] ?? Object.values(files)[0] ?? "";
   const pipeline = compileAndRunAbuya(entrySource, {
     target: "all",
     capabilities: manifest.capabilities.allowed,
     optimize: true,
   });
 
-  return {
+  const artifact: ProjectBuildArtifact = {
     ok: pipeline.ok,
     manifest,
     lockfile,
-    sourceSha256,
+    sourceSha256: projectHash,
     pipeline,
   };
+
+  compilationCache.set(projectHash, {
+    fileHash: projectHash,
+    timestamp: Date.now(),
+    pipeline,
+  });
+
+  return {
+    ...artifact,
+    fromCache: false,
+  };
+}
+
+export function buildAbuyaProject(
+  manifestSource: string,
+  entrySource: string,
+  existingLock?: AbuyaLockfile,
+): ProjectBuildArtifact {
+  return buildIncrementalAbuyaProject({ "src/main.aby": entrySource }, "src/main.aby", manifestSource, existingLock);
 }

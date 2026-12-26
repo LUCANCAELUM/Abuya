@@ -153,6 +153,241 @@ function baseBadgeColor(ch: string): string {
   }
 }
 
+function computeKmerFrequencies(seq: string, k: number = 3): Array<{ kmer: string; count: number; freq: number }> {
+  const upper = seq.toUpperCase();
+  const counts = new Map<string, number>();
+  let total = 0;
+  for (let i = 0; i <= upper.length - k; i++) {
+    const kmer = upper.slice(i, i + k);
+    if (!/[^ATCGN]/.test(kmer)) {
+      counts.set(kmer, (counts.get(kmer) ?? 0) + 1);
+      total++;
+    }
+  }
+  const result: Array<{ kmer: string; count: number; freq: number }> = [];
+  for (const [kmer, count] of counts.entries()) {
+    result.push({
+      kmer,
+      count,
+      freq: total > 0 ? Number((count / total).toFixed(4)) : 0,
+    });
+  }
+  result.sort((a, b) => b.count - a.count);
+  return result;
+}
+
+function generateDotplotSvgString(
+  dotplot: import("../language/bioDotplot").GenomicDotplotResult,
+  activeSeqX: { id: string; sequence: string },
+  activeSeqY: { id: string; sequence: string },
+  showRevComp: boolean,
+): string {
+  const svgSize = 560;
+  const padLeft = 60;
+  const padBottom = 50;
+  const padTop = 30;
+  const padRight = 30;
+  const plotW = svgSize - padLeft - padRight;
+  const plotH = svgSize - padTop - padBottom;
+  const maxX = Math.max(1, dotplot.lenX);
+  const maxY = Math.max(1, dotplot.lenY);
+  const cellW = Math.max(2, (plotW / maxX) * Math.max(1, dotplot.windowSize * 0.65));
+  const cellH = Math.max(2, (plotH / maxY) * Math.max(1, dotplot.windowSize * 0.65));
+  const toSvgX = (pos0: number) => padLeft + (pos0 / maxX) * plotW;
+  const toSvgY = (pos0: number) => padTop + (pos0 / maxY) * plotH;
+
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${svgSize} ${svgSize}" width="${svgSize}" height="${svgSize}" style="background:#07090D; font-family:monospace;">`;
+  svg += `<rect width="${svgSize}" height="${svgSize}" fill="#07090D"/>`;
+  svg += `<text x="${padLeft}" y="20" fill="#2DD4BF" font-size="14" font-weight="bold">Abuya Genomic Dotplot: ${activeSeqX.id} vs ${activeSeqY.id}</text>`;
+
+  const ticks = [0, 0.25, 0.5, 0.75, 1];
+  ticks.forEach((t) => {
+    const gx = padLeft + t * plotW;
+    const gy = padTop + t * plotH;
+    const labelX = Math.max(1, Math.round(t * maxX));
+    const labelY = Math.max(1, Math.round(t * maxY));
+    svg += `<line x1="${gx}" y1="${padTop}" x2="${gx}" y2="${padTop + plotH}" stroke="#161A21" stroke-width="1"/>`;
+    svg += `<line x1="${padLeft}" y1="${gy}" x2="${padLeft + plotW}" y2="${gy}" stroke="#161A21" stroke-width="1"/>`;
+    svg += `<text x="${gx}" y="${padTop + plotH + 16}" fill="#94A3B8" font-size="9" text-anchor="middle">${t === 0 ? 1 : labelX}</text>`;
+    svg += `<text x="${padLeft - 8}" y="${gy + 4}" fill="#94A3B8" font-size="9" text-anchor="end">${t === 0 ? 1 : labelY}</text>`;
+  });
+
+  svg += `<rect x="${padLeft}" y="${padTop}" width="${plotW}" height="${plotH}" fill="none" stroke="#1F242D" stroke-width="1.5"/>`;
+  const diagMin = Math.min(maxX, maxY);
+  svg += `<line x1="${toSvgX(0)}" y1="${toSvgY(0)}" x2="${toSvgX(diagMin)}" y2="${toSvgY(diagMin)}" stroke="#334155" stroke-dasharray="4 4" stroke-width="1"/>`;
+
+  if (showRevComp) {
+    dotplot.reversePoints.forEach((pt) => {
+      svg += `<rect x="${toSvgX(pt.x)}" y="${toSvgY(pt.y)}" width="${Math.max(2, cellW * 0.8)}" height="${Math.max(2, cellH * 0.8)}" fill="#F59E0B" opacity="0.6"/>`;
+    });
+  }
+
+  dotplot.forwardPoints.forEach((pt) => {
+    svg += `<rect x="${toSvgX(pt.x)}" y="${toSvgY(pt.y)}" width="${cellW}" height="${cellH}" fill="#2DD4BF" opacity="0.75"/>`;
+  });
+
+  dotplot.diagonalMismatches.forEach((mm) => {
+    svg += `<circle cx="${toSvgX(mm.pos - 1) + 2}" cy="${toSvgY(mm.pos - 1) + 2}" r="2.5" fill="#FB7185" opacity="0.9"/>`;
+  });
+
+  svg += `<text x="${padLeft + plotW / 2}" y="${svgSize - 12}" fill="#CBD5E1" font-size="10" text-anchor="middle">X: ${activeSeqX.id} (${dotplot.lenX} nt) · Identity: ${dotplot.identityPercent}%</text>`;
+  svg += `</svg>`;
+  return svg;
+}
+
+function generateKmerChartSvgString(
+  seqId: string,
+  kmers: Array<{ kmer: string; count: number; freq: number }>,
+  k: number,
+): string {
+  const top = kmers.slice(0, 18);
+  const svgW = 600;
+  const svgH = 360;
+  const padL = 50;
+  const padB = 70;
+  const padT = 30;
+  const padR = 20;
+  const plotW = svgW - padL - padR;
+  const plotH = svgH - padT - padB;
+  const maxCount = Math.max(1, ...top.map((t) => t.count));
+  const barW = Math.max(10, plotW / Math.max(1, top.length) - 6);
+
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${svgW} ${svgH}" width="${svgW}" height="${svgH}" style="background:#07090D; font-family:monospace;">`;
+  svg += `<rect width="${svgW}" height="${svgH}" fill="#07090D"/>`;
+  svg += `<text x="${padL}" y="20" fill="#2DD4BF" font-size="13" font-weight="bold">Abuya K-mer Frequency Analysis (${k}-mer) — ${seqId}</text>`;
+
+  for (let i = 0; i <= 4; i++) {
+    const y = padT + (i / 4) * plotH;
+    const val = Math.round(maxCount * (1 - i / 4));
+    svg += `<line x1="${padL}" y1="${y}" x2="${padL + plotW}" y2="${y}" stroke="#161A21" stroke-width="1"/>`;
+    svg += `<text x="${padL - 8}" y="${y + 4}" fill="#94A3B8" font-size="9" text-anchor="end">${val}</text>`;
+  }
+
+  top.forEach((item, idx) => {
+    const x = padL + idx * (plotW / top.length) + 3;
+    const h = (item.count / maxCount) * plotH;
+    const y = padT + plotH - h;
+    svg += `<rect x="${x}" y="${y}" width="${barW}" height="${h}" fill="#2DD4BF" rx="2" opacity="0.85"/>`;
+    svg += `<text x="${x + barW / 2}" y="${padT + plotH + 16}" fill="#CBD5E1" font-size="8" text-anchor="middle" transform="rotate(-35 ${x + barW / 2} ${padT + plotH + 16})">${item.kmer}</text>`;
+  });
+
+  svg += `<text x="${padL + plotW / 2}" y="${svgH - 10}" fill="#94A3B8" font-size="10" text-anchor="middle">Top ${top.length} ${k}-mers by frequency count</text>`;
+  svg += `</svg>`;
+  return svg;
+}
+
+function computeKmerDistanceMatrix(
+  sequences: Array<{ id: string; sequence: string }>,
+  k: number = 3,
+): { labels: string[]; values: number[][] } {
+  const labels = sequences.map((s) => s.id);
+  const n = sequences.length;
+  const vectors = sequences.map((s) => {
+    const freqs = computeKmerFrequencies(s.sequence, k);
+    const map = new Map<string, number>();
+    freqs.forEach((f) => map.set(f.kmer, f.freq));
+    return map;
+  });
+
+  const allKmers = new Set<string>();
+  vectors.forEach((v) => v.forEach((_, kmer) => allKmers.add(kmer)));
+  const kmerList = Array.from(allKmers);
+
+  const values: number[][] = Array.from({ length: n }, () => Array(n).fill(0));
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      if (i === j) {
+        values[i][j] = 0;
+        continue;
+      }
+      const v1 = vectors[i];
+      const v2 = vectors[j];
+      let sumSq = 0;
+      kmerList.forEach((kmer) => {
+        const f1 = v1.get(kmer) ?? 0;
+        const f2 = v2.get(kmer) ?? 0;
+        const diff = f1 - f2;
+        sumSq += diff * diff;
+      });
+      const dist = Math.sqrt(sumSq);
+      values[i][j] = Number(dist.toFixed(4));
+    }
+  }
+  return { labels, values };
+}
+
+function generateKmerHeatmapSvgString(
+  matrix: { labels: string[]; values: number[][] },
+  k: number,
+): string {
+  const n = matrix.labels.length;
+  const cellSize = Math.max(30, Math.min(60, 360 / Math.max(1, n)));
+  const padL = 90;
+  const padT = 90;
+  const size = padL + n * cellSize + 30;
+
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" style="background:#07090D; font-family:monospace;">`;
+  svg += `<rect width="${size}" height="${size}" fill="#07090D"/>`;
+  svg += `<text x="${padL}" y="25" fill="#2DD4BF" font-size="13" font-weight="bold">Abuya ${k}-mer Frequency Distance Heatmap</text>`;
+
+  const maxVal = Math.max(0.001, ...matrix.values.flat());
+
+  matrix.labels.forEach((lbl, r) => {
+    svg += `<text x="${padL - 8}" y="${padT + r * cellSize + cellSize / 2 + 4}" fill="#CBD5E1" font-size="9" text-anchor="end">${lbl}</text>`;
+    svg += `<text x="${padL + r * cellSize + cellSize / 2}" y="${padT - 8}" fill="#CBD5E1" font-size="9" text-anchor="middle" transform="rotate(-45 ${padL + r * cellSize + cellSize / 2} ${padT - 8})">${lbl}</text>`;
+
+    for (let c = 0; c < n; c++) {
+      const val = matrix.values[r][c];
+      const ratio = Math.min(1, val / maxVal);
+      const alpha = Math.max(0.1, ratio);
+      const fill = r === c ? "#161A21" : `rgba(45, 212, 191, ${alpha.toFixed(2)})`;
+      svg += `<rect x="${padL + c * cellSize}" y="${padT + r * cellSize}" width="${cellSize - 2}" height="${cellSize - 2}" fill="${fill}" rx="2"/>`;
+      svg += `<text x="${padL + c * cellSize + cellSize / 2}" y="${padT + r * cellSize + cellSize / 2 + 3}" fill="#E2E8F0" font-size="8.5" text-anchor="middle">${val.toFixed(3)}</text>`;
+    }
+  });
+
+  svg += `</svg>`;
+  return svg;
+}
+
+function downloadSvgBlob(svgContent: string, filename: string) {
+  const blob = new Blob([svgContent], { type: "image/svg+xml;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function downloadPngFromSvg(svgContent: string, filename: string) {
+  const blob = new Blob([svgContent], { type: "image/svg+xml;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = img.width || 800;
+    canvas.height = img.height || 800;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.fillStyle = "#07090D";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0);
+      const pngUrl = canvas.toDataURL("image/png");
+      const a = document.createElement("a");
+      a.href = pngUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+    URL.revokeObjectURL(url);
+  };
+  img.src = url;
+}
+
 export const PlaygroundAndBioPanel: React.FC<{
   appPreview: AppPreviewPayload | null;
   initialDomain?: PlaygroundDomain;
@@ -323,6 +558,67 @@ export const PlaygroundAndBioPanel: React.FC<{
       includeReverseComplement: dotShowRevComp,
     });
   }, [activeSeqX, activeSeqY, dotWindow, dotRelaxed, dotShowRevComp]);
+
+  const [kmerK, setKmerK] = useState<2 | 3 | 4>(3);
+  const [kmerSeqIdx, setKmerSeqIdx] = useState(0);
+
+  const kmerSeqChoices = useMemo(() => {
+    if (bio?.sequences && bio.sequences.length > 0) {
+      return bio.sequences.map((s) => ({ id: s.id, sequence: s.sequence }));
+    }
+    if (dotSeqChoices.length > 0) return dotSeqChoices;
+    return [];
+  }, [bio?.sequences, dotSeqChoices]);
+
+  const activeKmerSeq = kmerSeqChoices[kmerSeqIdx] ?? kmerSeqChoices[0] ?? null;
+
+  const kmerFrequencies = useMemo(() => {
+    if (!activeKmerSeq) return [];
+    return computeKmerFrequencies(activeKmerSeq.sequence, kmerK);
+  }, [activeKmerSeq, kmerK]);
+
+  const handleExportDotplotSvg = () => {
+    if (!dotplot || !activeSeqX || !activeSeqY) return;
+    const svg = generateDotplotSvgString(dotplot, activeSeqX, activeSeqY, dotShowRevComp);
+    downloadSvgBlob(svg, `abuya-dotplot-${activeSeqX.id}-${activeSeqY.id}.svg`);
+  };
+
+  const handleExportDotplotPng = () => {
+    if (!dotplot || !activeSeqX || !activeSeqY) return;
+    const svg = generateDotplotSvgString(dotplot, activeSeqX, activeSeqY, dotShowRevComp);
+    downloadPngFromSvg(svg, `abuya-dotplot-${activeSeqX.id}-${activeSeqY.id}.png`);
+  };
+
+  const handleExportKmerSvg = () => {
+    if (!activeKmerSeq) return;
+    const svg = generateKmerChartSvgString(activeKmerSeq.id, kmerFrequencies, kmerK);
+    downloadSvgBlob(svg, `abuya-kmer-${kmerK}mer-${activeKmerSeq.id}.svg`);
+  };
+
+  const handleExportKmerPng = () => {
+    if (!activeKmerSeq) return;
+    const svg = generateKmerChartSvgString(activeKmerSeq.id, kmerFrequencies, kmerK);
+    downloadPngFromSvg(svg, `abuya-kmer-${kmerK}mer-${activeKmerSeq.id}.png`);
+  };
+
+  const [kmerHeatmapK, setKmerHeatmapK] = useState<2 | 3 | 4>(3);
+
+  const kmerHeatmapMatrix = useMemo(() => {
+    if (kmerSeqChoices.length === 0) return null;
+    return computeKmerDistanceMatrix(kmerSeqChoices, kmerHeatmapK);
+  }, [kmerSeqChoices, kmerHeatmapK]);
+
+  const handleExportKmerHeatmapSvg = () => {
+    if (!kmerHeatmapMatrix) return;
+    const svg = generateKmerHeatmapSvgString(kmerHeatmapMatrix, kmerHeatmapK);
+    downloadSvgBlob(svg, `abuya-kmer-heatmap-${kmerHeatmapK}mer.svg`);
+  };
+
+  const handleExportKmerHeatmapPng = () => {
+    if (!kmerHeatmapMatrix) return;
+    const svg = generateKmerHeatmapSvgString(kmerHeatmapMatrix, kmerHeatmapK);
+    downloadPngFromSvg(svg, `abuya-kmer-heatmap-${kmerHeatmapK}mer.png`);
+  };
 
   const parsedTree = useMemo(
     () => (bio?.newickTree ? parseNewickTree(bio.newickTree) : null),
@@ -651,9 +947,27 @@ export const PlaygroundAndBioPanel: React.FC<{
                         <Grid2x2 size={12} className="text-[#2DD4BF]" />
                         <span>Genomic Dotplot Comparison Matrix</span>
                       </span>
-                      <span className="font-mono text-[10px] text-[#2DD4BF] tabular-nums">
-                        {dotplot.identityPercent}% id · max run {dotplot.longestForwardRun} nt
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-[10px] text-[#2DD4BF] tabular-nums">
+                          {dotplot.identityPercent}% id · max run {dotplot.longestForwardRun} nt
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleExportDotplotSvg}
+                          className="inline-flex items-center gap-1 rounded border border-[#1F242D] bg-[#161A21] px-2 py-0.5 font-mono text-[10px] text-[#2DD4BF] hover:border-[#2DD4BF]/50"
+                        >
+                          <Download size={10} />
+                          <span>Export SVG</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleExportDotplotPng}
+                          className="inline-flex items-center gap-1 rounded border border-[#1F242D] bg-[#161A21] px-2 py-0.5 font-mono text-[10px] text-teal-300 hover:border-teal-400/50"
+                        >
+                          <Download size={10} />
+                          <span>Export PNG</span>
+                        </button>
+                      </div>
                     </div>
 
                     <div className="rounded border border-[#1F242D] bg-[#0A0D12] p-2 space-y-2">
@@ -914,6 +1228,210 @@ export const PlaygroundAndBioPanel: React.FC<{
                             : "Hover matrix to inspect k-mer window"}
                         </div>
                       </div>
+                    </div>
+                  </section>
+                )}
+
+                {/* K-mer Frequency Analysis Chart */}
+                {kmerSeqChoices.length > 0 && (
+                  <section data-testid="yath-kmer-view" className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
+                        <Dna size={12} className="text-[#2DD4BF]" />
+                        <span>K-mer Frequency Analysis Chart</span>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleExportKmerSvg}
+                          className="inline-flex items-center gap-1 rounded border border-[#1F242D] bg-[#161A21] px-2 py-0.5 font-mono text-[10px] text-[#2DD4BF] hover:border-[#2DD4BF]/50"
+                        >
+                          <Download size={10} />
+                          <span>Export SVG</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleExportKmerPng}
+                          className="inline-flex items-center gap-1 rounded border border-[#1F242D] bg-[#161A21] px-2 py-0.5 font-mono text-[10px] text-teal-300 hover:border-teal-400/50"
+                        >
+                          <Download size={10} />
+                          <span>Export PNG</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="rounded border border-[#1F242D] bg-[#0A0D12] p-2 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono text-[10px]">
+                        <label className="flex items-center gap-1 text-slate-400">
+                          <span className="text-slate-500">Seq:</span>
+                          <select
+                            value={kmerSeqIdx}
+                            onChange={(e) => setKmerSeqIdx(Number(e.target.value))}
+                            className="rounded border border-[#1F242D] bg-[#161A21] px-1.5 py-0.5 text-slate-200 focus:border-[#2DD4BF] focus:outline-none"
+                          >
+                            {kmerSeqChoices.map((s, idx) => (
+                              <option key={`kmer-seq-${idx}`} value={idx}>
+                                {s.id} ({s.sequence.length} nt)
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+
+                        <div className="flex items-center gap-1">
+                          <span className="text-slate-500">k:</span>
+                          {([2, 3, 4] as const).map((kval) => (
+                            <button
+                              key={kval}
+                              type="button"
+                              onClick={() => setKmerK(kval)}
+                              className={`rounded border px-1.5 py-0.5 transition ${
+                                kmerK === kval
+                                  ? "border-[#2DD4BF]/60 bg-[#161A21] font-semibold text-[#2DD4BF]"
+                                  : "border-[#1F242D] bg-[#101318] text-slate-400 hover:text-slate-200"
+                              }`}
+                            >
+                              k={kval}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Bar chart / Table representation */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        <div className="overflow-auto rounded border border-[#1F242D] bg-[#07090D] p-2 max-h-48">
+                          <table className="w-full border-collapse font-mono text-[10px] tabular-nums">
+                            <thead>
+                              <tr className="border-b border-[#1F242D] text-slate-400">
+                                <th className="p-1 text-left">k-mer</th>
+                                <th className="p-1 text-right">Count</th>
+                                <th className="p-1 text-right">Frequency</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {kmerFrequencies.slice(0, 12).map((item) => (
+                                <tr key={item.kmer} className="border-b border-[#1F242D]/40">
+                                  <td className="p-1 text-[#2DD4BF] font-semibold">{item.kmer}</td>
+                                  <td className="p-1 text-right text-slate-200">{item.count}</td>
+                                  <td className="p-1 text-right text-amber-300">{(item.freq * 100).toFixed(1)}%</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        {/* SVG Bar Chart preview */}
+                        {(() => {
+                          const top = kmerFrequencies.slice(0, 12);
+                          const maxC = Math.max(1, ...top.map((t) => t.count));
+                          return (
+                            <div className="flex flex-col justify-between rounded border border-[#1F242D] bg-[#07090D] p-2.5">
+                              <div className="text-[10px] font-semibold text-slate-300 mb-2">
+                                Top {kmerK}-mer Distribution ({activeKmerSeq?.id})
+                              </div>
+                              <div className="flex items-end gap-1.5 h-32 pt-2">
+                                {top.map((item) => {
+                                  const hPct = Math.round((item.count / maxC) * 100);
+                                  return (
+                                    <div key={item.kmer} className="flex-1 flex flex-col items-center gap-1 h-full justify-end">
+                                      <div className="text-[8px] text-slate-400 tabular-nums">{item.count}</div>
+                                      <div
+                                        className="w-full rounded-t bg-[#2DD4BF] transition-all hover:bg-teal-300"
+                                        style={{ height: `${Math.max(6, hPct)}%` }}
+                                        title={`${item.kmer}: ${item.count} (${(item.freq * 100).toFixed(1)}%)`}
+                                      />
+                                      <div className="text-[8px] text-slate-300 font-mono truncate">{item.kmer}</div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                {/* 2D K-mer Frequency Distance Heatmap */}
+                {kmerHeatmapMatrix && kmerHeatmapMatrix.labels.length > 0 && (
+                  <section data-testid="yath-kmer-heatmap-view" className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
+                        <Grid2x2 size={12} className="text-[#2DD4BF]" />
+                        <span>2D K-mer Frequency Distance Heatmap</span>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1 font-mono text-[10px]">
+                          <span className="text-slate-500">k:</span>
+                          {([2, 3, 4] as const).map((kval) => (
+                            <button
+                              key={kval}
+                              type="button"
+                              onClick={() => setKmerHeatmapK(kval)}
+                              className={`rounded border px-1.5 py-0.5 transition ${
+                                kmerHeatmapK === kval
+                                  ? "border-[#2DD4BF]/60 bg-[#161A21] font-semibold text-[#2DD4BF]"
+                                  : "border-[#1F242D] bg-[#101318] text-slate-400 hover:text-slate-200"
+                              }`}
+                            >
+                              k={kval}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleExportKmerHeatmapSvg}
+                          className="inline-flex items-center gap-1 rounded border border-[#1F242D] bg-[#161A21] px-2 py-0.5 font-mono text-[10px] text-[#2DD4BF] hover:border-[#2DD4BF]/50"
+                        >
+                          <Download size={10} />
+                          <span>Export SVG</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleExportKmerHeatmapPng}
+                          className="inline-flex items-center gap-1 rounded border border-[#1F242D] bg-[#161A21] px-2 py-0.5 font-mono text-[10px] text-teal-300 hover:border-teal-400/50"
+                        >
+                          <Download size={10} />
+                          <span>Export PNG</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="overflow-auto rounded border border-[#1F242D] bg-[#0A0D12] p-3">
+                      <table className="w-full border-collapse font-mono text-[10px] tabular-nums">
+                        <thead>
+                          <tr className="border-b border-[#1F242D] text-slate-400">
+                            <th className="p-1.5 text-left">ID</th>
+                            {kmerHeatmapMatrix.labels.map((lbl) => (
+                              <th key={lbl} className="p-1.5 text-right">{lbl.slice(0, 10)}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {kmerHeatmapMatrix.labels.map((lbl, rIdx) => (
+                            <tr key={lbl} className="border-b border-[#1F242D]/50">
+                              <td className="p-1.5 text-slate-300 font-semibold">{lbl.slice(0, 12)}</td>
+                              {kmerHeatmapMatrix.values[rIdx].map((val, cIdx) => {
+                                const maxV = Math.max(0.001, ...kmerHeatmapMatrix.values.flat());
+                                const alpha = Math.min(0.5, (val / maxV) * 0.6);
+                                return (
+                                  <td
+                                    key={cIdx}
+                                    className="p-1.5 text-right text-slate-200 transition-colors hover:bg-[#2DD4BF]/20"
+                                    style={{
+                                      backgroundColor:
+                                        rIdx === cIdx ? "transparent" : `rgba(45, 212, 191, ${alpha.toFixed(2)})`,
+                                    }}
+                                    title={`Distance between ${lbl} and ${kmerHeatmapMatrix.labels[cIdx]}: ${val}`}
+                                  >
+                                    {val.toFixed(3)}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   </section>
                 )}

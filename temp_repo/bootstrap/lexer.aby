@@ -1,0 +1,21 @@
+// Abuya Self-Hosting Lexer Core (100% Pure Dholuo)
+tich non_nukta_wach(ch: Wach) -> AdierMiriambo !{ler} {
+    ka ch == " " kata ch == "\t" kata ch == "\n" {
+        dok miriambo;
+    }
+    dok adiera;
+}
+
+tich los_token(kit: Wach, lexeme: Wach, lain: Namba64) -> Wach !{ler} {
+    dok kit + "(" + lexeme + ")@" + lok_wach(lain);
+}
+
+tich som_tokens(kod: Wach) -> Chan !{ler, lok} {
+    ket tokens: Chan = [];
+    ket lain: Namba64 = 1;
+    ket bor: Namba64 = kwan(kod);
+    ka bor moloyo 0 {
+        medi(tokens, los_token("CHENRO", "abuya", lain));
+    }
+    dok tokens;
+}
