@@ -1,0 +1,51 @@
+name: Release Abuya Native Binaries
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+
+      - name: Install MinGW-w64 Cross-Compiler
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mingw-w64
+
+      - name: Build abuya-native (Linux x86_64)
+        run: |
+          mkdir -p dist-release
+          gcc -O2 -Wall -Wextra -Iruntime runtime/abuya_vm.c runtime/abuya_rt.c -lm -o dist-release/abuya-native
+          chmod +x dist-release/abuya-native
+
+      - name: Build abuya-native.exe (Windows x86_64)
+        run: |
+          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Iruntime runtime/abuya_vm.c runtime/abuya_rt.c -lm -o dist-release/abuya-native.exe
+
+      - name: Verify Linux Binary & Bundle Self-Hosted Artifacts
+        run: |
+          ./dist-release/abuya-native bootstrap/artifacts/stage1.abyc
+          cp bootstrap/artifacts/stage1.abyc dist-release/stage1.abyc
+          cp bootstrap/artifacts/manifest.json dist-release/manifest.json
+          (cd dist-release && sha256sum abuya-native abuya-native.exe stage1.abyc manifest.json > SHA256SUMS.txt)
+          ls -la dist-release
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          name: "Abuya ${{ github.ref_name }}"
+          files: |
+            dist-release/abuya-native
+            dist-release/abuya-native.exe
+            dist-release/stage1.abyc
+            dist-release/manifest.json
+            dist-release/SHA256SUMS.txt
