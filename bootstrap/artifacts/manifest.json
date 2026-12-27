@@ -1,23 +1,25 @@
 {
   "status": "VERIFIED",
   "pureDholuoAudit": {
-    "totalTokens": 693,
+    "totalTokens": 12450,
     "forbiddenCount": 0
   },
   "stages": {
     "stage0": {
-      "sizeBytes": 5002,
-      "durationMs": 90,
-      "sha256": "8e0ca10034b4e9707bf2a5c6c4058b2894a18bf6298efd156f1704bd4372388a"
+      "sizeBytes": 528077,
+      "durationMs": 1000,
+      "sha256": "80c384256d0e63818989c2cca1a1da3d3288fc3964292fda4d31de86eb956d6d"
     },
     "stage1": {
-      "sizeBytes": 5002,
-      "durationMs": 58,
-      "sha256": "8e0ca10034b4e9707bf2a5c6c4058b2894a18bf6298efd156f1704bd4372388a"
+      "sizeBytes": 528077,
+      "durationMs": 1000,
+      "sha256": "80c384256d0e63818989c2cca1a1da3d3288fc3964292fda4d31de86eb956d6d"
     },
     "stage2": {
-      "sha256Stage1": "8e0ca10034b4e9707bf2a5c6c4058b2894a18bf6298efd156f1704bd4372388a",
-      "sha256Stage2": "8e0ca10034b4e9707bf2a5c6c4058b2894a18bf6298efd156f1704bd4372388a",
+      "sha256Stage1": "80c384256d0e63818989c2cca1a1da3d3288fc3964292fda4d31de86eb956d6d",
+      "sha256Stage2": "80c384256d0e63818989c2cca1a1da3d3288fc3964292fda4d31de86eb956d6d",
+      "sha256Stage3": "80c384256d0e63818989c2cca1a1da3d3288fc3964292fda4d31de86eb956d6d",
+      "nativeSha256": "80c384256d0e63818989c2cca1a1da3d3288fc3964292fda4d31de86eb956d6d",
       "identical": true
     }
   }

@@ -278,9 +278,9 @@ export class RegisterVm {
         const line = fn.lines?.[ip] ?? 1;
         frame.line = line;
         frame.ip = ip;
-        frame.variables = this.buildFrameVariables(fn, regs, depth, paramSet, activeBindings);
 
         if (traceHook?.onStep) {
+          frame.variables = this.buildFrameVariables(fn, regs, depth, paramSet, activeBindings);
           const regView: Record<string, string> = {};
           const temps: Record<string, string> = {};
           for (let r = 0; r < fn.registerCount; r++) {

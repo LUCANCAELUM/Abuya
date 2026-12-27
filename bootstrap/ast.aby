@@ -1,6 +1,6 @@
 // Abuya Self-Hosting AST Representation (100% Pure Dholuo)
 kido KidoAST =
-    | ASTChenro(Wach)
+    ASTChenro(Wach)
     | ASTTich(Wach, Chan, Wach)
     | ASTKet(Wach, Wach)
     | ASTNyis(Wach)
