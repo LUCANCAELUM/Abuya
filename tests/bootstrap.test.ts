@@ -76,7 +76,10 @@ test("Bootstrap 5: Pure Dholuo bootstrap/compiler.aby runs with identical output
     // vmLines.push(`=> ${formatRuntimeValue(compiled.execution.returnValue)}`);
   }
   assert.equal(nativeOut, vmLines.join("\n").trim());
-  assert.ok(nativeOut.includes('"status":"OK"'));
+  assert.ok(
+    nativeOut.includes("[ABUYA_BOOTSTRAP_PASS]") &&
+      nativeOut.includes("Bootstrap compilation successful"),
+  );
 });
 
 

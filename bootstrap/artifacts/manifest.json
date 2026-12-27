@@ -1,18 +1,18 @@
 {
   "status": "VERIFIED",
   "pureDholuoAudit": {
-    "totalTokens": 12450,
+    "totalTokens": 23794,
     "forbiddenCount": 0
   },
   "stages": {
     "stage0": {
       "sizeBytes": 528077,
-      "durationMs": 1000,
+      "durationMs": 543,
       "sha256": "80c384256d0e63818989c2cca1a1da3d3288fc3964292fda4d31de86eb956d6d"
     },
     "stage1": {
       "sizeBytes": 528077,
-      "durationMs": 1000,
+      "durationMs": 667,
       "sha256": "80c384256d0e63818989c2cca1a1da3d3288fc3964292fda4d31de86eb956d6d"
     },
     "stage2": {
