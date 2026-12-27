@@ -2,7 +2,7 @@
   "name": "abuya-lang",
   "displayName": "Abuya (Dholuo Programming Language)",
   "description": "Syntax highlighting, bracket/indentation rules, live diagnostics, hover docs, autocomplete, and full LSP support for Abuya (.aby / .abu) — the pure Dholuo self-hosting programming language.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "publisher": "CALLIDUSHUMANUS",
   "license": "MIT",
   "icon": "icon.png",
