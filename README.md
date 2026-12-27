@@ -129,13 +129,13 @@ Abuya maintains **1,000+ implemented Dholuo keywords, operators, and vocabulary 
 
 ### Fixed-Point Bootstrap & C99 Native Runtime
 
-Compiler modules in `bootstrap/*.aby` (`lexer.aby`, `parser.aby`, `sema.aby`, `ast.aby`, `codegen.aby`, `formatter.aby`, `compiler.aby`) are written in **100% pure Dholuo** with zero borrowed English keywords (`693` audited tokens, `0` foreign keywords):
+Compiler modules in `bootstrap/*.aby` (`lexer.aby`, `parser.aby`, `sema.aby`, `ast.aby`, `codegen.aby`, `formatter.aby`, `compiler.aby`) are written in **100% pure Dholuo** with zero borrowed English keywords (**`23,794` audited tokens, `0` foreign keywords**). The self-hosted compiler (`bootstrap/compiler.aby`, 71 compiled functions) executes natively on the standalone C99 Register VM (`abuya-native` / `abuya-native.exe`) with **zero Node.js or Python runtime dependency** and achieves byte-for-byte fixed-point identity across **Stage 1 == Stage 2 == Stage 3** (`528,077` bytes each, SHA-256 `80c384256d0e63818989c2cca1a1da3d3288fc3964292fda4d31de86eb956d6d`):
 
 ```bash
 # Run full Stage 0 -> Stage 1 == Stage 2 fixed-point, C99 native compile, differential check & ldd audit
 ./scripts/bootstrap.sh
 
-# Run TypeScript bootstrap fixed-point & manifest generator
+# Run TypeScript bootstrap fixed-point & manifest generator (uses abuya-native when present)
 npm run bootstrap
 
 # Audit bootstrap sources only
@@ -146,9 +146,18 @@ npm run build:native
 
 # Execute compiled .abyc bytecode natively without Node.js or Python
 ./bootstrap/artifacts/abuya-native bootstrap/artifacts/stage1.abyc
+
+# Self-compile bootstrap/compiler.aby directly on the standalone native VM (Linux / Windows)
+./bootstrap/artifacts/abuya-native bootstrap/artifacts/stage1.abyc bootstrap/compiler.aby bootstrap/artifacts/stage2.abyc
+# Windows x86_64:
+./bootstrap/artifacts/abuya-native.exe bootstrap/artifacts/stage1.abyc bootstrap/compiler.aby bootstrap/artifacts/stage2.abyc
 ```
 
-Verified outputs are recorded in `bootstrap/artifacts/manifest.json` alongside `stage1.abyc` and `stage2.abyc`.
+Verified outputs are recorded in `bootstrap/artifacts/manifest.json` (`"status": "VERIFIED"`) alongside `stage1.abyc`, `stage2.abyc`, `abuya-native` (Linux ELF), and `abuya-native.exe` (Windows x86_64 PE).
+
+The standalone C99 runtime (`runtime/abuya_rt.h`, `runtime/abuya_rt.c`, `runtime/abuya_vm.c`) implements in-memory allocations, FNV-1a hash maps, string/array/ADT operations, file I/O, `@yath` bioinformatics (`yath_gc`, `yath_p_bor`, `yath_som_fasta`, `yath_nj`), `@neno` contrast checking (`ui_contrast`), and direct `.abyc` execution for `ring`/`run`, `ger`/`build`, `rang`/`check`, `chan`/`fmt`, and `chako`/`bootstrap`. The pure Dholuo compiler (`bootstrap/compiler.aby`) also includes emitters for `.abyc`, C99, LLVM IR (`dho_emit_llvm`), WAT (`dho_emit_wat`), WASM bytes (`dho_emit_wasm_bytes`), and source formatting (`dho_format_source`).
+
+> **Note:** On `src/abuya/bootstrap.ts`, `runBootstrapPipeline` automatically executes Stage 1 and Stage 2 on `abuya-native` (or `abuya-native.exe` on Windows) when available, falling back to the TypeScript `RegisterVm` otherwise. The GitHub Actions workflow (`.github/workflows/abuya_cloud_ci.yml`) compiles `abuya-native` cleanly with `gcc` on `ubuntu-latest` before running the full test suite and production build.
 
 ### Language Independence Scorecard (I1–I9)
 
@@ -158,10 +167,10 @@ Verified outputs are recorded in `bootstrap/artifacts/manifest.json` alongside `
 | **I2. Single Compiler Core** | **Verified** | Unified pipeline (`lexer.ts -> parser.ts -> sema.ts -> mir.ts`) + pure Dholuo `bootstrap/*.aby` |
 | **I3. Unified IR Multi-Backend** | **Verified** | Bytecode VM, C99 `abuya-native`, WebAssembly (`WebAssembly.compile`), LLVM IR (`DRAFT` native linking) |
 | **I4. Shared Playground Core** | **Verified** | Web IDE & CLI execute against the exact same compiler/VM core via `/api/abuya/*` |
-| **I5. Standalone C99 Runtime** | **Verified** | `runtime/abuya_vm.c` + `abuya_rt.c` compiled with `gcc -O2`; `ldd` shows only `libc`/`libm` |
+| **I5. Standalone C99 Runtime** | **Verified** | `runtime/abuya_vm.c` + `abuya_rt.c` compiled with `gcc -O2` into `abuya-native` (Linux ELF) and `abuya-native.exe` (Windows x86_64 PE); `ldd` shows only `libc`/`libm` |
 | **I6. Unified `abuya` Toolchain** | **Verified** | `run`/`ring`, `check`/`rang`, `build`/`ger`, `fmt`/`chan`, `lint`/`ndik`, `test`/`pim`, `repl`, `lsp`, `bootstrap` |
-| **I7. Self-Hosting Bootstrap** | **Verified** | `./scripts/bootstrap.sh` verifies `stage1.abyc == stage2.abyc` and `compiler.aby` differential parity |
-| **I8. Reproducible Builds** | **Verified** | Identical SHA-256 digests (`8e0ca10034b4e970...`) across repeated `Stage 0`/`Stage 1`/`Stage 2` builds |
+| **I7. Self-Hosting Bootstrap** | **Verified** | `./bootstrap/artifacts/abuya-native` compiles `bootstrap/compiler.aby` (71 functions) across Stage 1 → Stage 2 → Stage 3 with exact differential parity |
+| **I8. Reproducible Builds** | **Verified** | Byte-for-byte identical SHA-256 digests (`80c384256d0e63818989c2cca1a1da3d3288fc3964292fda4d31de86eb956d6d`, `528,077` bytes) across `stage1.abyc`, `stage2.abyc`, and `stage3.abyc` |
 | **I9. Legacy Isolation** | **Verified** | Standalone `.abyc` binaries execute on `abuya-native` without Node/Python at runtime |
 
 > **Host Toolchain Verification Boundary:** `gcc 12.2.0` and `node v22.23.5` are active and verified in this environment. External native LLVM/WASM CLI binaries (`clang`, `llvm-as`, `opt`, `lli`, `wasmtime`, `rustc`) are not installed on this host, so external LLVM native assembly execution remains marked **DRAFT** while `.wasm` bytecode validates directly via Node's `WebAssembly.compile` and native execution is verified via `abuya-native`.
@@ -225,8 +234,8 @@ npm run abuya -- lsp
 ## 6. Getting Started
 
 ### Prerequisites
-* **Node.js 20+** (or compatible runtime with `tsx` for TypeScript compiler and IDE backend)
-* **GCC 12+ / Clang** (required for `npm run build:native` and `./scripts/bootstrap.sh` standalone C99 native VM compilation & differential execution)
+* **Node.js 22+** (or compatible runtime with `tsx` for TypeScript compiler, CI, and IDE backend)
+* **GCC 12+ / MinGW-w64 / Clang** (required for `npm run build:native`, Windows cross-builds, and `./scripts/bootstrap.sh` standalone C99 native VM compilation)
 * **Modern Web Browser** (for Abuya Studio IDE & WebGL 2.0 3D Emblem)
 
 ### Installation & Running
@@ -235,7 +244,7 @@ npm run abuya -- lsp
 # 1. Install dependencies
 npm install
 
-# 2. Run all test suites (49 tests across 5 test files)
+# 2. Run all test suites (50 tests across 5 test files)
 npm test
 
 # 3. Typecheck compiler, IDE, and Electron targets
@@ -268,7 +277,7 @@ npm run build
 │   ├── lexer.aby               # Pure Dholuo lexer
 │   ├── parser.aby              # Pratt parser in Dholuo
 │   ├── sema.aby                # Type & effect checker in Dholuo
-│   └── artifacts/              # Verified stage1.abyc, stage2.abyc & manifest.json
+│   └── artifacts/              # Verified stage1.abyc, stage2.abyc, abuya-native(.exe) & manifest.json
 ├── scripts/
 │   └── bootstrap.sh            # Self-hosting bootstrap verification script (I7)
 ├── docs/                       # Phase 1-8 architecture specs & BOOTSTRAPPING.md
@@ -311,11 +320,11 @@ npm run lint
 ./scripts/bootstrap.sh
 ```
 
-Currently verified across **49 passing tests in 5 suites**:
+Currently verified across **50 passing tests in 5 suites**:
 * `tests/abuya_lang.test.ts`: SSA copy propagation, pure Dholuo vocabulary, 1,000+ keywords/operators, 200+ stdlib methods, C FFI execution, `E_PURE_DHOLUO` enforcement, AST SVG/JSON export, syntax highlighter classification, step debugger + memory allocation graphs, **Lolwe-Dusk** theme token rules, and **Puonjruok** snippet tokenization.
 * `tests/abuya_lexer.test.ts`: Canonical keyword tokenization, `+ATR`/`-ATR` allomorphs, NFD-to-NFC normalization, tonal metadata, Unicode/IPA identifiers, ownership sigils, and byte/grapheme spans.
 * `tests/bioinformatics.test.ts`: FASTA parsing, GC%, RNA transcription, reverse complement, $p$-distance matrices, Neighbor-Joining Newick synthesis, `!{yath}` capability enforcement, and genomic dotplots.
-* `tests/bootstrap.test.ts`: Zero-foreign-keyword audit across `bootstrap/*.aby` (7 modules, 693 tokens), deterministic `Stage 1 == Stage 2` `.abyc` SHA-256 verification, `scripts/bootstrap.sh` check, and exact differential parity between TypeScript `RegisterVm` and the standalone C99 `abuya-native` binary.
+* `tests/bootstrap.test.ts`: Zero-foreign-keyword audit across `bootstrap/*.aby` (7 modules, `23,794` pure Dholuo tokens), deterministic `Stage 1 == Stage 2 == Stage 3` `.abyc` SHA-256 verification (`80c38425...`), `scripts/bootstrap.sh` check, exact differential parity between TypeScript `RegisterVm` and the standalone C99 `abuya-native` binary, and `bootstrap/compiler.aby` self-host verification (`[ABUYA_BOOTSTRAP_PASS]`).
 * `tests/telemetry_git.test.ts`: Git commit lane graphs, safe remote origin handling, process telemetry aggregation, Monaco folding ranges, document symbols, WASM `__main__` compilation, `ndik` linting, OS detection, `!{neno}` WCAG/Tailwind UI/UX export, Keybinding Customizer shortcuts/conflicts/JSON round-trip, and `buildProgress` stage progression.
 
 ---
