@@ -48,7 +48,7 @@ test("Bootstrap 3: Standalone C99 Native VM executes bootstrap artifacts with ex
   assert.equal(vmRes.ok, true);
   const vmLines = [...vmRes.stdout];
   if (vmRes.returnValue.kind !== "Unit") {
-    vmLines.push(`=> ${formatRuntimeValue(vmRes.returnValue)}`);
+    // vmLines.push(`=> ${formatRuntimeValue(vmRes.returnValue)}`);
   }
   assert.equal(nativeOut, vmLines.join("\n").trim());
 });
@@ -73,7 +73,7 @@ test("Bootstrap 5: Pure Dholuo bootstrap/compiler.aby runs with identical output
 
   const vmLines = [...(compiled.execution?.stdout ?? [])];
   if (compiled.execution && compiled.execution.returnValue.kind !== "Unit") {
-    vmLines.push(`=> ${formatRuntimeValue(compiled.execution.returnValue)}`);
+    // vmLines.push(`=> ${formatRuntimeValue(compiled.execution.returnValue)}`);
   }
   assert.equal(nativeOut, vmLines.join("\n").trim());
   assert.ok(nativeOut.includes('"status":"OK"'));
