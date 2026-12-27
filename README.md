@@ -8,6 +8,26 @@
 
 ---
 
+## Try Abuya in 60 Seconds
+
+1. **Install the VS Code extension:** Search **Abuya (Dholuo Programming Language)** (`CALLIDUSHUMANUS.abuya-lang`) in the VS Code Marketplace for instant `.aby`/`.abu` syntax highlighting and full LSP diagnostics, hover docs, and autocomplete.
+2. **Download the standalone native runtime** (zero Node.js or Python required) from [GitHub Releases (`v0.2.0`)](https://github.com/LUCANCAELUM/Abuya/releases/tag/v0.2.0):
+   - Linux x86_64: `abuya-native` (`chmod +x abuya-native`)
+   - Windows x86_64: `abuya-native.exe`
+3. **Create `hello.aby`:**
+   ```abuya
+   tich main() -> Namba64 !{nyis} {
+       nyis("Misawa, Piny!");
+       dwoko 0;
+   }
+   ```
+4. **Run the self-hosted compiler bytecode natively:**
+   ```bash
+   ./abuya-native stage1.abyc
+   ```
+
+---
+
 ## 1. Introduction: The ABUYA Acronym Deconstructed
 
 **ABUYA** is an independent, statically typed, memory-safe, capability-secure systems and general-purpose programming language whose computational model is rooted in the phonological, morphological, and syntactic structures of **Dholuo**.

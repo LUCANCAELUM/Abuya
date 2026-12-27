@@ -1,10 +1,11 @@
 {
   "name": "abuya-lang",
   "displayName": "Abuya (Dholuo Programming Language)",
-  "description": "Syntax highlighting, bracket/indentation rules, and LSP support for Abuya (.aby / .abu) — the pure Dholuo self-hosting programming language.",
-  "version": "0.2.0",
+  "description": "Syntax highlighting, bracket/indentation rules, live diagnostics, hover docs, autocomplete, and full LSP support for Abuya (.aby / .abu) — the pure Dholuo self-hosting programming language.",
+  "version": "0.2.1",
   "publisher": "CALLIDUSHUMANUS",
   "license": "MIT",
+  "icon": "icon.png",
   "repository": {
     "type": "git",
     "url": "https://github.com/LUCANCAELUM/Abuya.git"
@@ -50,18 +51,28 @@
         "path": "./syntaxes/abuya.tmLanguage.json"
       }
     ],
+    "commands": [
+      {
+        "command": "abuya.showStatus",
+        "title": "Abuya: Show Language Server Status"
+      },
+      {
+        "command": "abuya.restartLsp",
+        "title": "Abuya: Restart Language Server"
+      }
+    ],
     "configuration": {
       "title": "Abuya",
       "properties": {
         "abuya.lsp.enabled": {
           "type": "boolean",
-          "default": false,
-          "description": "Enable the Abuya Language Server (stdio) when an Abuya CLI/LSP command is available."
+          "default": true,
+          "description": "Enable the Abuya Language Server (stdio) for live E_PURE_DHOLUO/type diagnostics, hover docs, autocomplete, go-to-definition, and formatting."
         },
         "abuya.lsp.command": {
           "type": "string",
           "default": "abuya",
-          "description": "Path or command name for the Abuya CLI executable."
+          "description": "Path or command name for the Abuya CLI executable (e.g. 'abuya', or full path to node/tsx running src/cli.ts)."
         },
         "abuya.lsp.args": {
           "type": "array",
@@ -76,8 +87,11 @@
       }
     }
   },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
   "scripts": {
-    "package": "npx @vscode/vsce package --allow-missing-repository",
+    "package": "npx @vscode/vsce package",
     "publish": "npx @vscode/vsce publish"
   }
 }
