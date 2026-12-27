@@ -3,7 +3,7 @@
   "displayName": "Abuya (Dholuo Programming Language)",
   "description": "Syntax highlighting, bracket/indentation rules, and LSP support for Abuya (.aby / .abu) — the pure Dholuo self-hosting programming language.",
   "version": "0.2.0",
-  "publisher": "LUCANCAELUM",
+  "publisher": "CALLIDUSHUMANUS",
   "license": "MIT",
   "repository": {
     "type": "git",
