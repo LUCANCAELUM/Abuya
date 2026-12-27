@@ -22,6 +22,11 @@ jobs:
     - name: Install Dependencies
       run: npm install
 
+    - name: Build Standalone C99 Native VM
+      run: |
+        gcc -O2 -Wall -Wextra -Iruntime runtime/abuya_vm.c runtime/abuya_rt.c -lm -o bootstrap/artifacts/abuya-native
+        chmod +x bootstrap/artifacts/abuya-native scripts/bootstrap.sh
+
     - name: Run Abuya Test Suite
       run: npm test
 
